@@ -5,7 +5,7 @@
 > - **Affected versions:** `v22.x` through `v26.2.0` and `v28.4.0` (plus unpatched forks).
 > - **Fixed versions:** [**`v26.2.1+`** and **`v28.4.1+`**](https://blackcoinmore.org) *(upcoming `v26.2.2` / `v28.4.2` also add a hardened V3.2 checkpoint at [`6,132,000`](https://chainz.cryptoid.info/blk/block.dws?ee039f515464a3bc12fc539a2591a72dbb48807656fdb4a53a86526bcb3cff70))*.
 > - **Net unbacked inflation:** **`+24,801.26 BLK`** (~`0.038%` of supply) — `+33,878.87 BLK` minted across 7 pre-V3.2 blocks, minus `9,077.61 BLK` permanently burned by the dev-fund wallet.
-> - **Post-V3.2 split:** At block [**`6,131,636`**](https://chainz.cryptoid.info/blk/block.dws?6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352) (`2026-11-30 23:05:20 UTC`), the attacker tried again. Upgraded nodes rejected it; unupgraded nodes accepted it and split onto an invalid chain *(see [Stuck on the Wrong Chain? How to Fix Your Blackcoin More Node](https://blog.blackcoin.nl/stuck-on-the-wrong-chain-how-to-fix-your-blackcoin-more-node/))*.
+> - **Post-V3.2 split:** At `H=6,131,636`, the attacker broadcast a rejected exploit block [`2eb4f5ca…`](https://chainz.cryptoid.info/blk/block.dws?2eb4f5cae50e962e1b53a6b8086ff58e4148424e3448d074428ace7ef4fb7089) (`2026-11-30 23:05:20 UTC`). Upgraded nodes rejected it and accepted the valid block [**`6,131,636`**](https://chainz.cryptoid.info/blk/block.dws?6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352) (`6c4cf9de…`, `23:06:24 UTC`); unupgraded nodes accepted the exploit block and split onto an invalid chain *(see [Stuck on the Wrong Chain? How to Fix Your Blackcoin More Node](https://blog.blackcoin.nl/stuck-on-the-wrong-chain-how-to-fix-your-blackcoin-more-node/))*.
 > - **Where the funds are (verified `2026-12-16`, `H=6,151,401`):** Still **100% unspent on-chain** — none have moved to an exchange (`16,208.58 BLK` on original attacker addresses + `17,117.58 BLK` on [`BSUgbg...`](https://chainz.cryptoid.info/blk/address.dws?BSUgbgNJLJPuAiDcakzyPtN3wchMmBExhT) from the Dec 3 fee-sweep + `3,360.26 BLK` on [`B8BfJFYu...`](https://chainz.cryptoid.info/blk/address.dws?B8BfJFYuriDS6fCWWtXdANniQbzMDnH2oD) from a Dec 12 high-fee tx; zero post-V3.2 inflation).
 
 ---
@@ -96,14 +96,14 @@ Starting at [`H=6,119,547`](https://chainz.cryptoid.info/blk/block.dws?c10aed48e
 
 ---
 
-### Phase 5 — Post-V3.2 Exploit Attempt & Chain Split (`2026-11-30 23:05:20 UTC`)
+### Phase 5 — Post-V3.2 Exploit Attempt & Chain Split (`2026-11-30 23:05:20–23:06:24 UTC`)
 
-Ten hours after V3.2 activated, right after the last shared block [**`6,131,635`**](https://chainz.cryptoid.info/blk/block.dws?abaaa1ea16035826738a5d312a5b6b79e519c64de9164b74320e4b200e4a6d7b) ([`abaaa1ea...`](https://chainz.cryptoid.info/blk/block.dws?abaaa1ea16035826738a5d312a5b6b79e519c64de9164b74320e4b200e4a6d7b)), the attacker broadcast another double-fee exploit block at **`H=6,131,636`** (`2eb4f5cae50e962e1b53a6b8086ff58e4148424e3448d074428ace7ef4fb7089`):
+Ten hours after V3.2 activated, right after the last shared block [**`6,131,635`**](https://chainz.cryptoid.info/blk/block.dws?abaaa1ea16035826738a5d312a5b6b79e519c64de9164b74320e4b200e4a6d7b) ([`abaaa1ea...`](https://chainz.cryptoid.info/blk/block.dws?abaaa1ea16035826738a5d312a5b6b79e519c64de9164b74320e4b200e4a6d7b), `23:01:36 UTC`), the attacker broadcast another double-fee exploit block at **`H=6,131,636`** (`2eb4f5cae50e962e1b53a6b8086ff58e4148424e3448d074428ace7ef4fb7089`, `23:05:20 UTC`):
 
 - **Inputs used:** All 3 large attacker UTXOs (`13,444.86` coinstake + `13,444.87` fee-tx [`18de24c6...`](https://chainz.cryptoid.info/blk/tx.dws?18de24c67c857d4c2c3e4c342b3efd37137e52e2e88d8964ba7e26272f08e9fa) paying `11,054.88 BLK` fee + `8,538.31` fee-tx [`37e07c67...`](https://chainz.cryptoid.info/blk/tx.dws?37e07c67b18761a672be7ac4a3eca45b1e38768343ad1381ece9c0766d119c20) paying `5,527.44 BLK` fee).
 - **Attempted reward:** Claimed `22,111.27528169 BLK` on `16,582.32 BLK` of fees (**`~+5,527 BLK` unbacked inflation**).
 - **Outcome:**
-  - **Upgraded nodes ([`v26.2.1+` / `v28.4.1+`](https://blackcoinmore.org)):** Immediately **rejected** `2eb4f5ca...` (`status=invalid`) and continued on valid block [**`6,131,636`**](https://chainz.cryptoid.info/blk/block.dws?6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352) ([`6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352`](https://chainz.cryptoid.info/blk/block.dws?6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352)).
+  - **Upgraded nodes ([`v26.2.1+` / `v28.4.1+`](https://blackcoinmore.org)):** Immediately **rejected** `2eb4f5ca...` (`status=invalid`) and continued on valid block [**`6,131,636`**](https://chainz.cryptoid.info/blk/block.dws?6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352) ([`6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352`](https://chainz.cryptoid.info/blk/block.dws?6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352), `2026-11-30 23:06:24 UTC`).
   - **Unupgraded nodes (`v22.x`–`v26.2.0`, `v28.4.0`, etc.):** Accepted `2eb4f5ca...` and forked onto an invalid side-chain *(recovery guide: [Stuck on the Wrong Chain? How to Fix Your Blackcoin More Node](https://blog.blackcoin.nl/stuck-on-the-wrong-chain-how-to-fix-your-blackcoin-more-node/))*.
 
 ---

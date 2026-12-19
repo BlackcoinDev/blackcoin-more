@@ -1,8 +1,8 @@
 # P2TR Signing Fix — Missing `SCRIPT_VERIFY_TAPROOT`
 
-**Branch:** `28.x-blackdoindev` (`v28.4.2`, originally fixed on `v28-SEGWIT`) & `26.x_bdev` (`v26.2.x`, backported `4da383d3f2`)
-**Date:** 2026-06-26 *(reviewed & cross-verified against `v28.4.2`, `v26.2.x`, and Bitcoin Core `28.4` on 2026-12-09)*
-**Status:** ✅ **Shipped & live-verified** on both `v28.4.2` and `v26.2.x`
+**Branch:** `v28.x-dev` (`v28.4.2`, originally fixed on `v28-SEGWIT`) & `26.x_bdev` (`v26.2.2`, backported `4da383d3f2`)
+**Date:** 2026-06-26 *(reviewed & cross-verified against `v28.4.2`, `v26.2.2`, and Bitcoin Core `28.4` on 2026-12-20)*
+**Status:** ✅ **Shipped & live-verified** on both `v28.4.2` and `v26.2.2`
 
 ---
 
@@ -52,13 +52,13 @@ Inside `VerifyWitnessProgram()` (`src/script/interpreter.cpp:1920-1923`):
 ## 2. The Fix & Why `TAPROOT` Is Standard-Only (Not Mandatory)
 
 In `src/policy/policy.h`:
-- **Added to `MANDATORY_SCRIPT_VERIFY_FLAGS` (`v28.4.2`, `policy.h:96-97`):** `SCRIPT_VERIFY_CHECKSEQUENCEVERIFY` (BIP112) and `SCRIPT_VERIFY_WITNESS` (BIP141) — both already active across all networks.
-- **Added to `STANDARD_SCRIPT_VERIFY_FLAGS` only (`v28.4.2:112`, `v26.2.x:110`):** `SCRIPT_VERIFY_TAPROOT` (BIP341/342).
+- **Added to `MANDATORY_SCRIPT_VERIFY_FLAGS` (`v28.4.2:96-97`, `v26.2.2:94-95`):** `SCRIPT_VERIFY_CHECKSEQUENCEVERIFY` (BIP112) and `SCRIPT_VERIFY_WITNESS` (BIP141) — both already active across all networks.
+- **Added to `STANDARD_SCRIPT_VERIFY_FLAGS` only (`v28.4.2:112`, `v26.2.2:110`):** `SCRIPT_VERIFY_TAPROOT` (BIP341/342).
 
 ### Why Not `MANDATORY` Yet?
 On **Mainnet**, Taproot began BIP9 signaling in `v28.4.0` and activates around block `~6,165,000` *(Testnet has been active since `2,865,000`; Regtest is `ALWAYS_ACTIVE`)*.
 
-Before Mainnet activates, `CheckInputScripts()` (`src/validation.cpp:2240-2253`) uses a two-tier check:
+Before Mainnet activates, `CheckInputScripts()` (`src/validation.cpp:1971-1984`) uses a two-tier check:
 
 ```cpp
 if (flags & STANDARD_NOT_MANDATORY_VERIFY_FLAGS) {
@@ -81,14 +81,14 @@ if (flags & STANDARD_NOT_MANDATORY_VERIFY_FLAGS) {
 
 ## 3. Flag Parity: `v28.4.2` vs. `v26.2.x` vs. Bitcoin Core `28.4`
 
-Cross-verified directly against `src/policy/policy.h` in all three repos (updated `2026-12-09`):
+Cross-verified directly against `src/policy/policy.h` in all three repos (updated `2026-12-20`):
 
-| Script Flag | `v28.4.2` (`policy.h:91-118`) | `v26.2.x` (`policy.h:89-116`) | Bitcoin Core `28.4` (`policy.h:89-116`) | Notes |
+| Script Flag | `v28.4.2` (`policy.h:91-118`) | `v26.2.2` (`policy.h:89-116`) | Bitcoin Core `28.4` (`policy.h:89-116`) | Notes |
 |---|---|---|---|---|
 | `SCRIPT_VERIFY_DERKEY` | ❌ Removed (`f9cbaf030e`) | ❌ Removed (`f3984f08dc`) | ❌ Does not exist | Dead flag cleaned up Dec 2026 |
 | `SCRIPT_VERIFY_LOW_S` | **MANDATORY** | **MANDATORY** | STANDARD | Blackcoin bans high-S txs |
-| `SCRIPT_VERIFY_CHECKSEQUENCEVERIFY` | **MANDATORY** | STANDARD | **MANDATORY** | Active on all networks |
-| `SCRIPT_VERIFY_WITNESS` | **MANDATORY** | STANDARD | **MANDATORY** | Active on all networks |
+| `SCRIPT_VERIFY_CHECKSEQUENCEVERIFY` | **MANDATORY** | **MANDATORY** | **MANDATORY** | Active on all networks |
+| `SCRIPT_VERIFY_WITNESS` | **MANDATORY** | **MANDATORY** | **MANDATORY** | Active on all networks |
 | `SCRIPT_VERIFY_TAPROOT` | **STANDARD** | **STANDARD** (`4da383d3f2`) | **MANDATORY** | Standard-only until Mainnet activates |
 
 ---
@@ -104,7 +104,7 @@ Cross-verified directly against `src/policy/policy.h` in all three repos (update
 - **Empty-witness & invalid 64B Schnorr P2TR spends (`TestBlockValidity.md` Test 2B):** Both `v28.4.2` (`192.168.0.207`) and `v26.2.1` (`192.168.0.208`) rejected identically in `testmempoolaccept` (`non-mandatory-script-verify-flag`) with zero `"BUG! PLEASE REPORT THIS!"` error.
 - **Real P2TR PoS block with BIP-340 Schnorr witness (`TestOlderCommits.md` Test A4):** Accepted on `v28.4.2`, synced cleanly to `v26.2.1`, and `CheckProofOfStake()` (`src/pos.cpp:158-189`, commit `902a3372f2`) rejected corrupted P2TR witnesses on both versions (`stake-verify-signature-failed`).
 
-*(Related later staking fixes: bidirectional same-key `P2PK`↔`P2PKH` combining via `combineAlt` in `f8b2f45064`, `nTimeSmart` guard at `staking.cpp:435`, and `v2+` `coin.nTime = 0` normalization in `55768746c0` — see [P2PKMigration.md](P2PKMigration.md).)*
+*(Related later staking fixes: bidirectional same-key `P2PK`↔`P2PKH` combining via `combineAlt` in `f8b2f45064`, `nTimeSmart` guard at `staking.cpp:503`, and `v2+` `coin.nTime = 0` normalization in `55768746c0` — see [P2PKMigration.md](P2PKMigration.md).)*
 
 ---
 
@@ -130,6 +130,6 @@ Configured at `configure.ac:1714`:
 - `src/policy/policy.h:91-118` (`262:89-116`) — `MANDATORY_SCRIPT_VERIFY_FLAGS` & `STANDARD_SCRIPT_VERIFY_FLAGS`
 - `src/script/sign.cpp:572` — wallet signing completeness check (`VerifyScript` with `STANDARD_SCRIPT_VERIFY_FLAGS`)
 - `src/script/interpreter.cpp:1920-1923` — `VerifyWitnessProgram()` Taproot `SCRIPT_VERIFY_TAPROOT` gate
-- `src/validation.cpp:2240-2253` — `CheckInputScripts()` two-tier `STANDARD_NOT_MANDATORY_VERIFY_FLAGS` re-check
+- `src/validation.cpp:1971-1984` — `CheckInputScripts()` two-tier `STANDARD_NOT_MANDATORY_VERIFY_FLAGS` re-check
 - `src/pos.cpp:158-189` — `CheckProofOfStake()` deployment-gated `P2SH | WITNESS | TAPROOT` verification
 - `configure.ac:1714`, `src/secp256k1/configure.ac:173`, `src/key.cpp:327`, `src/bip324.cpp` — `libsecp256k1` module configuration

@@ -1,31 +1,34 @@
 # Staking Flow Analysis
 
-**Last updated:** 2026-12-17
-**Scope:** Current `v28.x-dev` / `28.4.2` staking code.
+**Last updated:** 2026-12-20
+**Scope:** `blackcoin-more` `v28.4.2` (released 2026-12-20) staking code.
 
 ## Files Involved
 
-- `src/node/miner.cpp` — `PoSMiner`, `SignBlock`, `CreateNewBlock`
-- `src/wallet/staking.cpp` — `CreateCoinStake`, `SelectCoinsForStaking`
+- `src/node/miner.cpp` — `PoSMiner`, `SignBlock`, `CreateNewBlock`, `MsUntilNextWindow`, `SleepStaker`
+- `src/wallet/staking.cpp` — `CreateCoinStake`, `SelectCoinsForStaking`, `GetOrCreateSignKey`, `IsStakingSupportedKernelType`
+- `src/wallet/rpc/staking.cpp` — `getstakinginfo`, `checkkernel`
 - `src/validation.cpp` — `CheckBlockSignature`
 - `src/pos.cpp` — `CheckProofOfStake`
 - `src/wallet/rpc/spend.cpp` — `optimizeutxoset`
 
 ## Staking Flow
 
-### 1. Destination Resolution (`PoSMiner`)
+### 1. Destination Resolution (`wallet::GetOrCreateSignKey`)
 
-1. Look up the address book entry with label `"SignKey"` and `AddressPurpose::SIGNKEY` via `ForEachAddrBookEntry`.
-2. If a stored destination is neither `CNoDestination` nor `PKHash`, convert that address book entry back to a normal receiving address with `SetAddressBook(dest, "", AddressPurpose::RECEIVE)` and clear the local `dest`. The entry is not deleted.
-3. If no valid `SignKey` destination exists, call `GetNewDestination(OutputType::LEGACY, label)` to create a legacy P2PKH address and mark it `AddressPurpose::SIGNKEY`. If keypool generation fails, staking is disabled and `PoSMiner` returns.
+Both `PoSMiner()` (`src/node/miner.cpp:764`) and `checkkernel` (`src/wallet/rpc/staking.cpp:391`) share `wallet::GetOrCreateSignKey()` (`src/wallet/staking.cpp:82-124`):
+
+1. Scan address book entries with label `"SignKey"` and `AddressPurpose::SIGNKEY` via `ForEachAddrBookEntry`.
+2. Any matching entry that is **not** a `PKHash` (`!std::holds_alternative<PKHash>(_dest)`) is converted back to a normal receiving address with `SetAddressBook(stale_dest, "", AddressPurpose::RECEIVE)` (not deleted) and skipped.
+3. If no valid `PKHash` `SignKey` was found, top up the keypool when unlocked (`wallet.TopUpKeyPool()`), call `GetNewDestination(OutputType::LEGACY, label)`, and mark it `AddressPurpose::SIGNKEY`. If keypool generation fails in `PoSMiner()`, staking is disabled and `PoSMiner()` returns.
 4. `dest` is passed to `CreateNewBlock()` and `CreateCoinStake()`. It is used both for template construction and to resolve the block-signing pubkey placed in the OP_RETURN carrier. The reward script itself is derived from the kernel output type, not from `dest`.
 
 ### 2. Block Assembly (`CreateNewBlock`)
 
-- With `pwallet != nullptr`, the PoS path masks `pblock->nTime` before transaction selection and reserves additional block weight for the coinstake transaction.
+- With `pwallet != nullptr` (or `options.pos_block_time` set for external PoS templates such as `checkkernel(..., true)` at `src/node/miner.cpp:222-230`), the PoS path masks `pblock->nTime` before transaction selection and reserves `+12,000` block weight for the coinstake transaction.
 - PoS difficulty is selected with `GetNextTargetRequired(..., true)`.
-- Calls `wallet::CreateCoinStake(*pwallet, pblock->nBits, 1, txCoinStake, nFees, destination)`.
-- If a coinstake is found, inserts it as `vtx[1]`, empties the coinbase output, sets `BLOCK_PROOF_OF_STAKE`, and uses the coinstake timestamp for the block.
+- On the wallet path, calls `wallet::CreateCoinStake(*pwallet, pblock->nBits, 1, txCoinStake, nFees, destination)`.
+- If a coinstake is found, inserts it as `vtx[1]` (and keeps `vTxFees` / `vTxSigOpsCost` aligned at `src/node/miner.cpp:277-281`), empties the coinbase output, sets `BLOCK_PROOF_OF_STAKE`, and uses the coinstake timestamp for the block.
 - If no kernel is found, `CreateNewBlock()` returns `nullptr` and signals `fPoSCancel`.
 
 ### 3. Coin Selection and Kernel Finding (`CreateCoinStake`)
@@ -37,7 +40,7 @@
 
 ### 4. Kernel Type Handling (`CreateCoinStake`)
 
-`CreateCoinStake()` supports four kernel script types:
+`IsStakingSupportedKernelType()` (`src/wallet/staking.cpp:67-74`, shared by `AvailableCoinsForStaking()` at `:223`, `CreateCoinStake()` at `:387`, and `optimizeutxoset()` at `src/wallet/rpc/spend.cpp:378`) supports four kernel script types:
 
 | Type | Script | Can stake? | Reward output |
 |---|---|---|---|
@@ -207,8 +210,8 @@ TxIndex is used for RPC/REST lookups such as `getrawtransaction` on older or spe
 9. **`updatedBlockTip()` is a wake signal** — when not in IBD and staking is enabled, it sets `m_new_block_arrived` and notifies `cv_new_block`; sleep/window timing calculations live in `miner.cpp`.
 10. **Difficulty adjusts every block** using the exponential moving average in `CalculateNextTargetRequired()`; `nTargetTimespan` is a smoothing interval, not a delayed retarget schedule.
 11. **BIP94 (`enforce_BIP94`) is disabled on all configured networks** in current chain parameters; no current network enables it.
-12. **`optimizeutxoset` creates uniform staking outputs** (`src/wallet/rpc/spend.cpp`). It calculates the output count against `MAX_STANDARD_TX_WEIGHT` and rejects oversized plans (`nBytes >= max_vsize` or too many outputs) as well as no-output/fee cases before calling `CreateTransaction()`. The older claim that it lacks a standard-weight guard is no longer accurate.
-13. **BIP152 PoS compact-block prefill**: `CBlockHeaderAndShortTxIDs` prefills `vtx[1]` for PoS blocks so coinstakes do not require a `blocktxn` round-trip. `BlockConnected()` populates recent compact-block caches for validated PoS blocks. See `agent/CompactBlockFix.md`.
+12. **`optimizeutxoset` creates uniform staking outputs** (`src/wallet/rpc/spend.cpp:325`). It rejects non-stakeable target addresses via `IsStakingSupportedScript()` (`:378`) and calculates the output count against `MAX_STANDARD_TX_WEIGHT / WITNESS_SCALE_FACTOR`, rejecting oversized plans (`nBytes >= max_vsize` or too many outputs) as well as no-output/fee cases before calling `CreateTransaction()`. The older claim that it lacks a standard-weight guard is no longer accurate.
+13. **BIP152 PoS compact-block prefill**: `CBlockHeaderAndShortTxIDs` prefills both `vtx[0]` (marker) and `vtx[1]` (coinstake) for PoS blocks (`src/blockencodings.cpp:25-30`) so coinstakes do not require a `blocktxn` round-trip. `BlockConnected()` populates recent compact-block caches for validated PoS blocks. See `agent/CompactBlockFix.md`.
 14. **Duplicate staking with the same wallet on multiple nodes** remains a SignKey-specific consideration. Distinct non-HD wallet instances can generate different SignKey addresses and produce competing coinstakes from the same kernel UTXO. Use the same HD seed/wallet state carefully and avoid running the same non-HD wallet simultaneously on multiple nodes.
 
 ## 11. Staker Timing (`PoSMiner` Loop)
@@ -216,7 +219,7 @@ TxIndex is used for RPC/REST lookups such as `getrawtransaction` on older or spe
 ### 11.1 Wake and window calculation
 
 - `CWallet::updatedBlockTip()` sets `m_new_block_arrived` under `cv_block_mutex` and notifies `cv_new_block` when staking is enabled and the node is out of IBD.
-- `MsUntilNextWindow()` calculates milliseconds to the next 16-second boundary, advancing past the chain's Median Time Past (MTP), and returns at least 50 ms.
+- `MsUntilNextWindow()` (`src/node/miner.cpp:54-68`) calculates milliseconds to the next 16-second boundary, advancing past the chain's Median Time Past (MTP), targets `nextBoundary * 1000 - now_ms + 50` (waking 50 ms *into* the next window so `GetAdjustedTimeSeconds()` has ticked past `nextBoundary`), and floors the result at `50` ms.
 - `SleepStaker()` checks `IsStakeClosing()` and `m_new_block_arrived` before waiting so a configured stop exits promptly.
 
 ### 11.2 `CreateNewBlock()` timer guard

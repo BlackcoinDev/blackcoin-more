@@ -11,7 +11,7 @@ https://blackcoinmore.org · https://blackcoin.org
 
 Blackcoin's Proof-of-Stake (PoS) protocol has evolved through three prior major revisions: PoS v2.0 removed coin-age weighting and transitioned block hashing to SHA-256d [2]; PoS v3.0 introduced a fixed block subsidy and `OP_RETURN` block-signing keys [3]; and PoS v3.1 eliminated the legacy transaction timestamp field to achieve Bitcoin-compatible `v2` transaction serialization [4].
 
-This paper specifies **Proof-of-Stake Protocol v3.2**, activated on the Blackcoin mainnet at block `6,131,097` (`2026-11-30 13:00:32 UTC`). Protocol v3.2 strengthens monetary integrity through single-counted transaction fees and an explicit block-level conservation-of-money invariant, formalizes deterministic block-time validation for `v2+` transactions, restricts unactivated witness versions (`v > 1`), and establishes a decoupled **`OP_RETURN` SignKey staking architecture**. Together, these changes enable native SegWit (`P2WPKH`) and Taproot (`P2TR`) staking, retire legacy bare-`P2PK` reward outputs, and guarantee `v2` coinstake transaction-ID uniqueness while maintaining full compatibility with modern Bitcoin Core (`28.4`) script and transaction standards.
+This paper specifies **Proof-of-Stake Protocol v3.2**, activated on the Blackcoin mainnet at block `6,131,097` (`2026-11-30 13:00:32 UTC`). Protocol v3.2 strengthens monetary integrity through single-counted transaction fees and an explicit block-level conservation-of-money invariant, formalizes deterministic block-time validation for `v2+` transactions, and restricts unactivated witness versions (`v > 1`). Separately, the v28.4 wallet uses a decoupled **`OP_RETURN` SignKey carrier** for staking. This wallet architecture supports native SegWit (`P2WPKH`) and Taproot (`P2TR`) reward outputs, stops creating bare-`P2PK` reward outputs in upgraded wallets, and appends a timestamp to avoid `v2` coinstake transaction-ID collisions while maintaining compatibility with existing consensus validation and modern Bitcoin Core (`28.4`) script and transaction standards.
 
 ---
 
@@ -21,17 +21,19 @@ Since its launch on February 24, 2014 as the first pure Proof-of-Stake cryptocur
 
 Each milestone in Blackcoin's protocol history resolved a concrete structural weakness:
 
-| Protocol | Activation (UTC) | Mainnet Block | Primary Contribution |
+| Milestone | Activation (UTC) | Mainnet Block | Primary Contribution |
 | :--- | :--- | ---: | :--- |
 | **PoS v1.0** | `2014-02-24 06:00` | `0` *(PoS > `10,000`)* | Initial pure PoS after 10,000-block Scrypt PoW distribution |
 | **PoS v2.0** | `2014-08-03 08:13` | `319,002` | Removed coin-age weight; `16s` slots; `+15s` future drift; `64s` spacing; SHA-256d block hashing |
 | **PoS v3.0** | `2015-10-05 07:00` | `872,456` | Fixed `1.5 BLK` subsidy; 256-bit per-block stake modifier; `OP_RETURN` signing-key extension |
-| **PoS v3.1** | `2024-04-24 06:00` | `4,908,715` / `5,805,000` | Removed `nTime` from `v2+` transactions (Bitcoin wire format); CSV and SegWit v0 (`blk1q...`) |
-| **PoS v3.2** | `2026-11-30 13:00` | `6,131,097` | Block-level monetary conservation; deterministic `v2+` rules; witness `v > 1` gating; modern `OP_RETURN` SignKey staking |
+| **PoS v3.1** | `2024-04-24 06:00` | — *(time-based)* | Removed `nTime` from `v2+` transactions (Bitcoin wire format); minimum-fee and maturity validation updates |
+| **CSV (BIP68/112/113)** | — | `4,908,715` | Relative sequence locks and median-time-past lock-time cutoff |
+| **SegWit v0 (BIP141/143/147)** | `2025-06-20` | `5,805,000` | Witness v0 (`blk1q...`), witness commitments, and witness script rules |
+| **PoS v3.2** | `2026-11-30 13:00` | `6,131,097` | Block-level monetary conservation; deterministic `v2+` rules; witness `v > 1` gating; v28.4 wallet `OP_RETURN` SignKey staking |
 
-*Table 1. Chronological progression of Blackcoin's Proof-of-Stake protocol.*
+*Table 1. Chronological progression of Blackcoin's protocol and deployment milestones. PoS v3.1 activates by time (`nProtocolV3_1Time = 1713938400`) rather than a fixed height; CSV and SegWit v0 are separate buried deployments with the heights shown.*
 
-Protocol v3.2 completes the transition begun in PoS v3.1. Rather than patching individual edge cases in isolation, it establishes clear invariants for block value conservation, transaction-time determinism, script extensibility, and native staking across modern output types.
+Protocol v3.2 completes the transition begun in PoS v3.1. Rather than patching individual edge cases in isolation, it establishes clear invariants for block value conservation, transaction-time determinism, and script extensibility, while the v28.4 wallet adds native staking across modern output types.
 
 ---
 
@@ -92,17 +94,17 @@ For transactions with signed version $\text{int32}(tx.\text{version}) \ge 2$:
 
 - **Wire format:** The 4-byte `nTime` field is omitted from serialization and from all sighash algorithms (Legacy, BIP 143 SegWit v0, and BIP 341 Taproot), matching Bitcoin's transaction layout byte-for-byte.
 - **UTXO timestamp normalization:** Stored coin timestamps are normalized to `0` for `v2+` transactions.
-- **Deterministic evaluation:** Coinbase/coinstake maturity, minimum fee rules, and temporal validation derive solely from the enclosing block's timestamp $t_{\text{block}}$ rather than local node wall-clock time.
-- **Historical compatibility:** Legacy `v1` transactions retain their serialized `nTime` field and `tx.nTime <= block.nTime` check exclusively for historical chain replay.
+- **Deterministic in-block evaluation:** Under V3.2, consensus validation of a `v2+` transaction inside a block uses the enclosing block's timestamp $t_{\text{block}}$ for fee/maturity rule selection and transaction-time normalization rather than local node wall-clock time. Block acceptance still enforces the `+15s` future-drift bound against local adjusted time, and mempool admission uses $\max(\text{tip}+1,\ \text{adjusted now})$ as its prospective block time.
+- **Legacy `v1` compatibility:** Legacy `v1` transactions retain their serialized `nTime` field and remain valid and standard. In V3.2 blocks, newly mined `v1` transactions with a nonzero `nTime` must still satisfy `tx.nTime <= block.nTime`; the check is not limited to historical replay.
 
 ### 3.4 Script Rules, Witness Boundaries, and Coinstake Placement
 
 Protocol v3.2 formalizes Blackcoin's script and block-structure boundaries:
 
-- **Active witness versions:** Native SegWit v0 (`P2WPKH`, `P2WSH`; buried at mainnet block `5,805,000`) and Taproot v1 (`P2TR`, BIPs 340–342; BIP9 signaling active on mainnet via bit 2) are supported.
-- **Unknown witness rejection:** Creating or spending outputs with witness version $v > 1$ is rejected under v3.2 (`bad-unknown-witness-version`), reserving higher versions cleanly for future scheduled upgrades.
+- **Active witness versions:** Native SegWit v0 (`P2WPKH`, `P2WSH`; buried at mainnet block `5,805,000`) and Taproot v1 (`P2TR`, BIPs 340–342; BIP9 deployment bit `2`, active at mainnet block `6,165,000`) are supported.
+- **Unknown witness rejection:** Creating block outputs with witness version $v > 1$ is rejected under V3.2 (`bad-unknown-witness-version`); spending them is rejected by the V3.2 script-discouragement flag (`SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM`). This reserves higher versions cleanly for future scheduled upgrades. The same flag also rejects P2SH-wrapped `v1` and non-32-byte `v1` witness programs on spend.
 - **Strict coinstake placement:** A PoS block must contain its coinstake strictly at transaction index `1` (`vtx[1]`). Any coinstake appearing at index $\ge 2$, or inside a PoW block, is invalid.
-- **Canonical signatures:** Low-S ECDSA signatures (`SCRIPT_VERIFY_LOW_S`), strict DER encoding (`SCRIPT_VERIFY_DERSIG`), P2SH, CLTV, CSV, and SegWit are enforced as mandatory script rules.
+- **Transaction signature and script rules:** For transaction inputs, Low-S ECDSA signatures (`SCRIPT_VERIFY_LOW_S`), strict DER encoding (`SCRIPT_VERIFY_DERSIG`), P2SH, CLTV, CSV, and SegWit are enforced as mandatory script rules on active networks.
 
 ---
 
@@ -126,30 +128,30 @@ $$\text{SHA256d}\!\left(M_{h-1} \parallel t_{\text{from}} \parallel \text{prevou
 
 ### 4.2 Decoupled Block-Signing via `OP_RETURN` SignKey Carrier
 
-To allow native staking across `P2PKH`, `P2WPKH`, and `P2TR` without a hard fork, modern Blackcoin decouples the **reward destination** from the **block-signing key** by placing an unspendable `OP_RETURN` carrier in `coinstake.vout[1]` (extending PoS v3.0's `0x6a` rule [3]):
+To support native staking across `P2PKH`, `P2WPKH`, and `P2TR`, modern Blackcoin wallets decouple the **reward destination** from the **block-signing key** by placing an unspendable `OP_RETURN` carrier in `coinstake.vout[1]` (extending PoS v3.0's `0x6a` rule [3]). This is a wallet/default construction policy, not a new consensus requirement: `CheckBlockSignature()` accepts both legacy bare-`P2PK` `vout[1]` outputs and `OP_RETURN` carriers for any PoS block, and consensus does not require transaction version `2`, the trailing timestamp push, or a 33-byte compressed SignKey.
 
-| Output Index | Legacy PoS Coinstake (`v1`) | Modern PoS v3.2 Coinstake (`v2`) |
+| Output Index | Legacy Bare-`P2PK` Coinstake | Modern Wallet-Generated Coinstake (`v2` default) |
 | :---: | :--- | :--- |
 | **`vout[0]`** | Empty marker (`0 BLK`, empty script) | Empty marker (`0 BLK`, empty script) |
-| **`vout[1]`** | Spendable bare `P2PK` reward *(exposes raw pubkey in UTXO set)* | **`OP_RETURN <33B compressed SignKey> <4B LE masked timestamp>`** (`0 BLK`, provably unspendable — never enters UTXO set) |
+| **`vout[1]`** | Spendable bare `P2PK` reward *(exposes raw pubkey in UTXO set)* | **`OP_RETURN <SignKey pubkey> <4B LE masked timestamp>`** (`0 BLK`, provably unspendable — never enters UTXO set). Wallets use a 33-byte compressed SignKey; consensus also accepts 65-byte uncompressed pubkeys and ignores trailing pushes. The timestamp is wallet-added, not consensus-required. |
 | **`vout[2]`** | Optional split `P2PK` reward | **Primary reward output** — preserves native type (`P2PKH`, `P2WPKH`, or `P2TR`; legacy `P2PK` auto-migrates to `P2PKH`) |
-| **`vout[3]`** | Optional dev-fund output | Optional 50/50 split output (when credit $\ge 500\text{ BLK}$) |
-| **`vout[4]`** | — | Optional voluntary dev-fund donation (default `20%` of subsidy = `0.30 BLK`, wallet-configurable) |
+| **`vout[3]`** | Optional dev-fund output | **Conditional:** second 50/50 split reward output when total coinstake credit $\ge 500\text{ BLK}$; otherwise, when dev-fund donation is enabled, the dev-fund output. Omitted if neither applies. |
+| **`vout[4]`** | — | Optional dev-fund output **only when both** a split and dev-fund donation apply (default `20%` of subsidy = `0.30 BLK`, wallet-configurable). |
 
-*Table 2. Comparison of legacy bare-`P2PK` and modern `OP_RETURN` SignKey coinstake layouts.*
+*Table 2. Comparison of legacy bare-`P2PK` and modern wallet-generated coinstake layouts. Consensus retains backward compatibility with the legacy bare-`P2PK` layout after v3.2.*
 
-This construction yields four direct protocol properties:
+This construction yields four direct properties:
 
-1. **Zero-hard-fork native SegWit & Taproot staking:** The kernel input (`vin[0]`) is authenticated by its native spending script (including BIP-141 SegWit witnesses and BIP-340 Schnorr Taproot witnesses), while the reward output (`vout[2]`) retains that native script type.
-2. **Automatic bare-`P2PK` retirement:** Staking a legacy bare-`P2PK` UTXO pays its reward to the corresponding `P2PKH` script and supports bidirectional same-key `P2PK` $\leftrightarrow$ `P2PKH` input combining (up to the `250 BLK` combine threshold).
-3. **Guaranteed `v2` TxID uniqueness:** Appending the 4-byte little-endian masked block timestamp (`nTime & ~0xf`) inside `vout[1]` alters the serialized coinstake bytes on every 16-second slot, eliminating `v2` coinstake TxID collisions even under deterministic signing.
+1. **Backward-compatible native SegWit & Taproot staking:** The kernel input (`vin[0]`) is authenticated by its native spending script (including BIP-141 SegWit witnesses and BIP-340 Schnorr Taproot witnesses), while the reward output (`vout[2]`) retains that native script type. The carrier path requires no new block-signature consensus rule.
+2. **Automatic bare-`P2PK` retirement in upgraded wallets:** Staking a legacy bare-`P2PK` UTXO pays its reward to the corresponding `P2PKH` script and supports bidirectional same-key `P2PK` $\leftrightarrow$ `P2PKH` input combining (up to the `250 BLK` combine threshold). Older or custom stakers can still produce consensus-valid bare-`P2PK` reward outputs.
+3. **Wallet-level `v2` TxID collision mitigation:** Appending the 4-byte little-endian masked block timestamp (`nTime & ~0xf`) inside `vout[1]` alters the serialized coinstake bytes on every 16-second slot for modern wallet coinstakes, avoiding `v2` coinstake TxID collisions under deterministic signing. This is not enforced by consensus for arbitrary coinstake constructions.
 4. **Zero UTXO set bloat:** Because `vout[1]` begins with `OP_RETURN` and carries `0 BLK`, it is never indexed in the UTXO set.
 
 ### 4.3 Block Signature Verification and UTXO Economics
 
-- **Canonical block signature:** Every PoS block carries an ECDSA signature `vchBlockSig` over `block.GetHash()` in canonical low-S strict-DER form, verified against the 33-byte compressed `SignKey` extracted from `coinstake.vout[1]` (or against a legacy bare-`P2PK` `vout[1]` for historical blocks).
+- **Block signature:** Each PoS block carries an ECDSA signature `vchBlockSig` over `block.GetHash()`. Consensus verification (`CheckBlockSignature()`) accepts DER signatures and normalizes high-S values; canonical low-S/strict-DER encoding is enforced by network entry points (`CheckCanonicalBlockSignature()` in P2P/RPC/compact-block processing), not by `CheckBlock()` itself. The signature is verified against the block-signing pubkey: the SignKey in a modern `OP_RETURN` carrier (33-byte compressed in the wallet default; 65-byte uncompressed is also accepted) or the legacy bare-`P2PK` `vout[1]`.
 - **Subsidy and fee distribution:** Each PoS block mints a constant **`1.5 BLK`** subsidy (~`739,125 BLK`/year) plus `1×` transaction fees. Because the reward is fixed per block rather than proportional to offline coin age, active online stakers receive a higher effective yield whenever fewer coins participate in staking.
-- **UTXO management:** Small same-key UTXOs combine up to `250 BLK` to reduce fragmentation; rewards $\ge 500\text{ BLK}$ split evenly across two outputs to maintain smooth staking cadence across the `500`-block maturity window.
+- **UTXO management:** Small same-key UTXOs combine up to `250 BLK` to reduce fragmentation; when total coinstake credit (staked inputs plus miner reward, excluding any dev-fund donation) reaches `500 BLK`, the reward is split evenly (rounded down to `0.01 BLK`) across two outputs to maintain smooth staking cadence across the `500`-block maturity window.
 
 ---
 
@@ -163,7 +165,7 @@ Enforcing both single-counted fee accumulation (Equation 2) and total block-leve
 
 Three mechanisms jointly constrain grinding and precomputation:
 
-1. **Per-block 256-bit stake modifier ($M_h$):** Every new block irreversibly mixes the winning kernel hash into the modifier chain (Equation 4), preventing multi-block lookahead.
+1. **Per-block 256-bit stake modifier ($M_h$):** Every new block mixes the kernel value $K_h$—the winning kernel input's previous transaction hash for PoS blocks, or the block hash for PoW blocks—into the modifier chain (Equation 4), preventing multi-block lookahead.
 2. **16-second timestamp quantization:** Restricting valid timestamps to multiples of `16` seconds with a strict `+15`-second future drift bound limits each UTXO to one kernel evaluation per 16-second window.
 3. **Contextual future-drift handling:** Evaluating the `+15`-second wall-clock bound contextually during header checks protects honest peers from spurious bans during minor clock skew while preventing valid historical blocks from being misclassified on local clock adjustments.
 
@@ -177,13 +179,13 @@ Because PoS headers require negligible hashing power compared to PoW, Blackcoin 
 
 ### 5.4 Script Hygiene and Future Upgrade Safety
 
-Retiring bare-`P2PK` rewards removes exposed public keys from newly created staking UTXOs, while rejecting unactivated witness versions ($v > 1$) prevents anyone-can-spend funds from accumulating prior to future script upgrades (such as SegWit v2 / post-quantum `P2MR` output types). Notably, both Blackcoin's SHA-256d block hashing and its SHA-256d PoS kernel lottery (Equations 4–5) are already hash-based and resistant to Shor's algorithm; future post-quantum migration therefore concerns only transaction and block-signature schemes.
+In upgraded v28.4 wallets, no longer creating bare-`P2PK` reward outputs removes exposed public keys from newly created staking UTXOs; consensus still accepts legacy bare-`P2PK` coinstakes for backward compatibility. For future witness versions, rejecting $v > 1$ outputs in blocks (and rejecting their spends via script discouragement) prevents anyone-can-spend funds from accumulating prior to future script upgrades (such as SegWit v2 / post-quantum `P2MR` output types). Notably, both Blackcoin's SHA-256d block hashing and its SHA-256d PoS kernel lottery (Equations 4–5) are already hash-based and resistant to Shor's algorithm; future post-quantum migration therefore concerns only transaction and block-signature schemes.
 
 ---
 
 ## 6. Conclusion
 
-Proof-of-Stake Protocol v3.2 brings Blackcoin's twelve-year pure-PoS architecture into full alignment with modern cryptographic, monetary, and script-validation standards. By pairing an explicit block-level conservation-of-money invariant and deterministic `v2+` transaction rules with a zero-hard-fork `OP_RETURN` SignKey staking design, v3.2 seals fee-accounting inflation vectors, retires legacy bare-`P2PK` staking outputs, resolves `v2` coinstake TxID uniqueness, and unlocks native SegWit and Taproot staking on a Bitcoin-compatible transaction format.
+Proof-of-Stake Protocol v3.2 brings Blackcoin's twelve-year pure-PoS architecture into full alignment with modern cryptographic, monetary, and script-validation standards. By pairing an explicit block-level conservation-of-money invariant and deterministic `v2+` transaction rules with the v28.4 wallet's `OP_RETURN` SignKey staking design, v3.2 seals fee-accounting inflation vectors. The upgraded v28.4 wallet stops creating bare-`P2PK` staking outputs and mitigates `v2` coinstake TxID collisions while consensus retains backward compatibility with legacy bare-`P2PK` coinstakes, and it supports native SegWit and Taproot reward outputs on a Bitcoin-compatible transaction format.
 
 ---
 
@@ -202,6 +204,7 @@ Proof-of-Stake Protocol v3.2 brings Blackcoin's twelve-year pure-PoS architectur
 | **Address Prefixes (Mainnet)** | P2PKH: `B...` (`25`) · P2SH: `b...` (`85`) · Bech32/Bech32m HRP: `blk` (`blk1q...`, `blk1p...`) |
 | **Protocol v3.2 Activation** | `nProtocolV3_2Time = 1796043600` (`2026-11-30 13:00:00 UTC`), Block `6,131,097` |
 | **Protocol v3.2 Checkpoint** | Block `6,132,000` (`ee039f515464a3bc12fc539a2591a72dbb48807656fdb4a53a86526bcb3cff70`) |
+| **Taproot (BIP340–342)** | BIP9 deployment bit `2`; active at mainnet block `6,165,000` |
 
 ---
 

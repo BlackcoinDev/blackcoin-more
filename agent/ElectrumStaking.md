@@ -1,8 +1,8 @@
 # Blackcoin Light-Wallet Integration & Staking Guide
 
-**Last Updated:** 2026-12-16
+**Last Updated:** 2026-12-21
 **Audience:** Light-wallet developers (Coinomi, Electrum-BLK, custom clients) and ElectrumX operators.
-**Reference implementation:** `blackcoin-more` v28.4.x (file references below are relative to that repository unless stated otherwise).
+**Reference implementation:** `blackcoin-more` v28.4.2 (released 2026-12-20; file references below are relative to that repository unless stated otherwise).
 
 This document has two parts:
 
@@ -11,7 +11,7 @@ This document has two parts:
 | **Phase 1** | Staking-reward detection, maturity, running totals, private watch-only tracking of a node's staking address | **Works today** with existing ElectrumX servers. No server or node changes needed. |
 | **Phase 2** | Non-custodial staking from a desktop light client (kernel search + block signing on the client) | **Proposal.** Needs new ElectrumX methods that do not exist yet (see Section 7). |
 
-> Every rule below was checked against `blackcoin-more` v28.4.x source. Items marked *(estimate)* or *(recommendation)* are not protocol rules.
+> Every rule below was checked against `blackcoin-more` v28.4.2 source (and v26.2.2 where noted). Items marked *(estimate)* or *(recommendation)* are not protocol rules.
 
 ---
 
@@ -48,10 +48,10 @@ This document has two parts:
 |---|---|---|---|
 | Native SegWit P2WPKH | `blk1q…` (42 chars) | **Yes** | Default (`BECH32`) and recommended for staking addresses |
 | Legacy P2PKH | `B…` | **Yes** | v28.4 keeps rewards on P2PKH. **v26.2 converts P2PKH kernels to P2PK**, so watch-only tracking of a `B…` address stops seeing those funds after they stake on v26.2 |
-| Legacy P2PK | (no address) | **Yes** | v28.4 upgrades rewards to P2PKH of the same key (`src/wallet/staking.cpp:352-355`); v26.2 keeps them P2PK |
-| Taproot P2TR | `blk1p…` (62 chars) | **Yes** (descriptor wallets) | Safe once Taproot activates at height `6,165,000`. Legacy wallets cannot generate `bech32m`; v26.2 blocks `getnewaddress "" bech32m` |
-| Wrapped SegWit P2SH-P2WPKH | `b…` | **No** | Not a protocol limit: `CreateCoinStake()` only selects the four single-key types above (`src/wallet/staking.cpp:324`). Hidden in `blackcoin-more` Qt Receive dialog |
-| Script-hash P2SH / P2WSH | `b…` / `blk1q…` (62 chars) | **No** | Not selected by `CreateCoinStake()` (`src/wallet/staking.cpp:324`). Note P2WSH shares the `blk1q…` prefix with P2WPKH (62 vs 42 chars) |
+| Legacy P2PK | (no address) | **Yes** | v28.4 upgrades rewards to P2PKH of the same key (`src/wallet/staking.cpp:415-419`); v26.2 keeps them P2PK |
+| Taproot P2TR | `blk1p…` (62 chars) | **Yes** (descriptor wallets) | Safe once Taproot activates at height `6,165,000`. Legacy wallets cannot generate `bech32m`; v26.2 blocks `getnewaddress "" bech32m` for legacy wallets |
+| Wrapped SegWit P2SH-P2WPKH | `b…` | **No** | Not a protocol limit: `IsStakingSupportedKernelType()` only selects the four single-key types above (`src/wallet/staking.cpp:67-74, 223, 387`). Hidden in `blackcoin-more` Qt Receive dialog |
+| Script-hash P2SH / P2WSH | `b…` / `blk1q…` (62 chars) | **No** | Not selected by `IsStakingSupportedKernelType()` (`src/wallet/staking.cpp:67-74, 223, 387`). Note P2WSH shares the `blk1q…` prefix with P2WPKH (62 vs 42 chars) |
 
 ---
 
@@ -69,6 +69,7 @@ version >= 2 (v2): [version:4]          [ (0x00 0x01 if witness) ][vin][vout][ (
 - `nTime` exists **only** in v1 transactions, is an **unsigned** `uint32` (LE), and sits **before** the SegWit marker/flag.
 - The version check is **signed** (`(int32_t)version < 2`).
 - **Sighash rule:** for v1 transactions (`(int32_t)version < 2`), `nTime` is also serialized immediately after `nVersion` inside **both** the legacy (`SigVersion::BASE`) and BIP143 SegWit v0 (`SigVersion::WITNESS_V0`) sighash preimages. For v2+ transactions (`version >= 2`), `nTime` is omitted from both.
+- **Taproot sighash:** BIP341 (`SigVersion::TAPROOT` / `TAPSCRIPT`) does **not** serialize `tx.nTime` for any transaction version (`src/script/interpreter.cpp:1526-1529`). Do not add `nTime` to a Taproot sighash for v1 transactions.
 - **Fee floor:** `blackcoin-more` enforces a minimum relay/protocol fee of `100,000 sat/kvB` and at least `10,000 sat` per transaction; light clients should clamp full-tx fee estimates to `>= 10,000 sat` (Electrum-BLK enforces `MIN_TX_FEE = 10,000` on full-tx estimates while keeping per-byte feerate calculations linear for coin selection).
 - `electrumx-blk` (`DeserializerBlackcoinSegWit`) and Electrum-BLK (`transaction.py` + `script_interpreter.py`) implement these serialization, sighash, and fee rules.
 
@@ -95,31 +96,37 @@ Do **not** detect rewards by looking at `vout[1]`. Its contents changed over tim
 ### 2.3 Reward amount
 
 ```text
-net_reward = sum(value of tx.vout paying the user's scripts)
-           - sum(value of tx.vin spending the user's scripts)
+wallet_net_delta = sum(value of tx.vout paying the user's scripts)
+                 - sum(value of tx.vin spending the user's scripts)
 ```
 
-Why this formula and not "1.5 BLK":
-- The staker may **split** the output into two (`vout[2]` + `vout[3]`) above 500 BLK, and may **combine** extra small inputs of the same script (`src/wallet/staking.cpp:416-489`).
+For a canonical coinstake whose value-bearing inputs and principal outputs are all controlled by the same tracked wallet, `wallet_net_delta` is the staking reward attributable to that wallet. It is **net wallet delta, not a universal protocol-level reward attribution formula**:
+- If principal moves between scripts or owners, or the client watches only a subset of the affected scripts, the delta can include migrated principal and overstate or understate the reward.
+- For general coinstake classification, consider all coinstake inputs and outputs together and distinguish reward from principal transfers using ownership information. A client watching only one script should track the other scripts involved in principal migration, and should not count swept principal as profit. The dedicated native SegWit staking address below avoids legacy P2PK/P2PKH migration.
+
+Why the reward is not simply "1.5 BLK":
+- The staker may **split** the output into two (`vout[2]` + `vout[3]`) when total credit (`nCredit`, including reward) is at least 500 BLK, and may **combine** extra inputs—up to 10 inputs total while credit is below 250 BLK (`src/wallet/staking.cpp:479-552`).
+- Combining usually requires the **same script**, except that the v28.4 wallet also combines legacy P2PK and P2PKH outputs belonging to the **same key** in either direction (`src/wallet/staking.cpp:459-486`). A watch-only client tracking only one of those scripts sees a principal transfer as part of its delta.
 - Collected **fees** are added on top of 1.5 BLK.
-- If the staker enabled `-donationpercentage`, an extra dev-fund output is added and the user's share is **less** than 1.5 BLK.
-- The protocol only caps the total: `outputs − inputs ≤ 1.5 BLK + fees` (`src/validation.cpp:2469-2480`).
+- If the staker enabled `-donatetodevfund`, an extra dev-fund output is added and the user's share is **less** than 1.5 BLK.
+- The protocol only caps the total: `outputs − inputs ≤ 1.5 BLK + fees` (`src/validation.cpp:2474-2485`, plus the V3.2 whole-block invariant at `:2489-2494`).
 
 The client needs the parent transactions of the user's inputs to know input values. Electrum-style wallets already fetch these.
 
 > [!NOTE]
-> **Coinstake fee display:** because `sum(vout) > sum(vin)` for a coinstake, a naive `inputs − outputs` fee calculation produces a **negative** fee. Light clients should treat a coinstake's fee as `None` / `0` and display the positive net delta as the staking reward (Electrum-BLK does this in `wallet.py`).
+> **Coinstake fee display:** because `sum(vout) > sum(vin)` for a coinstake, a naive `inputs − outputs` fee calculation produces a **negative** fee. Light clients should treat a coinstake's fee as `None` / `0` and, for a canonical wallet-owned coinstake, display the positive `wallet_net_delta` as the staking reward (Electrum-BLK does this in `wallet.py`). Do not present net delta as reward attribution when principal ownership differs, as described above.
 
 ### 2.4 Maturity
 
 - **Protocol rule:** a coinbase or coinstake output can be spent once it has **500 confirmations** (`src/consensus/tx_verify.cpp:196`, `nSpendHeight − coin.nHeight ≥ 500`, with `nSpendHeight = tip + 1`).
-- The `blackcoin-more` wallet is one block more conservative (`nCoinbaseMaturity + 1`, `src/wallet/wallet.cpp:3557`).
-- UI recommendation: show coinstake outputs with `tx_height ≤ 0` or `< 500` confirmations as **Immature (n / 500)** and exclude them from the spendable balance until 500 confirmations.
+- The `blackcoin-more` wallet is one block more conservative (`nCoinbaseMaturity + 1`, `src/wallet/wallet.cpp:3577`).
+- UI recommendation: a coinstake on the active chain with `0 < confirmations < 500` should be shown as **Immature (n / 500)** and excluded from the spendable balance and running reward totals until 500 confirmations. Do not label `tx_height ≤ 0` generically as immature: coinstakes cannot normally be unconfirmed, and zero/negative heights should be handled as **Unconfirmed / Unknown**, **Conflicted**, or **Orphaned** according to the wallet's chain state.
 
 ### 2.5 Reorgs and orphaned stakes
 
-- If a tracked coinstake leaves the main chain, it is gone permanently: coinstakes are never accepted into the mempool (`src/validation.cpp:808-810`), so it can't "re-confirm" later. Never offer or attempt to broadcast/rebroadcast a coinstake transaction.
-- Remove it from running totals, or show it as **Orphaned**.
+- Coinstakes are never accepted into the mempool (`src/validation.cpp:808-810`). Never offer or attempt to broadcast/rebroadcast a coinstake as a loose transaction.
+- If a tracked coinstake leaves the active chain, remove it from running reward totals and show it as **Orphaned / Not on active chain**.
+- That state need not be permanent at the instant of a reorg: a disconnected branch can become active again, so re-evaluate the coinstake on every new tip. The protocol guarantee is that it cannot re-confirm **via the mempool**, not that an orphaned branch can never return. Once the competing chain is beyond the reorg/checkpoint horizon, the orphan can be treated as final for UX purposes.
 - Reorgs deeper than 500 blocks are rejected by nodes (and by `electrumx-blk` / Electrum-BLK via `REORG_LIMIT = 500` / `MAX_REORG_DEPTH = 500`).
 
 ### 2.6 Privacy for watch-only staking tracking
@@ -142,7 +149,7 @@ The client needs the parent transactions of the user's inputs to know input valu
 
 ## 3. Phase 2 Overview: Client-Side Staking (Proposal)
 
-The client runs the kernel check locally (one SHA-256d over 76 bytes per mature UTXO per 16-second slot) and contacts the server only when it wins.
+The client runs the kernel check locally (one SHA-256d over 76 bytes per mature UTXO per 16-second slot). It needs fresh tip information when each block arrives (or a server-pushed update), and contacts the server for a template/submission when it wins; it does not need to contact the server for every slot between blocks.
 
 ```text
 [blackmored v28.4+] --(once per block)--> getblockheader(tip): "modifier"
@@ -167,8 +174,11 @@ What the client can already compute from 80-byte headers (Electrum-BLK `blockcha
 > - **2016-block chunk checkpoints:** Electrum-style clients align chunk sync to `2016`-block boundaries (`(height + 1) % 2016 == 0`); milestone checkpoints between boundaries should be verified during chunk/header connection without advancing `max_checkpoint()` mid-chunk.
 
 What it **cannot** compute from headers and must get from the server:
-- **`nStakeModifier`.** For a PoS block it is `SHA256d(coinstake.vin[0].prevout.hash || previous modifier)` (`src/pos.cpp:33-41`, `src/validation.cpp:2508`), which needs block bodies. `blackcoin-more` v28.4 exposes it as `"modifier"` in `getblockheader` (`src/rpc/blockchain.cpp:197`). v26.2 does **not** emit it, so the server node must run v28.4+.
+- **`nStakeModifier`.** For a PoS block it is `SHA256d(coinstake.vin[0].prevout.hash || previous modifier)` (`src/pos.cpp:33-41`, `src/validation.cpp:2513-2517`), which needs block bodies. `blackcoin-more` v28.4 exposes it as `"modifier"` in `getblockheader` (`src/rpc/blockchain.cpp:197`). v26.2 exposes `"modifier"` only in `getblock` (`src/rpc/blockchain.cpp:235`), not `getblockheader`, so using `getblockheader` requires v28.4+.
 - **Mempool contents**, if the client wants to include transactions and earn fees.
+
+> [!WARNING]
+> **Trust boundary:** the tip `modifier` and any server-built template are server assertions, not data verified by the 80-byte header chain. A malicious or faulty server can make the client produce invalid or non-winning blocks (a liveness/integrity denial of service), although it cannot spend the staked UTXO or forge the client's coinstake signature. Use a trusted/own server when possible, and apply the tip-consistency checks in Section 7.
 
 *(Recommendation)* Phase 2 targets always-on desktop clients. Phones and hardware wallets are a poor fit: the key must stay unlocked and the client must react within each 16-second slot.
 
@@ -209,7 +219,11 @@ def compact_to_target(nbits: int) -> int:
     return word >> (8 * (3 - size)) if size <= 3 else word << (8 * (size - 3))
 
 def block_from_time(funding_tx_version: int, funding_tx_ntime: int, confirming_block_time: int) -> int:
-    if funding_tx_version < 2 and funding_tx_ntime:
+    # Accept the raw uint32 wire value (or a signed int32) and compare as signed.
+    signed_version = funding_tx_version & 0xffffffff
+    if signed_version >= 0x80000000:
+        signed_version -= 0x100000000
+    if signed_version < 2 and funding_tx_ntime:
         return funding_tx_ntime
     return confirming_block_time
 
@@ -234,10 +248,10 @@ The `& U256` mask reproduces the node's 256-bit wraparound exactly. It only matt
 |---|---|---|
 | UTXO maturity | `tip_height + 1 − utxo_height ≥ 500` (i.e. ≥ 500 confirmations) | `src/pos.cpp:148` |
 | Slot alignment | `nTime & 0xf == 0` | `CheckCoinStakeTimestamp()`, `src/pos.cpp:44-51` |
-| Strictly after tip | `nTime > tip.nTime` | `src/validation.cpp:4060` + `src/chain.h:312-316` |
-| Not too far ahead | `nTime ≤ node_adjusted_time + 15` | `FutureDrift()`, `src/validation.cpp:144-151` |
+| Strictly after tip | `nTime > tip.nTime` | `src/validation.cpp:4065` + `src/chain.h:312-316` |
+| Not too far ahead | `nTime ≤ node_adjusted_time + 15` | `FutureDrift()`, `src/validation.cpp:144-155, 4083` |
 | Kernel vs funding time | `nTime ≥ blockFromTime` | `src/pos.cpp:80` |
-| Coinstake time | equals block time (v2 coinstake: `nTime` not serialized, block time is used) | `src/validation.cpp:3846` |
+| Coinstake time | equals block time (v2 coinstake: `nTime` not serialized, block time is used) | `src/validation.cpp:3851-3852` |
 
 Practical consequence: only the **current** 16-second slot can be used, so check each mature UTXO once per slot. If another staker (for example one whose clock runs a few seconds fast) already filled the next slot, skip to the following one.
 
@@ -245,7 +259,7 @@ Practical consequence: only the **current** 16-second slot can be used, so check
 
 ## 5. Building a Valid PoS Block
 
-Sources: `CheckBlock()` (`src/validation.cpp:3798-3903`), `ContextualCheckBlock()` (`src/validation.cpp:4091+`), `ConnectBlock()` (`src/validation.cpp:2345-2512`), `CreateCoinStake()` (`src/wallet/staking.cpp:248-532`), `SignBlock()` (`src/node/miner.cpp:676-718`).
+Sources: `CheckBlock()` (`src/validation.cpp:3798-3903`), `ContextualCheckBlock()` (`src/validation.cpp:4091+`), `ConnectBlock()` (`src/validation.cpp:2345-2520`), `CreateCoinStake()` (`src/wallet/staking.cpp:311-595`), `SignBlock()` (`src/node/miner.cpp:689-731`).
 
 ### 5.1 Header (80 bytes, serialized exactly like Bitcoin)
 
@@ -266,22 +280,23 @@ Sources: `CheckBlock()` (`src/validation.cpp:3798-3903`), `ContextualCheckBlock(
 - Version 2 recommended.
 - `vin[0]`: null prevout, `scriptSig` starting with the BIP34 height push (`CScript() << height << OP_0`; `bad-cb-height` otherwise).
 - `vout[0]`: **empty** (value `0`, empty script).
-- `vout[1]`: SegWit witness commitment `OP_RETURN 0xaa21a9ed<32 bytes>`, **only if** any tx in the block carries witness data (e.g. a P2WPKH coinstake input). The commitment covers the wtxids of **all** transactions, coinstake included (coinbase wtxid counts as zero).
+- `vout[1]`: SegWit witness commitment `OP_RETURN 0xaa21a9ed<32 bytes>`, **required if** any tx in the block carries witness data (e.g. a P2WPKH coinstake input). The commitment covers the wtxids of **all** transactions, coinstake included (coinbase wtxid counts as zero).
+- A commitment is **optional** when no transaction has witness data; `blackcoin-more`'s assembler normally includes a valid commitment even for witness-free blocks. If no commitment is present, no transaction may carry witness data (`unexpected-witness`).
 - Exactly **1** output without a commitment, exactly **2** with one (`bad-cb-not-empty` otherwise).
-- Witness reserved value (32 zero bytes in the coinbase witness): `submitblock` adds it automatically if missing (`src/rpc/mining.cpp:988-991`).
+- Witness reserved value (32 zero bytes in the coinbase witness): `submitblock` adds it automatically if missing (`src/rpc/mining.cpp:992` → `UpdateUncommittedBlockStructures()`, `src/validation.cpp:3910-3920`).
 
 ### 5.3 `vtx[1]` — coinstake
 
 - Version 2 recommended (no `nTime` serialized; the block time is used).
 - `vin[0]`: the winning UTXO, signed normally for its script type. Its script is checked with standard script verification (SegWit/Taproot flags as activated).
-- `vin[1..]` *(optional)*: extra inputs. The `blackcoin-more` wallet only combines inputs with the **same script**, max 10 inputs, while the total is below 250 BLK.
+- `vin[1..]` *(optional)*: extra inputs. The `blackcoin-more` wallet normally combines inputs with the **same script**, up to 10 inputs total while credit is below 250 BLK. Exception: for legacy kernels it also combines P2PK outputs and P2PKH outputs belonging to the **same key**, in either direction (`src/wallet/staking.cpp:459-509`). A watch-only client must account for principal moving between those two scripts.
 - `vout[0]`: empty marker (value `0`, empty script).
 - `vout[1]`: block-signing key carrier, value `0`:
   ```text
   OP_RETURN <minter_pubkey: 33B compressed or 65B uncompressed> <nTime: 4 bytes LE>
   ```
-  - `CheckBlockSignature()` (`src/validation.cpp:3663-3701`) reads the **first push after `OP_RETURN`** and verifies `vchBlockSig` against it. Legacy P2PK `vout[1]` is also accepted.
-  - The 4-byte time is appended by `blackcoin-more` (`src/wallet/staking.cpp:364-375`) so coinstake txids differ per slot. It is not checked.
+  - `CheckBlockSignature()` (`src/validation.cpp:3668-3702`) reads the **first push after `OP_RETURN`** and verifies `vchBlockSig` against it. Legacy P2PK `vout[1]` is also accepted.
+  - The 4-byte time is appended by `blackcoin-more` (`src/wallet/staking.cpp:429-439`) so coinstake txids differ per slot. It is not checked.
   - `minter_pubkey` does **not** need to belong to the staked UTXO. `blackcoin-more` uses a separate P2PKH wallet key.
 - `vout[2..]`: principal + reward back to the user (`blackcoin-more` pays to the kernel's script; P2PK kernels are paid to P2PKH of the same key).
 - Reward cap: `sum(outputs) − sum(inputs) ≤ 1.5 BLK + fees of vtx[2..]` (`bad-cs-amount`). Since Protocol V3.2, the whole block must also not create more than the subsidy (`bad-blk-inflation`).
@@ -308,17 +323,25 @@ Submit with `submitblock <hex>`. The node decodes with plain network serializati
 ## 6. Using the Existing `checkkernel` RPC (Prototype Only)
 
 `checkkernel '[{"txid":"…","vout":n}]' [createblocktemplate]` (`src/wallet/rpc/staking.cpp`):
-- Is a **wallet** RPC (needs a loaded wallet, can be empty).
+- Is a **wallet** RPC. It needs a loaded wallet, which may hold no funds; however, `createblocktemplate=true` still obtains or creates a legacy P2PKH `SignKey` from that wallet, so a blank or watch-only wallet unable to generate keys can fail even if the external client intends to use its own minter key.
 - Only tests the **current** masked slot.
 - Returns `found`, `kernel {txid, vout, time}`, and with `true` also `blocktemplate`, `blocktemplatefees`, `blocktemplatesignkey`.
 
-> [!WARNING]
-> The returned `blocktemplate` is built by `CreateNewBlock()` **without a wallet**, i.e. on the PoW code path (`src/node/miner.cpp:218-222`, `src/wallet/rpc/staking.cpp:370`). It is **not** submittable as-is. A client must:
-> 1. Replace `nBits` with the **PoS** target (the template carries the PoW target).
-> 2. Empty `vtx[0].vout[0]` (the template pays `fees + 10,000 BLK` there, because `GetBlockSubsidy()` defaults to PoW).
-> 3. Insert its own coinstake as `vtx[1]`.
-> 4. Recompute the witness commitment (the template's commitment was computed before the coinstake existed), or drop it if no tx has witness data.
-> 5. Recompute `hashMerkleRoot`, set `nNonce = 0`, sign, and serialize as in Section 5.5.
+> [!NOTE]
+> **Updated in `v28.4.2` & `v26.2.2`:** `checkkernel(..., true)` now passes `options.pos_block_time = static_cast<uint32_t>(nTime)` to `CreateNewBlock()` (`v28.4`: `src/wallet/rpc/staking.cpp:374`, `src/node/miner.cpp:222-230`; `v26.2`: `src/wallet/rpc/staking.cpp:335`, `src/node/miner.cpp:206`). The returned `blocktemplate` is already a **PoS-shaped template** with:
+> - PoS `nBits`,
+> - empty `vtx[0].vout[0]`,
+> - masked `nTime` and the assembler's internal `BLOCK_PROOF_OF_STAKE` flag,
+> - `+12,000` weight reserve for the external coinstake.
+>
+> `nFlags` is not serialized in the returned `blocktemplate` hex: the RPC uses `SER_DISK` (`src/wallet/rpc/staking.cpp:383-386`), while `CBlockHeader` serializes `nFlags` only with `SER_POSMARKER` (`src/primitives/block.h:40-44`). This does not affect submission because `submitblock` infers PoS from the coinstake body and sets the flag itself (`src/rpc/mining.cpp:977-979`).
+>
+> *(Older releases before `v28.4.2` / `v26.2.2` returned a PoW template and required replacing `nBits` and emptying `vtx[0].vout[0]`.)*
+>
+> Because the external coinstake does not exist yet when the template is built, the client still must:
+> 1. Insert its own coinstake as `vtx[1]`.
+> 2. Recompute the witness commitment so it covers `vtx[1]`. If no transaction has witness data, either keep a correctly recomputed commitment or drop it; both are valid.
+> 3. Recompute `hashMerkleRoot`, set `nNonce = 0`, sign, and serialize as in Section 5.5.
 
 Other notes:
 - `blocktemplatesignkey` is a key from the **node's** wallet. A non-custodial client should use its **own** `minter_pubkey`.
@@ -342,21 +365,30 @@ Proposed minimal additions:
 
 | Method | Returns / Does | Daemon call |
 |---|---|---|
-| `blockchain.staking.tip_info()` | `{height, hash, time, modifier, next_pos_bits}`, cached once per block | `getblockheader <tip>` (v28.4+ for `modifier`) |
-| `blockchain.staking.submit_block(hex)` | Forwards a finished block, returns the BIP22 result | `submitblock` |
-| `blockchain.staking.get_template(n_time)` *(optional)* | Cached mempool txs valid for `n_time` + total fees | Needs a new node RPC (below) |
+| `blockchain.staking.tip_info()` | `{height, hash, time, modifier, next_pos_bits}`, cached per **tip hash** (never by height alone) | `getblockheader <tip>` (v28.4+ for `modifier`) |
+| `blockchain.staking.submit_block(hex)` | Forwards a finished block, returns the BIP22 result (`null` = accepted) | `submitblock` |
+| `blockchain.staking.get_template(n_time)` *(optional)* | `{tip_hash, tip_height, n_time, txs_hex[], total_fees}` for mempool txs valid at `n_time` | Needs a new node RPC (below) |
 
-Also needed: a coinstake-aware notification so clients learn about their own orphaned stakes quickly. The existing `blockchain.headers.subscribe` covers new tips.
+**Tip-consistency and client-lifecycle requirements:**
+- Treat `modifier`, `next_pos_bits`, and the template as server assertions, not header-verified consensus data. A faulty server can cause invalid or non-winning blocks; it cannot spend the client's UTXO.
+- Pin every candidate to one tip: `{tip_hash, height, tip_time, modifier, next_pos_bits, n_time, template}`. Never combine fields or a template obtained from different tips.
+- Verify `next_pos_bits` against the PoS target computed locally from the last two PoS headers; reject a mismatch or fall back to the local value.
+- On every new tip or reorg, discard cached kernel results, templates, partial blocks, and signatures. Recheck that the stake UTXO is still unspent and mature enough, and recompute `blockFromTime` if the funding transaction's confirmation changed.
+- When submitting to multiple servers, require the same `tip_hash` and candidate `n_time` before treating responses as equivalent.
 
-**Proposed node RPC:** a wallet-free `getpostemplate` on `blackmored` returning PoS `nBits`, tip `modifier`, and a mempool tx list filtered for a given block time with coinstake weight reserved. This removes the need for a loaded wallet and avoids the PoW-template rewrite in Section 6.
+Also needed: a server-push subscription (or client polling) for templates if clients are to pre-push before each slot boundary; `blockchain.headers.subscribe` only announces new tips. A coinstake-aware notification is also desirable so clients learn about orphaned stakes quickly.
+
+**Server hardening for operators:** `submit_block` accepts attacker-controlled block hex and invokes expensive daemon validation. Operators should enforce a maximum request size, per-IP/client rate limits, concurrency limits, and an access policy appropriate to a public or private server. Malformed hex/deserialization/daemon RPC errors should be returned as JSON-RPC errors, distinct from BIP22 rejections and the successful `null` result.
+
+**Proposed node RPC:** a wallet-free `getpostemplate` on `blackmored` returning the tip hash/height, PoS `nBits`, tip `modifier`, and a mempool tx list filtered for a given block time with coinstake weight reserved. The result must bind all fields to the same tip. This removes the need for a loaded wallet (avoiding `checkkernel`'s wallet requirement in Section 6).
 
 ---
 
 ## 8. Latency & Orphan Risk *(estimates)*
 
-- An orphan happens when two stakers produce a block for the **same** slot and the other block reaches most peers first.
-- With 64-second spacing and 16-second slots, about one in four slots has a winner. Assuming winners are Poisson-distributed, roughly **14%** of winning slots have a second winner. *(estimate)*
-- In the other ~86%, extra client latency costs nothing.
+- A common orphan race happens when two stakers produce a block for the **same** slot and the other block wins the race to peers; orphans can also arise from other propagation or competing-tip races.
+- With 64-second spacing and 16-second slots, the expected number of winners per slot is `λ = 16/64 = 0.25`. If winners are independent and Poisson-distributed, `P(N ≥ 2 | N ≥ 1) = 1 − λe^(−λ)/(1 − e^(−λ)) ≈ 11.98%`, so roughly **12%** of winning slots have a second winner. Conditional on *your* block winning, the probability of at least one competing winner in that slot is `1 − e^(−λ) ≈ 22.1%`. *(estimate)*
+- In the other ~88% of winning slots there is no same-slot competitor, so extra client latency costs nothing.
 - In a tie, every ~100 ms of extra delay versus the competing staker lowers the chance of winning the race.
 
 | Step | Local full node | Light client via ElectrumX *(estimate)* |
@@ -369,9 +401,11 @@ Also needed: a coinstake-aware notification so clients learn about their own orp
 Mitigations *(recommendations)*:
 - Use a nearby ElectrumX server (< 100 ms round trip).
 - Keep the clock NTP-synced.
-- Pre-push the template before each slot boundary.
-- Submit to 2–3 servers in parallel.
+- Pre-push the template before each slot boundary (requires the push mechanism noted in Section 7).
+- Submit to 2–3 servers in parallel when orphan resistance matters more than privacy.
 - Fall back to an empty block if the template is late.
+
+**Phase 2 privacy trade-off:** every server that receives `submit_block` sees the submitting IP, staking outpoint, reward script, and block-signing public key. Parallel submission therefore links those details across multiple operators. Use the user's own ElectrumX server alongside their staking node for the strongest privacy, and disclose that multi-server failover trades privacy for relay speed.
 
 Watch-only Phase 1 tracking is unaffected by latency.
 
@@ -381,7 +415,7 @@ Watch-only Phase 1 tracking is unaffected by latency.
 
 | Component | Today | Gap |
 |---|---|---|
-| `blackcoin-more` v28.4.x | Full staking, `getblockheader` with `modifier`, `checkkernel`, `submitblock`, `-txindex=1` sufficient for `electrumx-blk` | No wallet-free PoS template RPC; no `txospenderindex` (ElectrumX protocol `1.7`) |
-| `blackcoin-more` v26.2.x | Staking, `checkkernel`, `submitblock` | `getblockheader` lacks `modifier`; converts P2PKH stake rewards to P2PK |
-| `electrumx-blk` (`electrumx-blk` branch, ElectrumX `2.0.1` base) | `DeserializerBlackcoinSegWit`, `BlackcoinDaemon`, `BlackcoinElectrumX` (protocol `1.6`), `txindex`-only check, signed-int32 header hashing, `REORG_LIMIT = 500`, Python `>= 3.12`, RocksDB/LevelDB + `uvloop`/`orjson`, verified live on mainnet & testnet with v28.4.2 | No staking methods (Section 7) |
-| Electrum-BLK (`develop`, Electrum 4.9.0 base) | Full header verification (PoS `nBits`, buffered hybrid PoW/PoS scan, 16 s mask, V2 boundary ceiling, `MAX_REORG_DEPTH = 500`, 2016-block checkpoints through `6,148,799` mainnet / `3,074,399` testnet, throttled `--full-sync` verified end-to-end on mainnet & testnet); v1/v2 SegWit tx & BIP143/legacy sighash; `Transaction.is_coinstake()`, 500-block maturity, `fee = None` for coinstakes, `MIN_TX_FEE = 10,000 sat`; native + wrapped SegWit; KeepKey/Trezor/Ledger aligned; Lightning/Swaps/Nostr/2FA disabled; `/32`/`/128` server bucketing | No Phase 2 client-side staking (kernel search / block submission) |
+| `blackcoin-more` v28.4.2 | Full staking, `getblockheader` with `modifier`, PoS-shaped `checkkernel` template (`pos_block_time`), `submitblock`, `-txindex=1` sufficient for `electrumx-blk` | No wallet-free PoS template RPC; no `txospenderindex` (ElectrumX protocol `1.7`) |
+| `blackcoin-more` v26.2.2 | Staking, PoS-shaped `checkkernel` template (`pos_block_time`), `getblock` with `modifier`, `submitblock` | `getblockheader` lacks `modifier` (only `getblock` emits it); converts P2PKH stake rewards to P2PK; legacy wallets block `bech32m` |
+| `electrumx-blk` (`electrumx-blk` branch, ElectrumX `2.0.1` base) | `DeserializerBlackcoinSegWit`, `BlackcoinDaemon`, `BlackcoinElectrumX` (protocol `1.6`), `txindex`-only check, signed-int32 header hashing, `REORG_LIMIT = 500`, Python `>= 3.12`, RocksDB/LevelDB + `uvloop`/`orjson`, verified live on mainnet & testnet with v28.4.2 (latest commit `2026-12-16`) | No staking methods (Section 7) |
+| Electrum-BLK (`develop`, Electrum 4.9.0 base; latest tagged release still `v4.5.8` from `2025-02-07`) | Full header verification (PoS `nBits`, buffered hybrid PoW/PoS scan, 16 s mask, V2 boundary ceiling, `MAX_REORG_DEPTH = 500`, 2016-block checkpoints through `6,148,799` mainnet / `3,074,399` testnet, throttled `--full-sync` verified end-to-end on mainnet & testnet); v1/v2 SegWit tx & BIP143/legacy sighash; `Transaction.is_coinstake()`, 500-block maturity, `fee = None` for coinstakes, `MIN_TX_FEE = 10,000 sat`; native + wrapped SegWit; KeepKey/Trezor/Ledger aligned; Lightning/Swaps/Nostr/2FA disabled; `/32`/`/128` server bucketing (latest commit `2026-12-16`) | No Phase 2 client-side staking (kernel search / block submission) |

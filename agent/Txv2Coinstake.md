@@ -1,24 +1,27 @@
 # v2 Coinstake — TxID Collision Analysis
 
-**Status:** COMPLETED. (The collision is fixed natively via Option E: embedding the masked timestamp in the OP_RETURN carrier).
+**Last Updated:** 2026-12-20
+**Reference implementation:** `blackcoin-more` `v28.4.2`
+**Status:** COMPLETED. (The collision is fixed natively via Option E: embedding the masked timestamp in the OP_RETURN carrier.)
+
 ## The Root Cause
 
-Blackcoin v2 transactions drop `nTime` from serialization:
+Blackcoin v2 transactions drop `nTime` from serialization (`src/primitives/transaction.h:234-237, 279-280`, using signed `int32_t` comparison for `26.2` compatibility):
 
 ```cpp
 // transaction.h
-if (tx.version < 2)
+if (static_cast<int32_t>(tx.version) < 2)
     s << tx.nTime;   // v1: serialized (4 bytes)
 else
-    tx.nTime = 0;     // v2: stripped
+    tx.nTime = 0;    // v2: stripped
 ```
 
 The same check exists across **all** sighash paths:
-- **Legacy sighash** (`interpreter.cpp:1334-1337`): `CTransactionSignatureSerializer` only serializes `nTime` if `static_cast<int32_t>(version) < 2`
-- **BIP143 (SegWit v0)** (`interpreter.cpp:1611-1614`): same — only includes `nTime` if `static_cast<int32_t>(version) < 2`
-- **BIP341 (Taproot / SegWit v1)**: does not serialize `nTime` at all
+- **Legacy sighash** (`src/script/interpreter.cpp:1334-1337`): `CTransactionSignatureSerializer` only serializes `nTime` if `static_cast<int32_t>(txTo.version) < 2`
+- **BIP143 (SegWit v0)** (`src/script/interpreter.cpp:1611-1615`): same — only includes `nTime` if `static_cast<int32_t>(txTo.version) < 2`
+- **BIP341 (Taproot / SegWit v1)** (`src/script/interpreter.cpp:1490-1577`): does not serialize `nTime` at all
 
-Since `nTime` is excluded from the sighash, the message being signed is identical every time → RFC6979 deterministic signatures produce the **same signature** → `scriptSig` is the same → the serialized non-witness bytes are identical → **same txid**.
+Since `nTime` is excluded from the sighash, the message being signed is identical every time → RFC6979 deterministic signatures produce the **same signature** → `scriptSig` is the same → the serialized non-witness bytes are identical → **same txid**. *(For SegWit P2WPKH/P2TR inputs, signatures live in the witness stack and are excluded from the txid altogether, so even a varying signature would not change the txid without Option E.)*
 
 This affects **all** single-input v2 coinstakes regardless of wallet or address type.
 
@@ -54,7 +57,7 @@ Previous versions of this doc incorrectly claimed legacy (P2PKH) coinstakes avoi
 1. For v2, **both** legacy and BIP143 sighash exclude `nTime`
 2. Same transaction bytes → same sighash → RFC6979 → same signature → same `scriptSig` → same txid
 3. Wallet type (legacy BDB vs descriptor SQLite) is irrelevant
-4. `SignTransaction` zeroing `nTime` at `sign.cpp:823` is redundant for v2 (the legacy `CTransactionSignatureSerializer` also skips it at `interpreter.cpp:1333`)
+4. `SignTransaction()` zeroing `nTime` at `src/script/sign.cpp:823-824` is redundant for the **v2 sighash** (the legacy `CTransactionSignatureSerializer` also skips it at `interpreter.cpp:1334`), though it still clears `mtx.nTime` in memory — which is why `CreateCoinStake()` saves and restores `txNew.nTime` around `wallet.SignTransaction()` (`src/wallet/staking.cpp:576, 583`).
 
 ## When This Actually Happens
 
@@ -113,7 +116,7 @@ Embed the block timestamp (the masked 16-second boundary) as a **3rd push** in `
 vout[1]: OP_RETURN <33-byte-pubkey> <4-byte-timestamp>
 ```
 
-`CheckBlockSignature` (`src/validation.cpp:3930-3968`) reads exactly **2** `GetOp` calls — `OP_RETURN` + `pubkey`. The 3rd push is **ignored by the verifier** but **included in the serialized transaction** and therefore in both the sighash and the txid.
+`CheckBlockSignature()` (`src/validation.cpp:3668-3702`) reads exactly **2** `GetOp` calls — `OP_RETURN` + `pubkey`. The 3rd push is **ignored by the verifier** but **included in the serialized transaction** and therefore in both the sighash and the txid.
 
 Each retry after an orphan lands in a different 16-second window → different timestamp → different `vout[1]` → **different sighash/signature and different txid** (the kernel input's `SIGHASH_ALL` signature now cryptographically commits to the staking window timestamp).
 
@@ -125,7 +128,7 @@ Each retry after an orphan lands in a different 16-second window → different t
 
 ### Regtest Verification (June 25, 2026)
 
-*(Historical test run prior to the later P2PK → P2PKH reward auto-upgrade in `src/wallet/staking.cpp:347-352`.)*
+*(Historical test run prior to the later P2PK → P2PKH reward auto-upgrade in `src/wallet/staking.cpp:417-420`.)*
 
 Single example (legacy BDB wallet, height 664):
 ```
@@ -168,10 +171,11 @@ All demonstrate: timestamp varies per 16-second window, changing vout[1] bytes �
 
 ## Key Files
 
-- `src/primitives/transaction.h:233-236, 277-278` — nTime stripped for v2
-- `src/script/interpreter.cpp:1334-1337` — legacy sighash strips nTime for v2
-- `src/script/interpreter.cpp:1611-1614` — BIP143 sighash strips nTime for v2
-- `src/script/sign.cpp:823-824` — `SignTransaction` zeroes nTime (redundant for v2)
-- `src/wallet/staking.cpp:345-371` — `OP_RETURN` carrier + timestamp in `CreateCoinStake`
-- `src/validation.cpp:3930-3968` — `CheckBlockSignature` `OP_RETURN` path
+- `src/primitives/transaction.h:234-237, 279-280` — `nTime` stripped for `static_cast<int32_t>(version) >= 2`
+- `src/script/interpreter.cpp:1334-1337` — legacy sighash strips `nTime` for v2+
+- `src/script/interpreter.cpp:1490-1577` — BIP341 Taproot/Tapscript sighash (never serializes `nTime`)
+- `src/script/interpreter.cpp:1611-1615` — BIP143 sighash strips `nTime` for v2+
+- `src/script/sign.cpp:823-824` — `SignTransaction()` zeroes `nTime` in memory (redundant for v2 sighash; restored by `CreateCoinStake()` at `src/wallet/staking.cpp:576, 583`)
+- `src/wallet/staking.cpp:414-439` — `OP_RETURN` carrier + 4-byte LE timestamp in `CreateCoinStake()`
+- `src/validation.cpp:3668-3702` — `CheckBlockSignature()` `OP_RETURN` path
 - `agent/P2PKMigration.md` — combining-final description and on-chain audit

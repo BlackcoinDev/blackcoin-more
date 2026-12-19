@@ -1,5 +1,8 @@
 # Staker Timing and Wake/Sleep Design
 
+**Last Updated:** 2026-12-20
+**Reference implementation:** `blackcoin-more` `v28.4.2`
+
 This document describes the staking timing logic in Blackcoin More, which uses a single-responsibility design for computing sleep boundaries (applied via the Staker Timing Refactor).
 
 ---
@@ -50,7 +53,7 @@ void CWallet::updatedBlockTip()
 
 ## 2. Wake/Sleep Primitive
 
-**File:** `src/node/miner.cpp`
+**File:** `src/node/miner.cpp:642-674`
 
 ```cpp
 bool SleepStaker(CWallet *pwallet, uint64_t milliseconds) {
@@ -58,15 +61,28 @@ bool SleepStaker(CWallet *pwallet, uint64_t milliseconds) {
 
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
 
-    if (pwallet->m_new_block_arrived.exchange(false)) return true;
+    // Check closing first so StopStake() exits immediately even if a new-block
+    // notification is pending, then check m_new_block_arrived before waiting.
+    if (pwallet->IsStakeClosing()) {
+        return false;
+    }
+    if (pwallet->m_new_block_arrived.exchange(false)) {
+        return true;
+    }
 
     while (std::chrono::steady_clock::now() < deadline) {
-        if (pwallet->IsStakeClosing()) return false;
+        if (pwallet->IsStakeClosing())
+            return false;
 
         auto result = pwallet->cv_new_block.wait_until(lock, deadline);
 
+        if (pwallet->IsStakeClosing())
+            return false;
+
         if (result == std::cv_status::no_timeout) {
-            if (pwallet->m_new_block_arrived.exchange(false)) return true;
+            if (pwallet->m_new_block_arrived.exchange(false)) {
+                return true;
+            }
         }
     }
 
@@ -108,7 +124,7 @@ If the MTP is pushed far into the future (e.g. by a malicious peer), this functi
 
 ## 4. Timer Guard
 
-**File:** `src/node/miner.cpp`
+**File:** `src/node/miner.cpp:248-296`
 
 ```cpp
 int64_t nSearchTime = txCoinStake.nTime;
@@ -116,7 +132,7 @@ int64_t nSearchTime = txCoinStake.nTime;
 // Skip staking attempts if search time has not advanced past the current MTP.
 if (nSearchTime <= pindexPrev->GetMedianTimePast()) {
     if (pwallet->m_last_coin_stake_search_time > 0 && nSearchTime > pwallet->m_last_coin_stake_search_time) {
-        pwallet->m_last_coin_stake_search_interval = nSearchTime - pwallet->m_last_coin_stake_search_time;
+        pwallet->m_last_coin_stake_search_interval.store(nSearchTime - pwallet->m_last_coin_stake_search_time);
     }
     pwallet->m_last_coin_stake_search_time = nSearchTime;
     pwallet->m_last_coin_stake_search_tip = pindexPrev->GetBlockHash();
@@ -136,7 +152,7 @@ if (nSearchTime > pwallet->m_last_coin_stake_search_time ||
         // ... coinstake found ...
     }
     if (pwallet->m_last_coin_stake_search_time > 0 && nSearchTime > pwallet->m_last_coin_stake_search_time) {
-        pwallet->m_last_coin_stake_search_interval = nSearchTime - pwallet->m_last_coin_stake_search_time;
+        pwallet->m_last_coin_stake_search_interval.store(nSearchTime - pwallet->m_last_coin_stake_search_time);
     }
     pwallet->m_last_coin_stake_search_time = nSearchTime;
     pwallet->m_last_coin_stake_search_tip = currentTipHash;
@@ -198,7 +214,7 @@ These pauses happen *before* any UTXOs are evaluated, ensuring the staker never 
 
 | File | Role |
 |---|---|
-| `src/wallet/wallet.cpp` | `updatedBlockTip()` — pure wake signal |
-| `src/wallet/wallet.h` | `cv_new_block`, `cv_block_mutex`, `m_new_block_arrived`, `m_last_coin_stake_search_time`, `m_last_coin_stake_search_tip` |
-| `src/node/miner.cpp` | `MsUntilNextWindow()`, `SleepStaker()`, `CreateNewBlock()` (timer guard), `PoSMiner()` (sleep paths) |
-| `src/node/miner.h` | `DEFAULT_STAKETIMIO` |
+| `src/wallet/wallet.cpp:1617-1636` | `updatedBlockTip()` — pure wake signal |
+| `src/wallet/wallet.h:453-462, 747` | `cv_new_block`, `cv_block_mutex`, `m_new_block_arrived`, `m_last_coin_stake_search_time`, `m_last_coin_stake_search_tip`, `m_last_coin_stake_search_interval` |
+| `src/node/miner.cpp:54-68, 248-296, 642-674, 748-895` | `MsUntilNextWindow()`, `SleepStaker()`, `CreateNewBlock()` (timer guard), `PoSMiner()` (sleep paths) |
+| `src/node/miner.h:51` | `DEFAULT_STAKETIMIO` |

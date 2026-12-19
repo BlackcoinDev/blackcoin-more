@@ -1,10 +1,10 @@
 # BIP-360 (Pay-to-Merkle-Root / P2MR) & Impact on Blackcoin
 
-**Last Updated:** 2026-12-16
+**Last Updated:** 2026-12-20
 **Upstream Specs:**
-- [BIP-360 — Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) (`v0.13.0`, Draft, assigned 2024-12-18)
-- [BIP-363 — SHRINCS: A Hash-Based Semi-Stateful Signature Scheme](https://github.com/SHRINCS/shrincs-bip/blob/main/SHRINCS.md) (`v0.2.0`, Draft, assigned 2026-12-15)
-**Target Codebase:** `blackcoin-more` (`v28.4.x` / `v26.2.x` in testing)
+- [BIP-360 — Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) (`v0.13.0`, Draft, assigned 2024-12-18; latest merged PR #2413 on 2026-12-18)
+- [BIP-363 — SHRINCS: A Compact Hash-Based Signature Scheme](https://github.com/SHRINCS/shrincs-bip/blob/main/SHRINCS.md) (`v0.2.0`, Draft, assigned 2026-12-15; `bitcoin/bips` PR #2407 still open/unmerged; latest commit 2026-12-18)
+**Target Codebase:** `blackcoin-more` (`v28.4.2` / `v26.2.2`, released 2026-12-20)
 
 ---
 
@@ -16,7 +16,7 @@
    - **Does NOT protect alone:** **Short-exposure quantum attacks** (stealing a key during the brief mempool confirmation window when spending). That requires a **Phase 2** soft fork adding post-quantum (PQ) signature opcodes or tapleaf versions (such as **BIP-363 SHRINCS**).
 3. **Why Blackcoin should care:**
    - **Wait for upstream:** BIP-360 is still **Draft** on Bitcoin (not yet merged/activated in Bitcoin Core). Do **not** implement early; wait for upstream stabilization and pull it cleanly on top of Taproot (locked in on Blackcoin mainnet at `6,150,000`, activating at **`6,165,000`**; already active on testnet).
-   - **Cold storage vs. active PoS staking:** P2MR protects **cold storage** (while preserving Tapscript + future PQ upgrades). **Active PoS staking** in `blackcoin-more` currently reveals the staking UTXO's public key on its first stake and pays rewards back to the same script (`src/wallet/staking.cpp:356`), so full quantum-safe staking requires **BIP-360 + PQ signatures (e.g., SHRINCS `BXMSS`) + a PQ block-signature (`vchBlockSig`) path**.
+   - **Cold storage vs. active PoS staking:** P2MR protects **cold storage** (while preserving Tapscript + future PQ upgrades). **Active PoS staking** in `blackcoin-more` currently reveals the staking UTXO's public key on its first stake and pays rewards back to the same script (`src/wallet/staking.cpp:422`), so full quantum-safe staking requires **BIP-360 + PQ signatures (e.g., SHRINCS `BXMSS`) + a PQ block-signature (`vchBlockSig`) path**.
    - **Bonus Blackcoin advantage:** Blackcoin's **64-second target block time** (~10× faster than Bitcoin's 600s) naturally shrinks the mempool short-exposure window by ~10×.
 
 ---
@@ -24,7 +24,7 @@
 ## 1. What Is BIP-360 (Pay-to-Merkle-Root / P2MR)?
 
 **Authors:** Hunter Beast, Ethan Heilman, Isabel Foxen Duke
-**Status:** Draft (`v0.13.0`, updated 2026-12-04)
+**Status:** Draft (`v0.13.0` dated 2026-12-04; latest clarification PR #2413 merged 2026-12-18 — no Bitcoin Core mainnet activation PR yet)
 **Requires:** BIP-340 (Schnorr), BIP-341 (Taproot), BIP-342 (Tapscript)
 **Naming history:** Originally proposed as **P2QRH** (Pay-to-Quantum-Resistant-Hash, Sep 2024) → renamed **P2TSH** (Pay-to-Tapscript-Hash, Sep 2025) → renamed **P2MR** (Pay-to-Merkle-Root, Feb 2026).
 
@@ -92,6 +92,7 @@ Witness stack:
    - Require `k_m == q`.
 8. Execute `s` under **BIP-342** rules using the remaining witness stack elements.
    - **v0.13.0 note:** In v0.12.0 depth-0 trees (`m = 0`) were briefly anyone-can-spend; **v0.13.0 reverted this** so depth-0 leaf scripts execute normally (leaving incentives to relay policy).
+   - **PR #2413 clarification (2026-12-18):** Sorted `TapBranch` children in the BIP-360 pseudocode (matching BIP-341 and all 13 construction test vectors) and confirmed these script validation rules apply **only** to the native 34-byte `OP_2 OP_PUSHBYTES_32 <hash>` output (not P2SH-wrapped or other-length v2 programs).
 
 ### Sighash Construction
 
@@ -129,6 +130,7 @@ Phase 2: PQ Signature Soft Fork (e.g., BIP-363 SHRINCS)
 
 ### BIP-363 (SHRINCS) at a Glance (`v0.2.0` Draft)
 
+- **Layer / Status:** `Applications` (pure cryptographic spec — does not add opcodes or protocol rules by itself); `bitcoin/bips` PR #2407 is still open/unmerged (canonical draft at `SHRINCS/shrincs-bip`, updated 2026-12-18).
 - **Primitive:** Pure **SHA-256** (zero lattice/code assumptions; NIST Category 1 — 128-bit classical / 64-bit quantum security).
 - **Public key:** **48 bytes** (`pk_seed[16] || sl_root[16] || sf_root[16]`).
 - **Hybrid semi-stateful design:**
@@ -159,35 +161,38 @@ When BIP-360 stabilizes upstream, these are the exact integration points in `bla
 
 | File | Current Hook / Lines | What BIP-360 Changes |
 | :--- | :--- | :--- |
+| `src/addresstype.{h,cpp}` | `CTxDestination` (`addresstype.h:144`) | Add dedicated `WitnessV2P2MR` (32-byte) destination type separate from `WitnessUnknown`. |
+| `src/key_io.cpp` | `DestinationEncoder` / `DecodeDestination()` (`key_io.cpp:190-212`) | Encode/decode Bech32m witness v2 (`blk1z…` / `tblk1z…`) with exact 32-byte program check; update unsupported-version error message. |
 | `src/script/interpreter.h` / `.cpp` | `PrecomputedTransactionData::Init()` (`interpreter.cpp:1425-1431`) | Currently sets `uses_bip341_taproot` only for `OP_1` + 32B. **Must also match `OP_2` + 32B** so `m_spent_amounts_single_hash` and `m_spent_scripts_single_hash` are precomputed for P2MR! |
 | `src/script/interpreter.cpp` | `VerifyWitnessProgram()` (`interpreter.cpp:1890-1922`) | Add `witversion == 2 && program.size() == 32 && !is_p2sh` branch gated by new `SCRIPT_VERIFY_P2MR` flag; skip key-path check and run P2MR Merkle-root + Tapscript validation. |
-| `src/policy/policy.h` | `STANDARD_SCRIPT_VERIFY_FLAGS` (`policy.h:105-118`) | **CRITICAL:** Add `SCRIPT_VERIFY_P2MR` here! Remember the Taproot signing bug documented in [P2TRSigningFix.md](P2TRSigningFix.md) — omitting the flag from `STANDARD_SCRIPT_VERIFY_FLAGS` causes wallet descriptor signing to produce empty witnesses! |
+| `src/policy/policy.h` / `.cpp` | `STANDARD_SCRIPT_VERIFY_FLAGS` (`policy.h:105-118`) & `IsStandard()` (`policy.cpp:91-92`) | **CRITICAL:** Add `SCRIPT_VERIFY_P2MR` to `STANDARD_SCRIPT_VERIFY_FLAGS` (omitting it causes wallet descriptor signing to produce empty witnesses — see [P2TRSigningFix.md](P2TRSigningFix.md)), and allow the new `TxoutType` in `IsStandard()` once activated while keeping `WITNESS_UNKNOWN` rejected. |
 | `src/script/solver.h` / `.cpp` | `TxoutType` (`solver.cpp:30, 165-167`) | Add `TxoutType::WITNESS_V2_P2MR` matching `OP_2 <32B>`. |
 | `src/kernel/chainparams.cpp` | `vDeployments` (`chainparams.cpp:121-131`) | Add `DEPLOYMENT_P2MR` on a fresh BIP9 bit (e.g., bit `3`, since Taproot uses bit `2`) with 15,000-block window / 80% threshold. |
-| `src/script/descriptor.cpp`, `src/wallet/`, `src/psbt.cpp` | Output descriptors & wallet signing | Add upstream P2MR descriptor syntax (e.g., `mr(...)` once finalized), keypool/address generation (`blk1z…`), and PSBT script-path signing fields. |
-| `src/validation.cpp` | `ContextualCheckBlock()` (`validation.cpp:4169-4180`) & `GetBlockScriptFlags()` | Lift the V3.2 `witness_version > 1` check to `witness_version > 2` **only** once Protocol V3.3 / P2MR activates, and enable `SCRIPT_VERIFY_P2MR` at the exact same activation point so v2 is never anyone-can-spend. |
+| `src/script/descriptor.cpp`, `src/wallet/`, `src/psbt.cpp` | Output descriptors & wallet signing | Add upstream P2MR descriptor syntax (e.g., `mr(...)` once finalized), a dedicated `InferScript()` branch above `ExtractDestination()` (`descriptor.cpp:1968-2009` pattern), keypool/address generation (`blk1z…`), and PSBT script-path signing fields. |
+| `src/pos.cpp` | `CheckProofOfStake()` (`pos.cpp:178-188`) | **CRITICAL (Blackcoin-only):** `CheckProofOfStake()` builds its own `script_flags` separately from `GetBlockScriptFlags()` (currently `P2SH` + `DEPLOYMENT_SEGWIT` + `DEPLOYMENT_TAPROOT` via `DeploymentActiveAfter()`). If P2MR kernels are allowed, add `SCRIPT_VERIFY_P2MR` here too and keep activation gating in lockstep with `validation.cpp`. |
+| `src/validation.cpp` | `ContextualCheckBlock()` (`validation.cpp:4169-4183`) & `GetBlockScriptFlags()` (`validation.cpp:2181-2196`) | Lift the V3.2 `witness_version > 1` check to `witness_version > 2` **only** once Protocol V3.3 / P2MR activates, and enable `SCRIPT_VERIFY_P2MR` at the exact same activation point so v2 is never anyone-can-spend. |
 
 ### 4.3 Proof-of-Stake (PoS) Staking Impact (Blackcoin-Specific!)
 
 This is where Blackcoin differs dramatically from Bitcoin:
 
-1. **`CreateCoinStake()` does NOT support P2MR out of the box (`src/wallet/staking.cpp:324`):**
-   - Currently `CreateCoinStake()` explicitly whitelists only 4 single-key output types:
+1. **`CreateCoinStake()` does NOT whitelist P2MR out of the box (`src/wallet/staking.cpp:67-74, 223, 387`):**
+   - Currently `IsStakingSupportedKernelType()` (`src/wallet/staking.cpp:67-74`, enforced in `AvailableCoinsForStaking()` at `:223`, `CreateCoinStake()` at `:387`, and `src/wallet/rpc/spend.cpp:378`) whitelists only 4 output types:
      `PUBKEY`, `PUBKEYHASH`, `WITNESS_V0_KEYHASH`, and `WITNESS_V1_TAPROOT`.
-   - Because P2MR has **no key path**, staking a P2MR UTXO requires extending `CreateCoinStake()` to construct and sign a script-path witness (e.g., a known single-leaf `OP_CHECKSIG` or future PQ-signature leaf).
+   - For descriptor wallets (`!wallet.IsLegacy()`), `CreateCoinStake()` already delegates signing to `wallet.SignTransaction(txNew, coins, SIGHASH_ALL, input_errors)` (`src/wallet/staking.cpp:549-568`) — so once descriptor/PSBT script-path signing supports P2MR, `CreateCoinStake()` does **not** need custom manual witness assembly (just whitelist updates, `SIGHASH_ALL` vs `SIGHASH_DEFAULT` / legacy-wallet handling, and keeping `src/pos.cpp:178-188` in sync).
 
-2. **Active Staking Breaks Long-Exposure Hiding Today (`src/wallet/staking.cpp:356`):**
-   - In `CreateCoinStake()`, rewards are sent back to the **exact same `scriptPubKey`** as the staking kernel (`scriptPubKeyOut = scriptPubKeyKernel;`).
+2. **Active Staking Breaks Long-Exposure Hiding Today (`src/wallet/staking.cpp:422`):**
+   - In `CreateCoinStake()`, rewards are sent back to the **exact same `scriptPubKey`** as the staking kernel (`scriptPubKeyOut = scriptPubKeyKernel;` at `:422`; legacy P2PK → P2PKH upgrade at `:419-421`).
    - Even if a UTXO starts in a hashed address (P2PKH `B…`, P2WPKH `blk1q…`, or future P2MR `blk1z…` with a Schnorr leaf), the **very first stake** publishes the public key in the coinstake witness/scriptSig — and every subsequent stake reuses that exposed key!
-   - **What v28.4 already improved:** As documented in [P2PKMigration.md](P2PKMigration.md), `v28.4` automatically upgrades legacy **P2PK** stake rewards into **P2PKH** (`src/wallet/staking.cpp:352-355`), eliminating raw-pubkey outputs for non-reused or resting coins.
+   - **What v28.4 already improved:** As documented in [P2PKMigration.md](P2PKMigration.md), `v28.4` automatically upgrades legacy **P2PK** stake rewards into **P2PKH** (`src/wallet/staking.cpp:419-421`), eliminating raw-pubkey outputs for non-reused or resting coins.
    - **To protect active stakers against quantum threats**, you need either:
      - **Fresh-address reward rotation** (mitigates long exposure after a stake completes, though still vulnerable during active staking if a key is reused), **or**
      - **Phase 2 PQ signatures inside P2MR** (e.g., SHRINCS `BXMSS` balanced tree — removes ECC exposure altogether, provided stakers never roll back VM snapshots / duplicate wallet state!).
 
-3. **PoS Block Signatures (`vchBlockSig`) Are a Second ECC Surface (`src/validation.cpp:3663-3701`):**
+3. **PoS Block Signatures (`vchBlockSig`) Are a Second ECC Surface (`src/validation.cpp:3668-3702` & `src/wallet/staking.cpp:82-98`):**
    - Every PoS block carries **two** signatures:
      1. The **coinstake input signature** (proving ownership of the staked UTXO).
-     2. The **block signature** `block.vchBlockSig`, verified by `CheckBlockSignature()` (`src/validation.cpp:3663-3701`) against the 33-byte compressed secp256k1 `minterPubKey` embedded in `vout[1]` (`OP_RETURN <minterPubKey> <nTime>`).
+     2. The **block signature** `block.vchBlockSig`, verified by `CheckBlockSignature()` (`src/validation.cpp:3668-3702`) against the 33-byte compressed secp256k1 `minterPubKey` embedded in `vout[1]` (`OP_RETURN <minterPubKey> <nTime>`), selected by `GetOrCreateSignKey()` (`src/wallet/staking.cpp:82-98`, which currently requires a legacy `PKHash`).
    - **Nuance:** `minterPubKey` is a wallet `SignKey` that does **not** hold the staked coins — recovering it via Shor's algorithm cannot steal funds directly, **but** it could allow a quantum attacker to re-sign/equivocate an alternate block for the same winning kernel (hijacking block contents or fees).
    - **Full PQ PoS** therefore also needs a future soft-fork extension to `CheckBlockSignature()` supporting a PQ minter pubkey/signature format in `vout[1]` + `vchBlockSig` (or rotating fresh ephemeral minter keys per block, which already shrinks exposure to short-exposure only).
 
@@ -217,8 +222,8 @@ This is where Blackcoin differs dramatically from Bitcoin:
 ## 6. Recommended Blackcoin Roadmap
 
 ### Now (2026–2027) — No Action Needed on BIP-360
-- [x] Ship and stabilize **`v28.4.2`** / **`v26.2.2`** (currently in testing).
-- [x] Complete **Taproot activation on Blackcoin mainnet at block `6,165,000`** (this satisfies BIP-360's BIP-340/341/342 prerequisite).
+- [x] Ship **`v28.4.2`** / **`v26.2.2`** (released 2026-12-20).
+- [ ] Complete **Taproot activation on Blackcoin mainnet at block `6,165,000`** (locked in at `6,150,000`; satisfies BIP-360's BIP-340/341/342 prerequisite).
 - [x] Encourage good quantum hygiene today:
   - Keep **cold storage** in **unreused P2WPKH (`blk1q…`)** or **P2PKH (`B…`)** addresses (public key stays hidden behind a hash until spent).
   - Avoid reusing addresses after spending; let `v28.4`'s automatic P2PK → P2PKH upgrade sweep legacy P2PK outputs.
@@ -227,12 +232,26 @@ This is where Blackcoin differs dramatically from Bitcoin:
 ### Phase 1 — Adopt BIP-360 (After Bitcoin Core Stabilization)
 - [ ] Port Bitcoin Core's finalized P2MR validation, `SCRIPT_VERIFY_P2MR` (including `STANDARD_SCRIPT_VERIFY_FLAGS`!), `PrecomputedTransactionData` `OP_2` check, solver, and descriptor support to `blackcoin-more`.
 - [ ] Gate both relaxing `witness_version > 1` → `witness_version > 2` (`src/validation.cpp:4174`) and enabling `SCRIPT_VERIFY_P2MR` on the **same coordinated protocol upgrade (e.g., Protocol V3.3)** — never relax the witness-version cap ahead of the validation rules.
-- [ ] Decide whether P2MR should be **cold-storage-only** initially or also supported in `CreateCoinStake()` (`src/wallet/staking.cpp:324`).
+- [ ] Decide whether P2MR should be **cold-storage-only** initially or also supported in `IsStakingSupportedKernelType()` (`src/wallet/staking.cpp:67-74`) and `CheckProofOfStake()` (`src/pos.cpp:178-188`).
 - [ ] Test thoroughly on Blackcoin testnet (`tblk1z…`) before scheduling mainnet activation.
 
 ### Phase 2 — Post-Quantum Signatures & Full PQ PoS (Long-Term)
 - [ ] Adopt the winning upstream Bitcoin PQ signature soft fork (e.g., **BIP-363 SHRINCS** or alternative NIST/hash-based scheme) inside P2MR tapleaves.
 - [ ] Design Blackcoin's **PQ PoS upgrade**:
-  - Support PQ script-path coinstake spending in `CreateCoinStake()` (with `BXMSS`-style multi-use safety or automatic key rotation + strong wallet-state warnings against VM snapshot restores).
-  - Extend `CheckBlockSignature()` (`src/validation.cpp:3663`) to accept PQ `vchBlockSig` / `vout[1]` minter keys.
+  - Support PQ script-path coinstake spending via `IsStakingSupportedKernelType()` + `wallet.SignTransaction()` (with `BXMSS`-style multi-use safety or automatic key rotation + strong wallet-state warnings against VM snapshot restores).
+  - Extend `CheckBlockSignature()` (`src/validation.cpp:3668-3702`) and `GetOrCreateSignKey()` (`src/wallet/staking.cpp:82-98`) to accept PQ `vchBlockSig` / `vout[1]` minter keys.
   - Re-evaluate `miner.cpp:195` (`12,000` WU) coinstake weight reservation for larger PQ witnesses.
+
+---
+
+## 7. Implementation Checklist: Unlocking Witness `v2` (e.g. P2MR) After `v26.2.2` / `v28.4.2`
+
+Starting in `v26.2.2` / `v28.4.2`, `DecodeDestination()` (`src/key_io.cpp`) rejects `v2–v16` and non-32-byte `v1` programs (while `EncodeDestination()` / `ExtractDestination()` preserve historical display and `InferScript()` falls back to `raw(...)`). When Blackcoin activates a future witness `v2` soft fork (such as BIP-360 P2MR), unlock it across all layers together:
+
+1. **Address & script types (`src/addresstype.{h,cpp}`, `src/script/solver.{h,cpp}`):** Add the dedicated `TxoutType` and `CTxDestination` variant with its exact program-size check (e.g., 32 bytes for P2MR).
+2. **Address encoding & decoding (`src/key_io.cpp`):** Add `DestinationEncoder::operator()` (Bech32m), add the `version == 2` branch in `DecodeDestination()` right after `version == 1`, and update the unsupported-version error message (e.g., `only v0, v1, and v2 are supported`).
+3. **Descriptor inference & parsing (`src/script/descriptor.cpp`):** The `ExtractDestination()` fallback (`descriptor.cpp:2082-2090`) only emits a watch-only `addr(...)` descriptor (once `DecodeDestination()` accepts it). For **spendable** P2MR wallets, add a dedicated `InferScript()` branch *before* the `ExtractDestination()` fallback — matching the `WITNESS_V1_TAPROOT` pattern at `descriptor.cpp:1968-2009` — to emit the P2MR descriptor (e.g., `mr(...)` / `p2mr(...)`) with its script tree.
+4. **Mempool standardness (`src/policy/policy.cpp`):** Allow the new `TxoutType` in `IsStandard()` once activated, keeping `TxoutType::WITNESS_UNKNOWN` rejected for all remaining unassigned versions.
+5. **Block & script validation (`src/validation.cpp`, `src/script/interpreter.cpp`, `src/pos.cpp`):** Raise the `ContextualCheckBlock()` `bad-unknown-witness-version` gate on the activation height/deployment, add `v2` verification rules in `VerifyWitnessProgram()` before `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM`, add `SCRIPT_VERIFY_P2MR` to `STANDARD_SCRIPT_VERIFY_FLAGS` (`src/policy/policy.h:105-118`) and `GetBlockScriptFlags()` (`src/validation.cpp:2181-2196`), and update `CheckProofOfStake()` (`src/pos.cpp:178-188`) if PoS kernels are enabled (keeping `DeploymentActiveAfter` vs `DeploymentActiveAt` aligned).
+6. **Staking & wallet (`src/wallet/staking.cpp`, `src/wallet/rpc/spend.cpp`):** Decide whether `v2` UTXOs are supported as PoS kernels; if so, update `IsStakingSupportedKernelType()` (`src/wallet/staking.cpp:67-74`, which also feeds `AvailableCoinsForStaking()`, `CreateCoinStake()`, and `src/wallet/rpc/spend.cpp:378`), verify `wallet.SignTransaction()` (`src/wallet/staking.cpp:549-568`) handles script-path signing (and `SIGHASH_ALL` vs `SIGHASH_DEFAULT` / legacy-wallet refusal).
+7. **Tests:** Add valid/invalid `v2` vectors to `src/test/data/key_io_valid.json`, `src/test/key_io_tests.cpp`, and `test/functional/rpc_validateaddress.py`.

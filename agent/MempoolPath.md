@@ -50,9 +50,9 @@ ConnectBlock() → m_mempool->removeForBlock()
   - Checks unspendable outputs against `maxburnamount` (`mempool.cpp:72-84`).
   - Computes `maxfeerate` as `CFeeRate(maxfeerate).GetFee(vsize)`.
   - Calls `BroadcastTransaction(..., max_raw_tx_fee, relay=true, wait_callback=true)`.
-- **Wallet** — `CWallet::CommitTransaction()` (`src/wallet/wallet.cpp:2418-2457`)
+- **Wallet** — `CWallet::CommitTransaction()` (`src/wallet/wallet.cpp:2427-2465`)
   - Calls `AddToWallet()` **before** trying to enter the mempool.
-  - Calls `SubmitTxMemoryPoolAndRelay()` (`wallet.cpp:2104-2132`).
+  - Calls `SubmitTxMemoryPoolAndRelay()` (`wallet.cpp:2113-2141`).
   - That calls `broadcastTransaction` through the wallet chain interface.
   - **Important:** if the mempool rejects the tx, `CommitTransaction()` only logs the failure; it does not roll back the wallet tx. This is the stuck-transaction behavior seen when sending to unsupported/unknown-witness destinations before the address-decoding fix.
 - **`BroadcastTransaction()`** — `src/node/transaction.cpp:34-124`
@@ -664,3 +664,208 @@ After selecting transactions:
 - A tx with `TX_RECONSIDERABLE` (fee-related failure) may still be accepted via a package/CPFP child; a tx with `TX_MEMPOOL_POLICY` such as `min relay fee not met` cannot be rescued by package feerate (`validation.cpp:955-969`).
 - A tx in the mempool is not removed when a block template is constructed; it is removed only when a block containing it is connected via `removeForBlock()`, or by expiry/trim/reorg/conflict.
 - PoS blocks select mempool txs using the masked block timestamp before coinstake creation; if you change staking/block timestamp handling, keep the extra 12,000 WU coinstake headroom and `vTxFees`/`vTxSigOpsCost` alignment in `miner.cpp:189-204, 232-282` in sync.
+
+---
+
+## 11. Security review: flaws, bugs and exploits
+
+**Scope:** Current `28.4.2` tree as of 2026-12-19. This section separates remaining/live issues from historical bugs that are already fixed in this tree, and from intentional policy trade-offs. It complements `agent/audits/security_audit_28.4.2.md`, `agent/audits/pos_security_audit_28.4.2.md`, `agent/audits/v2842_network_audit_report.md`, and `agent/double-fee-bug.md`.
+
+### 11.1 Live issues in the current tree
+
+| ID | Severity | Area | Location | Summary |
+|---|---|---|---|---|
+| **M-01** | **High while window open** | Consensus / Taproot pre-activation | `validation.cpp:2181-2184`, `script/interpreter.cpp:1920-1922`, `policy/policy.h:105-118` | Pre-activation P2TR outputs remain anyone-can-spend in blocks; a miner can bypass the stricter mempool policy. |
+| **M-02** | **Low–Medium** | Mempool script validation / P2P DoS | `validation.cpp:1052-1067, 1096-1098, 1971-1984` | CVE-2025-46598 CPU DoS mitigations are not backported; crafted unconfirmed txs cause repeated script checks / expensive sighash work. |
+| **M-03** | **Medium** | Standardness / datacarrier policy | `policy/policy.cpp:154-159` | Old `nDataOut` condition permits multiple `OP_RETURN` outputs (up to half of all outputs), bypassing the single-output rule and aggregate `-datacarriersize` budget. |
+| **M-04** | **Low–Medium** | Package / 1p1c relay liveness | `net_processing.cpp:3614, 3638, 3722-3727`; `validation.h:241-243` | Remaining deferred items (`28.4.3`): typed `ForgetTxHash()`, orphan erasure on package `TX_RECONSIDERABLE`, and `Assume(false)` on `MEMPOOL_ENTRY`. *(M-04(1) `TX_CONFLICT` reject-filter exclusion fixed on both `28.4.2` & `26.2.2`; M-04(2) `DIFFERENT_WITNESS` split fixed on `28.4.2`.)* |
+| **M-05** | **Low** | Package trim result (2nd path) | `validation.cpp:1612-1618` | Already-in-mempool package tx trimmed by final `LimitMempoolSize()` still returns `TX_MEMPOOL_POLICY` (deferred upstream too). *(First path — newly accepted package tx trimmed — fixed to `TX_RECONSIDERABLE` / `FeeFailure` on `28.4.2`; N/A on `26.2.2`.)* |
+| **M-06** | **Medium economic / design** | Fixed fee / no rolling fee | `txmempool.cpp:1101-1189`, `policy/policy.h:57`, `kernel/mempool_options.h:19,22-24,41` | Static 300 MB pool, 48h expiry, no rolling minimum fee, and no RBF: pool-fill/trim at the floor fee is an economic DoS surface, and individual min-relay checks make much of the CPFP/package fee logic inert. |
+| **M-07** | **Low operational** | Wallet / RPC | `wallet/wallet.cpp:2427-2465, 2113-2141` | Wallet persists a tx before mempool acceptance and only logs broadcast failure; RPC can appear successful while the tx is not yet relayed (transient failures are retried; permanent ones can stay stuck). |
+| **M-08** | **Low / latent** | Consensus-upgrade mempool hygiene | `validation.cpp:2957-2961` (`ConnectTip` path) | Mempool is not globally revalidated when a block-time consensus rule activates; stale pre-activation entries can survive until expiry/trim/restart. V3.2 is already active on live networks. |
+| **M-09** | **Info / Low** | Robustness (`SubmitPackage`) | `validation.cpp:1150-1187` | `SubmitPackage()` continues after assumed-impossible failures (M-09c, deferred to `28.4.3`/`26.2.3`). *(M-09a comparator fix `cf32f171aa`/`f35b60429c` and M-09b `m_unbroadcast_txids` accounting `e08cf9596e`/`439194e58b` are committed in both `28.4.2` and `26.2.2`.)* |
+
+#### M-01: Pre-activation Taproot anyone-can-spend window
+
+- `GetBlockScriptFlags()` only adds `SCRIPT_VERIFY_TAPROOT` when the BIP9 Taproot deployment is active (`validation.cpp:2181-2184`). Before activation, `VerifyWitnessProgram()` returns success for a 32-byte v1 program when the Taproot flag is absent (`interpreter.cpp:1920-1922`).
+- Honest nodes' mempools are stricter because `STANDARD_SCRIPT_VERIFY_FLAGS` always includes `SCRIPT_VERIFY_TAPROOT` (`policy.h:112`), and `ConsensusScriptChecks()` also enforces it only if active. So a normal node will not relay an invalid pre-activation P2TR spend.
+- A miner can bypass the mempool and place the spend directly in a block; pre-activation block consensus treats it as anyone-can-spend. This applies to `blk1p...` outputs created before activation.
+- Audit F-05 tracks this as closing at height `6,165,000` (`agent/audits/security_audit_28.4.2.md`). The audit's 2026-12-15 observation was height `6,150,220`; unless the chain has already reached `6,165,000`, the window is still open (roughly late December 2026 at 64s spacing). After activation, Taproot consensus rules close it automatically.
+- Not a mempool-admission bug, but a live exploit path that terminates in block validation and bypasses mempool policy.
+
+#### M-02: CVE-2025-46598 CPU DoS
+
+- `PolicyScriptChecks()` calls `CheckInputScripts()` with standard flags; on failure for a non-witness tx, it retries with two weaker flag combinations to classify witness stripping (`validation.cpp:1052-1067`). `ConsensusScriptChecks()` later runs `CheckInputScripts()` again (`validation.cpp:1096-1098`). Inside `CheckInputScripts()`, a non-mandatory script failure also re-runs the input check with `STANDARD_NOT_MANDATORY_VERIFY_FLAGS` cleared (`validation.cpp:1971-1984`).
+- The branch does not contain the CVE-2025-46598 mitigations that landed for Bitcoin Core 30.0:
+  - no `SpendsNonAnchorWitnessProg` witness-stripping detection (upstream PR #33105 / `SpendsNonAnchorWitnessProg` helper);
+  - no `SigHashCache` per-input legacy/P2SH/SegWit-v0 sighash midstate cache (upstream PR #32473, `92af9f74d7`);
+  - no single-script-check validation path / removal of tx-relay peer punishment (upstream PR #33050 / #33788).
+- **Attack:** A peer repeatedly sends crafted invalid/non-standard unconfirmed transactions; each costs significant script/sighash CPU. Non-standard failures do not trigger peer discouragement, so the peer can repeat the traffic. This consumes validation time and delays block/tx propagation.
+- Upstream rates the CVE **Low**; on Blackcoin's 64-second target spacing, a multi-second validation cost per tx is relatively more disruptive to block propagation. Port the upstream mitigations carefully, keeping consensus script behavior identical.
+
+#### M-03: Multiple `OP_RETURN` outputs bypass standardness/datacarrier limits
+
+- Current condition (`policy.cpp:154-159` in 28.4.2; `policy.cpp:155-160` in 26.2.2):
+  ```cpp
+  // not more than one data txout per non-data txout is permitted
+  // only one data txout is permitted too
+  if (nDataOut > 1 && nDataOut > tx.vout.size()/2) {
+      reason = "multi-op-return";
+      return false;
+  }
+  ```
+- A transaction with 2 data outputs and 2 normal outputs passes (`2 > 1` true, `2 > 4/2` false). More generally, up to half of the outputs can be `OP_RETURN`.
+- Each data output is checked individually against `max_datacarrier_bytes` in `IsStandard()` (`policy.cpp:86-90`), so `-datacarriersize` does not limit the transaction's aggregate data bytes. At the default 223 bytes per output, a standard-weight 400k transaction can carry hundreds of `OP_RETURN` outputs and tens of KB of data.
+- **History — deliberate in 2014, fossilized by later rollback:**
+  - Bitcoin Core 2013 (`a79342479f`) originally allowed only one `OP_RETURN` output (`if (nDataOut > 1)`).
+  - Blackcoin's then-maintainer Pavel Vasin deliberately changed this in 2014 (`971f5ada`, "permit one data txout per non-data txout") to allow multiple data outputs bounded to at most one per non-data output. The intended shape was "multiple small records allowed; an all-data multi-output transaction rejected"; no deeper design document exists in the repo.
+  - Blackcoin later made zero-value data outputs standard (`39291ef9`, 2017) and raised the old v1.2.5 default `-datacarriersize` to 15,000 bytes (`c1297b17`, 2017), showing an intentional data-carrier-friendly policy in that era.
+  - The 2017 "Blackcoin Lore" commit `2fdd12b2ea` replaced newer Core policy code with older Blackcoin v1.2.5-era code, restoring the old condition after the parent tree had Core's `if (nDataOut > 1)`. Later rebases to Core 22/25/26/28 kept this block while modernizing the surrounding policy, leaving a mixed-era rule: old 2014 ratio + modern per-output `datacarriersize` (223) + modern weight limits.
+  - `burn` (`b0bf9eb7`, 2017-03-14) and `burnwallet` (`884b05ae`, 2018-07-03) are **not** the reason for the 2014 rule; both create exactly one `OP_RETURN` output, and both RPCs are unaffected by fixing the multiple-output loophole.
+  - Commit message and comment say "only one data txout is permitted too", and tests say "Only one TxoutType::NULL_DATA permitted in all cases", but tests (`src/test/transaction_tests.cpp:883-897` in 28.4.2; `851-865` in 26.2.2) only cover the all-data case, not mixed data/non-data outputs.
+- **Why it matters now:** the old ratio bound was reasonable with tiny 40-byte data outputs; with modern per-output 223-byte limits, no aggregate cap, and modern weight limits, it permits far more total data than the stated policy intends. This is a policy/spam/block-fill issue, not a theft or consensus-split issue.
+- **Burn/data RPC compatibility:** `burn` and `burnwallet` each build a single `scriptPubKey = CScript() << OP_RETURN << data` (or bare `OP_RETURN`) and let wallet change add normal outputs; neither emits multiple data outputs. Larger single-output burn data is a `-datacarriersize` limit question, not a multiple-output question.
+- **Use cases:** genuine reasons to preserve multiple data outputs are *independent, separately indexable records*: batch payment receipts/memos, protocol marker + payload fields, batch timestamping/attestations with per-document lookup, or multiple independent applications sharing one transaction. Multiple outputs are **not** a good capacity, fee, privacy, or UTXO-bloat optimization — extra outputs cost more weight, `OP_RETURN` is already public and unspendable/pruned, and capacity should be bounded by total bytes.
+- **Gating:** policy-only; no consensus activation gate is needed. A block containing multiple `OP_RETURN` outputs remains consensus-valid under old and new nodes; only relay/mining policy changes.
+
+**M-03 remediation options — keep compatibility, tighten the limit:**
+
+The current rule limits only the **ratio** of data outputs to normal outputs, not **total data bytes**. A fix must add a real limit. Options:
+
+| Option | Rule | Compatibility | Tightening | Complexity |
+|---|---|---|---|---|
+| **A. Aggregate byte budget** | Total `OP_RETURN` script bytes across the tx must fit one budget | Multiple data outputs still allowed if total fits | Strong; matches modern Bitcoin Core direction | Low |
+| **B. Per-output cap + aggregate cap** | Each output ≤ current `-datacarriersize`; total ≤ new/second cap | Best for existing multi-output behavior | Good | Medium |
+| **C. Keep ratio + add aggregate cap** | Keep current `nDataOut` ratio rule and add total-byte check | Preserves old shape | Good, but two overlapping rules | Low–Medium |
+| **D. Cap output count only** | Allow at most N `OP_RETURN` outputs (e.g. 4), keep per-output size limit | Simple | Partial; max data becomes `N × limit` | Very low |
+| **E. Opt-in flag** | Default one data output; allow multiple only with a new config flag | Maximum compatibility | Strong locally | Medium; inconsistent network policy |
+
+- **Option A — Aggregate byte budget (recommended if no legacy total-data requirement):**
+  - Make `-datacarriersize` mean **total `OP_RETURN` script bytes per transaction**, not per output.
+  - With default 223: one 223-byte `OP_RETURN` allowed; two 100-byte outputs allowed (total 200); two 200-byte outputs rejected (total 400); many tiny outputs rejected once total exceeds 223.
+  - Implementation shape: keep the existing per-output `scriptPubKey.size() > *max_datacarrier_bytes` check in `IsStandard()`; it is redundant under a correct aggregate budget and preserves the contract for direct callers (including fuzz/tests that pass `std::nullopt`). In `IsStandardTx()`, track `unsigned int datacarrier_bytes_left = max_datacarrier_bytes.value_or(0);`, reject each `NULL_DATA` output if `!max_datacarrier_bytes || scriptPubKey.size() > datacarrier_bytes_left` (reason `"datacarrier"`), then subtract its `scriptPubKey.size()` from `datacarrier_bytes_left`; drop `nDataOut` / the old ratio check. Alternatively, remove the `max_datacarrier_bytes` parameter from `IsStandard()` and update all direct callers if that API change is intended.
+  - Update `-datacarriersize` help text/man pages/example config to say "aggregate size of data-carrying scriptPubKeys"; update tests that expect `scriptpubkey` vs `datacarrier` reason. Trade-off: a tx with two 200-byte data outputs becomes nonstandard even though it was allowed before, but total data is strictly bounded and operators can raise the limit.
+- **Option B — Per-output cap + aggregate cap (best if compatibility means several medium outputs):**
+  - Keep current `-datacarriersize` meaning per-output (223 each) and add a transaction-wide limit: fixed total cap (e.g. `4 * MAX_OP_RETURN_RELAY` = 892 bytes), new `-datacarriertotal`, or `N × max_datacarrier_bytes` with constant N (2–4).
+  - Pros: existing tools expecting a few medium data outputs keep working; cons: more knobs/docs and total grows if per-output limit is raised unless separately capped.
+- **Option C — Keep ratio rule, add byte cap:**
+  - Minimal shape change to old policy, but two overlapping rules and an arbitrary total cap; if total cap defaults to 223 the ratio rule adds little. Not recommended unless exact ratio behavior matters.
+- **Option D — Cap number of data outputs:**
+  - For example `if (nDataOut > 4) reject` while keeping per-output 223-byte cap. Trivial to explain and test, but worst case remains `4 × per_output_limit`; if `-datacarriersize` is raised, total grows. Acceptable stopgap, not a true byte cap.
+- **Option E — Opt-in compatibility flag:**
+  - Default one `OP_RETURN`; optional new flag allows up to N multiple data outputs. Maximum compatibility but network policy divergence and more settings/testing; overkill unless an active external protocol requires it.
+- **Unchanged under any option:** no consensus activation gate; `burn`/`burnwallet` work unchanged; existing blocks remain consensus-valid; only relay/mining standardness changes.
+- **Recommendation:** choose **A** for the clean modern rule (aggregate budget via `-datacarriersize`, default 223 total), or **B** if strong compatibility for 2–4 medium data outputs is required. Avoid **C** and **E** for a release fix.
+
+#### M-04: 1p1c/package relay liveness and reject-filter poisoning
+
+This branch predates several upstream package/orphan fixes. Current concrete issues:
+
+1. **`TX_CONFLICT` poisons `RecentRejectsFilter()` — FIXED & COMMITTED (`30e213c1f6` on `28.4.2`; `4e8f9cdec4` on `26.2.2`)**
+   - `ProcessInvalidTx()` (`28.4.2` `net_processing.cpp:3609-3613`) and the `ProcessOrphanTx()` / `TX` reject paths (`26.2.2` `net_processing.cpp:3366-3367, 4672-4676`) now exempt `TX_CONFLICT` from reject-filter insertion while still forgetting tx requests.
+
+2. **`DIFFERENT_WITNESS` is passed to `ProcessInvalidTx()` — FIXED & COMMITTED (`30e213c1f6` on `28.4.2`; N/A `26.2.2`)**
+   - `ProcessPackageResult()` (`28.4.2` `net_processing.cpp:3713-3721`) now splits `DIFFERENT_WITNESS` out of `INVALID`, skipping `ProcessInvalidTx()` (and reject-filter insertion) while calling `m_txrequest.ForgetTxHash(...)` and `m_orphanage.EraseTx(...)`.
+
+3. **`ForgetTxHash()` cancels txid announcements too**
+   - `ProcessInvalidTx()` calls `m_txrequest.ForgetTxHash(ptx->GetWitnessHash())` (`net_processing.cpp:3614`). For witnessless transactions, wtxid == txid, so this cancels txid-typed requests for missing parents from other peers (e.g., orphan resolution / 1p1c).
+   - Upstream fix `d8c1eb7e8d` uses typed forgetting, keeping txid announcements when only a wtxid was rejected.
+
+4. **Package `TX_RECONSIDERABLE` erases the orphan child**
+   - Invalid package members go through `ProcessInvalidTx()`, which erases the orphan at `net_processing.cpp:3638`.
+   - A package feerate failure is specific to that parent/child wtxid pair, not the child itself; another parent version from another peer can still make the package valid. Upstream fix `a0545eb857` keeps the orphan after a package feerate failure.
+   - On Blackcoin's default fixed fee floor this path is narrower than on Bitcoin because many low-fee parents fail the individual `minrelay` check as `TX_MEMPOOL_POLICY`; the erasure bug remains for cases that do emit `TX_RECONSIDERABLE`.
+
+5. **`MEMPOOL_ENTRY` hits `Assume(false)`**
+   - `ProcessPackageResult()` case `MEMPOOL_ENTRY` calls `Assume(false)` (`net_processing.cpp:3722-3726`). An orphan child that entered the mempool via local RPC/package can later be selected by `Find1P1CPackage()`.
+   - Upstream fix `9e8e61ae8e` / #36578 removes children already in the mempool from the orphanage before package selection. Production release builds generally treat `Assume` as a no-op, but debug and `ABORT_ON_FAILED_ASSUME` builds can abort.
+
+#### M-05: Buggy package-trim failure classification
+
+- **First path (newly accepted package tx trimmed) — FIXED & COMMITTED (`7e813e0711` on `28.4.2`; N/A `26.2.2`):** `AcceptPackage()` (`validation.cpp:1598-1603`) now returns `TX_RECONSIDERABLE` via `MempoolAcceptResult::FeeFailure(mempool_full_state, txresult.m_effective_feerate.value(), txresult.m_wtxids_fee_calculations.value())` (matching upstream #36328 / `47c9070b9d`), leaving the `"mempool full"` error string unchanged.
+- **Second path (already-in-mempool tx trimmed) — deferred (`28.4.3`):** `validation.cpp:1612-1618` still returns `TX_MEMPOOL_POLICY` because `MempoolTx` does not carry effective-feerate metadata (also deferred upstream).
+
+#### M-06: Fixed-fee/no-rolling-fee mempool model is an economic DoS surface
+
+This is a deliberate design choice (audit M2 marks it WontFix), not an unnoticed bug, but it affects the threat model:
+
+- `CTxMemPool::TrimToSize()` and `Expire()` never raise a rolling minimum fee; `GetMinFee()`/`trackPackageRemoved()` are commented out (`txmempool.cpp:1101-1134, 1136-1189`; `txmempool.h:309-327, 613-618`).
+- `min_relay_feerate` defaults to `DEFAULT_MIN_RELAY_TX_FEE = 100000` sat/kvB (`policy.h:57`), equal to `TX_FEE_PER_KB` under V3.1 (0.001 BLK/kvB).
+- Default pool limit is 300 MB (`mempool_options.h:19,41`), default expiry is 48 hours (`mempool_options.h:22-24`), versus upstream 336 hours.
+- An attacker can fill the pool with floor-fee transactions; because trimming uses descendant score and no rolling fee raises admission requirements, honest floor-fee transactions can be squeezed out at that static cost. With no RBF (`validation.cpp:848-856`; `Finalize` has no conflict eviction), users cannot fee-bump a stuck/conflicting tx individually.
+- There is a subtle interaction with package/CPFP policy: `PreChecks()` enforces the individual `min_relay_feerate` floor as `TX_MEMPOOL_POLICY` (`validation.cpp:955-965`) and cannot be rescued by package feerate aggregation. Since `CheckFeeRate()` uses the same static `GetMinFee()` floor with rolling fees disabled, most low-fee parent scenarios never reach the `TX_RECONSIDERABLE` package path; the package/1p1c machinery is mainly useful around temporary mempool-full/trim conditions.
+- **Assessment:** If the fixed-fee model is intentional, document the pool-fill cost and avoid relying on package/CPFP fee bumps for low-fee-parent relay. If dynamic fee markets are expected, the rolling-fee removal and package-fee logic need to be redesigned together.
+
+#### M-07: Wallet persists before mempool acceptance
+
+- `CWallet::CommitTransaction()` adds/commits the tx to the wallet first (`wallet.cpp:2434-2447`), then calls `SubmitTxMemoryPoolAndRelay()` (`2462`).
+- If mempool admission fails, `CommitTransaction()` only logs:
+  `CommitTransaction(): Transaction cannot be broadcast immediately, ...` (`2463`); it does not roll back the wallet tx or return failure to the RPC caller.
+- Result: an RPC can report success while the wallet shows an unconfirmed transaction that was not broadcast immediately. Transient failures (for example, a full pool that later drains) are retried by periodic wallet resubmission (`MaybeResendWalletTxs()` -> `ResubmitWalletTransactions(relay=true, force=false)` every 12–24h) and by startup/import resubmission to the local mempool; permanent fee/policy/conflict failures can remain stuck until the user abandons or rebuilds the transaction. This was the operational mechanism behind the earlier unsupported/unknown-witness send issue, and still applies to fee/policy/full-pool/conflict failures.
+
+#### M-08: Mempool is not globally revalidated on consensus activation
+
+- `ConnectTip()` only removes transactions included in or conflicting with the connected block (`validation.cpp:2957-2961`); it does not re-run `PreChecks`/policy/consensus checks over the whole mempool when a time- or height-based rule activates.
+- For future consensus changes (or time-gated rule activations), transactions accepted under the old rules can remain in the pool until expiry/trim/restart. A staker could then assemble a template containing a now-invalid transaction, producing a block that peers reject — a block-production liveness risk.
+- Current V3.2 is already active on mainnet/testnet/signet, and regtest has `nProtocolV3_2Time = 0`; this is a latent future-fork hygiene issue rather than a current exploit. Note the V3.2 upgrade path also meant a pre-upgrade mempool could contain F-02-style v1 fee/maturity-bypass txs; restarting with the fixed binary reloads `mempool.dat` through `AcceptToMemoryPool` and rejects them, but in-place activation without restart would not revalidate old entries.
+
+#### M-09: Minor correctness / hygiene findings
+
+- **M-09a — Non-strict comparator (FIXED & COMMITTED):** `CompareTxMemPoolEntryByDescendantScore::operator()` previously returned `a.GetTime() >= b.GetTime()` when fee rates tied (`txmempool.h:105-107`); changed to strict `>` to satisfy C++ strict weak ordering (`cf32f171aa` on `28.4.2`, `f35b60429c` on `26.2.2`).
+- **M-09b — Unbroadcast memory accounting (FIXED & COMMITTED):** `CTxMemPool::DynamicMemoryUsage()` (`txmempool.cpp:1033-1037`) now includes `memusage::DynamicUsage(m_unbroadcast_txids)` (backport of upstream #35923; `e08cf9596e` on `28.4.2`, `439194e58b` on `26.2.2`).
+- **M-09c — `SubmitPackage()` continues after assumed-impossible failures (deferred to `28.4.3`/`26.2.3`):** if `ConsensusScriptChecks()` fails or `CalculateMemPoolAncestors()` fails inside `SubmitPackage()`, the code records an error and `Assume(false)` but does not skip `Finalize()` (`validation.cpp:1150-1187`). The fix must explicitly skip `Finalize()` (and roll back any already-submitted workspace state) on both failure paths so a failed tx never enters the mempool, and the post-loop notification pass (`1203-1219`) also needs an `if (!results.emplace(...).second) continue;` guard so failed txs never emit `TransactionAddedToMempool`. Latent; deferred to the next point release.
+
+#### Deferred non-mainnet issue
+
+- **POS-03 — 256-bit target multiplication overflow on test chains:** `bnTarget *= bnWeight` can overflow in `CheckStakeKernelHash()` on regtest/low-difficulty testnet. This is a medium staking issue on test chains, deferred to a future scheduled fork; it is not reachable on mainnet under normal mainnet difficulty and is not a mempool-admission issue.
+
+### 11.2 Upstream issues adjacent to the mempool-to-block path
+
+These are not all mempool admission bugs, but they affect the same block/tx processing path and were not addressed by the local audit docs:
+
+- **CVE-2025-62859 — compact-block witness-malleation stall:** `PartiallyDownloadedBlock::FillBlock()` (`blockencodings.cpp:204-254`) still calls `CheckBlock()` rather than the upstream witness-mutation check from PR #32646, and `ProcessCompactBlockTxns()` clears download state before `ProcessNewBlock()` (`net_processing.cpp:4025-4078`). A malicious peer with high-bandwidth influence, or `-blocksonly`, can stall block processing.
+- **CVE-2026-117346 — 32-bit undo-file position overflow:** `FlatFilePos::nPos` is still `unsigned int` (`flatfile.h:14-19`), while block files are capped at 128 MiB (`node/blockstorage.h:74`). Exploitation is highly impractical (requires a miner producing many nonstandard blocks plus precisely placed reorgs), but the fix from upstream PR #36669 is not in this base.
+- **CVE-2025-62861 — TRUC sibling eviction during reorg:** likely **not applicable** here because Blackcoin disables RBF/TRUC and package RBF. Confirm if TRUC remnants are ever re-enabled.
+
+### 11.3 Historical findings and dispositions in this tree
+
+The table records major historical findings along the mempool/validation path and their disposition in the current tree. Fixed entries are not live regressions; the F-05 row is closed by the activation schedule and its residual window is tracked as M-01. Deferred test-chain and accepted-risk/won't-fix items are listed below and in section 11.1.
+
+| ID | Historical exploit / bug | Impact | Fix / status |
+|---|---|---|---|
+| **Double-fee bug** | `ConnectBlock()` added regular tx fees twice (once via `CheckTxInputs()` and again via `value_in - value_out`), letting a coinstake claim `2× fees + 1.5 BLK`. Mainnet had 7 pre-V3.2 exploit blocks; net unbacked inflation `+24,801.26 BLK` (see `agent/double-fee-bug.md`). | Inflation / broken conservation | Fixed and active at Protocol V3.2 (`f2e0730f4f`, `e5ef59148c`). Current code keeps the legacy pre-V3.2 branch at `validation.cpp:2418-2424` and enforces block-level conservation at `2487-2495`. |
+| **F-01** | Header `nFlags` was not covered by the hash; PoW block past `nLastPOWBlock` could claim 10,000 BLK subsidy, and testnet/regtest PoS difficulty checks could be bypassed. | Critical inflation / chain split | Fixed (`ba608efa72` / `e5382dfbbf`): body-derived PoS/PoW checks in `ContextualCheckBlock`/`ConnectBlock` and bidirectional P2P check. |
+| **F-02** | `Params().nCoinbaseMaturity` accidentally resolved to value-initialized `Consensus::Params{}` with maturity 0; v1 `tx.nTime` could bypass V3.1 maturity and min-fee rules. | Critical premature spend / zero-fee bypass | Fixed (`c051adec3a` / `1e4114855a`): explicit pre-V3.1 maturity 0 and V3.2 block-time-based fee/maturity; current `tx_verify.cpp:181-188`, `validation.cpp:913-916`. On all active networks V3.2 is now active. |
+| **F-03** | 28.4.1 treated P2A (`51024e73`) as standard/anyone-can-spend while 26.2.1 rejected it; guaranteed chain split on first post-V3.2 P2A spend. | Critical chain split | Fixed (`645cce07db`); Solver maps P2A to `WITNESS_UNKNOWN`, policy rejects it. 26.2.2 also enables Bech32m in descriptor wallets (`5e71e95343`) and intentionally differs only in `DEFAULT_ADDRESS_TYPE` (`LEGACY` vs `BECH32`). |
+| **F-04** | v2+ tx outputs stored nonzero in-memory `coin.nTime`; local stakers' PoS kernel hash/coin-time checks diverged from peers. | High local self-fork / UTXO divergence | Fixed (`55768746c0` / `1c833d3b3b`): normalize v2+ `coin.nTime = 0` in `AddCoins`/`CCoinsViewMemPool`, guard v1 timestamp handling. |
+| **F-05** | Pre-activation mainnet Taproot `blk1p...` outputs remain anyone-can-spend in blocks post-V3.2 until Taproot activates. | High theft of pre-activation P2TR outputs | **Closed by deployment schedule**, not code change: resolves at height `6,165,000`. See M-01 for the residual time window. |
+| **F-06** | PoS block time was masked after mempool tx selection, so v1 txs with timestamps above masked time made stakers produce `bad-tx-time` blocks; tight coinstake weight headroom. | High staker block-production DoS | Fixed (`9a20f60ed9` / `fcff422b42`): mask PoS time before selecting txs, reserve 12,000 WU headroom, align `vTxFees`/`vTxSigOpsCost`; current `miner.cpp:189-204, 232-282`. |
+| **F-07 / F-09** | Wallet change reduction could create negative/dust change; `AvailableCoins()` missed `nDepth < 0` guard. | Medium/low wallet send failure / conflicted UTXO exposure | Fixed (`ab207d3b8c` / `1945b5557a`). |
+| **F-08 / R-02** | `checkkernel` with `createblocktemplate=true` always failed on mainnet (`reject-pow`); template missed masked PoS time/weight guard and emitted a PoW-shaped skeleton. | Medium broken RPC | Fixed on `28.4.2` (`8efa77a43d`, `65e483c0fd`, `5ef9087f6b`); backported to `26.2.2` (`b04868c4a9`, `88ca2d4f9f`, plus final PoS-template backport ready to commit). |
+| **POS-01 / POS-02 / POS-04 / POS-07** | Fake PoS kernel/headers DoS, PoS difficulty presync bounds, sync checkpoint span using `nCoinbaseMaturity`, stale `nStakeModifier` dirty flag. | High/medium PoS/P2P DoS | Fixed in this tree; see `agent/audits/pos_security_audit_28.4.2.md`. `PermittedDifficultyTransition()` further tightened in both branches to gate the `posLimitV2` clamp strictly to mainnet block `319,002` (verified via live scan `10,001..325,000`). |
+| **NET-4 / NET-5 / NET-6 / NET-7 / NET-9** | Header-spam map unbounded/lookup bug; feefilter ignored `MAX_MONEY`; 64s block timeout too tight; cached-invalid headers bypassed checkpoint; INV presync fan-out. | Medium P2P / IBD issues | Fixed in this tree; see `agent/audits/v2842_network_audit_report.md`. NET-9 still has noted residual inbound-only caveats (zero preferred-download peers, slow Tor peers). |
+| **M-04(1)/(2) / M-05 (1st path)** | `TX_CONFLICT` / `DIFFERENT_WITNESS` reject-filter poisoning; trimmed package tx misclassified as `TX_MEMPOOL_POLICY`. | Low P2P / package liveness | Fixed & committed (`30e213c1f6` / `7e813e0711` on `28.4.2`; `4e8f9cdec4` on `26.2.2`). Remaining M-04(3)–(5) and M-05 2nd path deferred to `28.4.3`. |
+| **M-09a / M-09b** | Non-strict `>=` tie-breaker in `CompareTxMemPoolEntryByDescendantScore`; `m_unbroadcast_txids` omitted from `DynamicMemoryUsage()`. | Info / Low | Fixed in both branches (`cf32f171aa` / `e08cf9596e` on `28.4.2`; `f35b60429c` / `439194e58b` on `26.2.2`). M-09c (`SubmitPackage` fallthrough) deferred to `28.4.3`/`26.2.3`. |
+
+#### Accepted-risk / won't-fix dispositions
+
+- **POS-05 — PoS v3 stake-modifier grinding surface using `prevout.hash`:** inherent PoS v3 design; accepted risk, not a code bug.
+- **POS-06 — `CheckCanonicalBlockSignature()` not enforced in `CheckBlock()`:** low severity; closed as won't-fix, with enforcement at all live P2P/RPC entry points.
+
+### 11.4 Verified-clean areas in the current mempool path
+
+- **RBF/TRUC are cleanly disabled:** conflicts return `txn-mempool-conflict` (`validation.cpp:848-856`); `ReplacementChecks()` and package RBF are omitted; `Finalize()` does not evict conflicts; TRUC checks are omitted and `TX_MAX_STANDARD_VERSION = 2`.
+- **Loose coinbase/coinstake rejection:** both are rejected in `PreChecks()` (`validation.cpp:804-810`); coinstakes are only constructed by staking and inserted at PoS block index 1.
+- **V3.2 fee/maturity behavior:** once V3.2 is active, `CheckTxInputs()` and `PreChecks()` use the block/next-block time so v1 `nTime`/`nTime=0` cannot bypass maturity or minimum-fee rules (`tx_verify.cpp:181-188, 227-230`; `validation.cpp:913-916`).
+- **Script-flag consistency:** `STANDARD_SCRIPT_VERIFY_FLAGS` is a superset of block consensus flags, so `ConsensusScriptChecks()` is not expected to fail after `PolicyScriptChecks()` under correct code (the remaining `Assume(false)` is tracked as a latent robustness issue in M-09).
+- **Block cleanup:** `removeForBlock()`/`removeConflicts()` properly remove included and conflicting txs, update descendants, clear prioritisation, and suppress `TransactionRemovedFromMempool` for `BLOCK` removals; reorg resurrection skips coinbase/coinstake and rechecks finality/maturity.
+- **PoS assembly:** masked PoS time is applied before mempool tx selection; the coinstake weight headroom, timestamp equality, and `vTxFees`/`vTxSigOpsCost` alignment are in place; coinstake insertion happens after selection with the expected vectors.
+
+### 11.5 Suggested priority order
+
+1. **If before height `6,165,000`:** treat pre-activation `blk1p...` outputs as unsafe until activation; verify current chain height. No code patch is needed if activation is imminent; otherwise the only fix is the deployed consensus activation.
+2. **Backport/implement CVE-2025-46598 mitigations** (M-02) carefully, preserving consensus script results on all networks and keeping 26.2/28.4 compatibility in mind.
+3. **Fix the multi-OP_RETURN standardness rule** (M-03): choose a tightening model from M-03 options A–E — recommended A (aggregate `-datacarriersize` byte budget) or B (per-output cap plus aggregate cap) if compatibility for several medium outputs is required; update unit/functional tests and `-datacarriersize` help/man pages accordingly.
+4. **Port the remaining package/1p1c liveness fixes** (M-04(3)–(5), deferred to `28.4.3`): add typed `ForgetTxHash`, keep orphans after package feerate failures, and handle `MEMPOOL_ENTRY` without `Assume(false)`. *(M-04(1)/(2) and M-05 first path are already committed in `30e213c1f6` / `7e813e0711` / `4e8f9cdec4`.)*
+5. **Decide on the fee-market design** (M-06): either explicitly accept the static-floor 300 MB/48h pool-fill exposure, or redesign rolling fees/package fee handling together rather than re-enabling rolling fees in isolation.
+6. **Address wallet broadcast reporting** (M-07) if users need immediate confirmation that mempool admission succeeded, and add future-fork mempool revalidation notes/tests (M-08).

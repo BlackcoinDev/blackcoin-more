@@ -1,8 +1,8 @@
 # Staking Without P2PK (`v28.4.2` Guide & Architecture)
 
-**Branch:** `28.x-blackdoindev` (`v28.4.2`, originally designed on `v28-SEGWIT`)
-**Updated:** `2026-12-09` (cross-verified line-by-line against `blackcoin-more-284`, `blackcoin-more-262`, and `peercoin`)
-**Status:** ✅ **Shipped & live-verified** across `v28.4.2` and `v26.2.x` (including real `P2WPKH` and Taproot `P2TR` BIP-340 Schnorr PoS blocks)
+**Branch:** `v28.x-dev` (`v28.4.2`, released `2026-12-20`; originally designed on `v28-SEGWIT`)
+**Updated:** `2026-12-20` (cross-verified line-by-line against `blackcoin-more-284`, `blackcoin-more-262`, and `peercoin`)
+**Status:** ✅ **Shipped & live-verified** (`v28.4.2` produces `OP_RETURN` carriers; `v26.2.2` validates them — including real `P2WPKH` and Taproot `P2TR` BIP-340 Schnorr PoS blocks)
 
 ---
 
@@ -52,10 +52,10 @@ Block tail:
 | **P2PKH** (`3`) | Legacy / Descriptor | `OP_RETURN <SignKey> <time>` | **P2PKH** | ✅ Always | `SignKey` ECDSA | ✅ Works |
 | **P2WPKH** (`8`) | Legacy / Descriptor | `OP_RETURN <SignKey> <time>` | **P2WPKH** | ✅ Once SegWit active | `SignKey` ECDSA | ✅ **Verified live (`28.4.2` & `26.2.x`)** |
 | **P2TR** (`9`) | Descriptor only | `OP_RETURN <SignKey> <time>` | **P2TR** | ✅ Once Taproot active | `SignKey` ECDSA | ✅ **Verified live (`28.4.2` & `26.2.x`)** |
-| **P2TR** (`9`) | Legacy (BDB) | — | — | — | — | ❌ Not supported (`scriptpubkeyman.cpp:117, 309`) |
-| **P2SH / P2WSH** (`4`/`7`) | Any | — | — | — | — | ❌ Rejected (`staking.cpp:319-323`) |
+| **P2TR** (`9`) | Legacy (BDB) | — | — | — | — | ❌ Not supported (`scriptpubkeyman.cpp:36, 310`) |
+| **P2SH / P2WSH** (`4`/`7`) | Any | — | — | — | — | ❌ Rejected (`IsStakingSupportedKernelType()`, `staking.cpp:67-74, 223, 387`) |
 
-> **Why no fork is needed:** `CheckBlockSignature()` (`src/validation.cpp:3944-3963`) already accepts `OP_RETURN <33B pubkey>` in `vout[1]`, reads exactly 2 `GetOp`s (`OP_RETURN` + pubkey), checks `IsCompressedOrUncompressedPubKey()`, and ignores trailing bytes. Proven on-chain by historical block `acd7b37c...` (`OP_RETURN <pubkey> "STAND FOR PEACE!"`).
+> **Why no fork is needed:** `CheckBlockSignature()` (`src/validation.cpp:3684-3701`) already accepts `OP_RETURN <33B pubkey>` in `vout[1]` (in both `v28.4.2` and `v26.2.2`), reads exactly 2 `GetOp`s (`OP_RETURN` + pubkey), checks `IsCompressedOrUncompressedPubKey()`, and ignores trailing bytes. Proven on-chain by historical block `acd7b37c...` (`OP_RETURN <pubkey> "STAND FOR PEACE!"`). *(Note: `v26.2.2` itself still emits legacy `bMinterKey` / P2PK `vout[1]` carriers when staking, while validating `v28.4.2`'s `OP_RETURN` carriers.)*
 
 ### 1.2 Taproot & Signing Status (December 2026)
 
@@ -100,13 +100,13 @@ When reading `CreateCoinStake: added kernel type=N` in `debug.log`:
 
 ### 3.1 What `SignKey` Is (vs. Peercoin `mintkey`)
 
-Blackcoin defines a dedicated `AddressPurpose::SIGNKEY` enum (`src/wallet/types.h:65`). On startup, `PoSMiner()` (`src/node/miner.cpp:740-765`) finds or creates a legacy P2PKH address labeled `"SignKey"` with `AddressPurpose::SIGNKEY` (held inside `CreateCoinStake()` in the local variable `minterPubKey`).
+Blackcoin defines a dedicated `AddressPurpose::SIGNKEY` enum (`src/wallet/types.h:65`). On startup, `PoSMiner()` (`src/node/miner.cpp:764`) calls the shared helper `wallet::GetOrCreateSignKey()` (`src/wallet/staking.cpp:82-124`, also used by `checkkernel`) to find or create a legacy P2PKH address labeled `"SignKey"` with `AddressPurpose::SIGNKEY` (held inside `CreateCoinStake()` in the local variable `minterPubKey`).
 
 | Feature | Blackcoin (`SignKey`) | Peercoin (`mintkey`) |
 |---|---|---|
 | Label name | `"SignKey"` (capitalized) | `"mintkey"` (lowercase) |
 | `AddressPurpose` enum | `SIGNKEY` (dedicated value) | None (defaults to `RECEIVE`) |
-| Lookup filter | Label + purpose enum (`miner.cpp:744`) | Label only (`../peercoin/src/node/miner.cpp:568-577`) |
+| Lookup filter | Label + purpose enum (`staking.cpp:94`) | Label only (`../peercoin/src/node/miner.cpp:568-577`) |
 | Key container in wallet | `OutputType::LEGACY` (P2PKH) | `OutputType::LEGACY` (P2PKH) |
 | Reward types supported | P2PKH, P2WPKH, P2TR | Legacy only |
 
@@ -114,11 +114,11 @@ Blackcoin defines a dedicated `AddressPurpose::SIGNKEY` enum (`src/wallet/types.
 1. **One unified layout:** Taproot (`P2TR`) uses Schnorr keys and cannot sign ECDSA `CheckBlockSignature()`. Using `"SignKey"` for all 4 kernel types eliminated the old `bMinterKey` index-shifting code (`vout[1 + bMinterKey]`) — `vout[1]` is always the carrier and `vout[2]` is always the reward.
 2. **Separation of duties:** `"SignKey"` is always a 0-BLK ECDSA key, completely independent of whatever script type holds your coins today or in the future.
 3. **Fixes `v2` txid collisions for P2PKH too:** `v2` P2PKH coinstakes also need `vout[1]`'s 4-byte timestamp push.
-4. **Simple `SignBlock()`:** `SignBlock()` (`src/node/miner.cpp:666-708`) just reads `vout[1]` and signs with `"SignKey"` for both legacy (`key.Sign`) and descriptor (`SignBlockHash`) wallets.
+4. **Simple `SignBlock()`:** `SignBlock()` (`src/node/miner.cpp:689-731`) just reads `vout[1]` and signs with `"SignKey"` for both legacy (`key.Sign`) and descriptor (`SignBlockHash`) wallets.
 
 ### 3.3 On-Chain vs. In-Wallet Clarification
-- **On-chain, there is ZERO P2PKH script in a `P2WPKH` coinstake:** `P2PK`, `P2PKH`, and `P2WPKH` (`BECH32`) all use the **exact same 33-byte secp256k1 ECDSA keys**; only their locking scripts differ. Neither `P2PKH` nor `BECH32` can sit *directly* in `vout[1]` without `OP_RETURN` (both expose only a 20-byte hash, and wallet-less `CheckBlockSignature()` needs a 33-byte pubkey). With `OP_RETURN`, `CreateCoinStake()` (`src/wallet/staking.cpp:327-345`) simply pulls the 33-byte pubkey out of `wallet.dat` via `provider->GetPubKey(CKeyID(hash160), minterPubKey)`.
-- **Current wallet limitation:** Because `PoSMiner()` calls `GetNewDestination(OutputType::LEGACY, "SignKey")` (`miner.cpp:757`) and `CreateCoinStake()` requires `TxoutType::PUBKEYHASH` (`staking.cpp:330`), a pure-SegWit (`wpkh`-only) or pure-Taproot (`tr`-only) descriptor wallet without a `pkh(...)` descriptor cannot stake yet.
+- **On-chain, there is ZERO P2PKH script in a `P2WPKH` coinstake:** `P2PK`, `P2PKH`, and `P2WPKH` (`BECH32`) all use the **exact same 33-byte secp256k1 ECDSA keys**; only their locking scripts differ. Neither `P2PKH` nor `BECH32` can sit *directly* in `vout[1]` without `OP_RETURN` (both expose only a 20-byte hash, and wallet-less `CheckBlockSignature()` needs a 33-byte pubkey). With `OP_RETURN`, `CreateCoinStake()` (`src/wallet/staking.cpp:394-414`) simply pulls the 33-byte pubkey out of `wallet.dat` via `provider->GetPubKey(CKeyID(hash160), minterPubKey)`.
+- **Current wallet limitation:** Because `GetOrCreateSignKey()` calls `GetNewDestination(OutputType::LEGACY, label)` (`staking.cpp:118`) and `CreateCoinStake()` requires `TxoutType::PUBKEYHASH` (`staking.cpp:398`), a pure-SegWit (`wpkh`-only) or pure-Taproot (`tr`-only) descriptor wallet without a `pkh(...)` descriptor cannot stake yet.
 
 ### 3.4 Fork-Free `SignKey` Upgrade Options (Privacy & Pure-SegWit Wallets)
 
@@ -150,7 +150,7 @@ vout[1]: OP_RETURN <33-byte SignKey pubkey> <4-byte LE timestamp>
                                             txNew.nTime (masked to 16s)
                                             changes every window -> unique txid
 ```
-- **Safe & fork-free:** `CheckBlockSignature()` (`validation.cpp:3944-3963`) only reads 2 `GetOp`s and ignores push #3.
+- **Safe & fork-free:** `CheckBlockSignature()` (`validation.cpp:3684-3701`) only reads 2 `GetOp`s and ignores push #3.
 - **Exact disk cost:** **49 bytes** per PoS block (`8B value + 1B scriptLen + 1B OP_RETURN + 1B push33 + 33B pubkey + 5B timestamp`), **0 UTXO set entries** (`IsUnspendable()` skipped by `AddCoins()`).
 
 | Alternative | Fixes txid collision? | Fork? | Effort |
@@ -163,7 +163,7 @@ vout[1]: OP_RETURN <33-byte SignKey pubkey> <4-byte LE timestamp>
 
 ## 5. Input Combining, Split Thresholds & `optimizeutxoset`
 
-### 5.1 Exact Thresholds (`src/wallet/staking.cpp:16-17, 421-436`)
+### 5.1 Exact Thresholds (`src/wallet/staking.cpp:18-19, 492-533`)
 
 | Rule | `v28.4.2` | `v26.2.x` | How It Works |
 |---|---|---|---|
@@ -172,7 +172,7 @@ vout[1]: OP_RETURN <33-byte SignKey pubkey> <4-byte LE timestamp>
 | **Max inputs** | **10** | 10 | 1 kernel + at most 9 extra matching UTXOs (`txNew.vin.size() >= 10`) |
 | **Safety guards** | Active | Active | Respects `m_reserve_balance`, `nTimeSmart <= txNew.nTime`, and coin maturity (`500` mainnet / `10` testnet & regtest) |
 
-### 5.2 Combining Logic (`src/wallet/staking.cpp:391-442`)
+### 5.2 Combining Logic (`src/wallet/staking.cpp:462-510`)
 
 ```cpp
 // Bidirectional same-key combining between P2PKH and legacy P2PK
@@ -209,7 +209,7 @@ for (const std::pair<const CWalletTx*, unsigned int> &pcoin : setCoins)
 
 **Key fixes included here:**
 - **Bidirectional `P2PK` ↔ `P2PKH` sweep:** A `P2PKH` stake sweeps old `P2PK` dust on the *same* key (and vice versa) into the `P2PKH` reward output. `P2WPKH` and `P2TR` combine same-script only.
-- **Full `COutPoint` guard (June 29 fix):** Previously compared only `GetHash() != prevout.hash`, which skipped sibling outputs from the same `optimizeutxoset` transaction (`src/wallet/rpc/spend.cpp:329`). Comparing the full `COutPoint` allows combining sibling UTXOs cleanly.
+- **Full `COutPoint` guard (commit `57d605d415`, 2026-07-01):** Previously compared only `GetHash() != prevout.hash`, which skipped sibling outputs from the same `optimizeutxoset` transaction (`src/wallet/rpc/spend.cpp:325`). Comparing the full `COutPoint` allows combining sibling UTXOs cleanly.
 - **`nTimeSmart` guard:** Uses `nTimeSmart` instead of `tx->nTime` (always `0` for `v2+`; `AddCoins()` at `src/coins.cpp:128` also normalizes `coin.nTime = 0` for `v2+`, so this is a conservative guard mainly relevant for legacy `v1` UTXOs).
 
 ### 5.3 Output Index Layout
@@ -254,7 +254,7 @@ if (!VerifyScript(txin.scriptSig, coinPrev.out.scriptPubKey, &txin.scriptWitness
     return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-verify-signature-failed", ...);
 }
 ```
-- Live-verified on Regtest in [TestOlderCommits.md](TestOlderCommits.md) (Test A4) on both `v28.4.2` and `v26.2.x` — accepts valid P2WPKH and P2TR Schnorr coinstakes and rejects corrupted witnesses with `stake-verify-signature-failed`.
+- Live-verified on Regtest (Test A4) on both `v28.4.2` and `v26.2.x` — accepts valid P2WPKH and P2TR Schnorr coinstakes and rejects corrupted witnesses with `stake-verify-signature-failed`.
 
 ---
 
@@ -307,25 +307,26 @@ The `OP_RETURN` carrier avoids every one of these problems with zero fork.
 ## Appendix: Source Code References (`v28.4.2` & `peercoin`)
 
 ### Block Signing & Verification
-- `src/node/miner.cpp:666-708` — `SignBlock()` (reads `vout[1]`, accepts `PUBKEY` or `NULL_DATA`)
-- `src/node/miner.cpp:740-765` — `PoSMiner()` `"SignKey"` lookup/creation (`AddressPurpose::SIGNKEY`, `src/wallet/types.h:65`)
-- `src/validation.cpp:3928-3963` — `CheckBlockSignature()` (`PUBKEY` or 2-`GetOp` `OP_RETURN` carrier at `3944-3963`)
+- `src/node/miner.cpp:689-731` — `SignBlock()` (reads `vout[1]`, accepts `PUBKEY` or `NULL_DATA`)
+- `src/node/miner.cpp:748-778` — `PoSMiner()` calling `wallet::GetOrCreateSignKey()` (`src/wallet/staking.cpp:82-124`, `AddressPurpose::SIGNKEY`, `src/wallet/types.h:65`)
+- `src/validation.cpp:3668-3702` — `CheckBlockSignature()` (`PUBKEY` or 2-`GetOp` `OP_RETURN` carrier at `3684-3701`)
 
 ### Coinstake Construction & Combining
-- `src/wallet/staking.cpp:16-17` — `GetStakeCombineThreshold()` (`250 BLK`) & `GetStakeSplitThreshold()` (`500 BLK`)
-- `src/wallet/staking.cpp:243-528` — `CreateCoinStake()`
-- `src/wallet/staking.cpp:319-380` — kernel type checks, `SignKey` (`minterPubKey`) carrier, P2PK→P2PKH upgrade
-- `src/wallet/staking.cpp:391-442` — input combining (`combineAlt` bidirectional P2PK↔P2PKH same-key sweep, `COutPoint` check, `nTimeSmart`)
-- `src/wallet/rpc/spend.cpp:329` — `optimizeutxoset` RPC
+- `src/wallet/staking.cpp:18-19` — `GetStakeCombineThreshold()` (`250 BLK`) & `GetStakeSplitThreshold()` (`500 BLK`)
+- `src/wallet/staking.cpp:67-74, 223, 387` — `IsStakingSupportedKernelType()` whitelist
+- `src/wallet/staking.cpp:311-595` — `CreateCoinStake()`
+- `src/wallet/staking.cpp:394-441` — `SignKey` (`minterPubKey`) carrier, P2PK→P2PKH upgrade (`417-421`), 4-byte LE timestamp (`428-439`)
+- `src/wallet/staking.cpp:462-510` — input combining (`combineAlt` bidirectional P2PK↔P2PKH same-key sweep, `COutPoint` check, `nTimeSmart`)
+- `src/wallet/rpc/spend.cpp:325` — `optimizeutxoset` RPC
 
 ### Kernel & Script Verification
 - `src/pos.cpp:131-195` — `CheckProofOfStake()` (`VerifyScript` with `PrecomputedTransactionData`, `&txin.scriptWitness`, deployment-gated `P2SH | WITNESS | TAPROOT`)
 - `src/policy/policy.h:91-118` — `MANDATORY_SCRIPT_VERIFY_FLAGS` & `STANDARD_SCRIPT_VERIFY_FLAGS` (`SCRIPT_VERIFY_TAPROOT`)
-- `src/wallet/scriptpubkeyman.cpp:117, 309` — legacy wallet P2TR rejection
+- `src/wallet/scriptpubkeyman.cpp:36, 310` — legacy wallet `BECH32M` / P2TR rejection
 
 ### `v2` Serialization & `coin.nTime`
 - `src/primitives/transaction.h:234-237, 279-280` — `nTime` stripped for `v2+` (signed `< 2`)
-- `src/script/interpreter.cpp:1334-1337, 1611-1614` — legacy & SegWit sighash strip `nTime` for `v2+`
+- `src/script/interpreter.cpp:1334-1337, 1611-1615` — legacy & SegWit sighash strip `nTime` for `v2+`
 - `src/coins.cpp:128` — `AddCoins()` normalizes `coin.nTime = 0` for `v2+`
 - `agent/Txv2Coinstake.md` — full `v2` collision analysis
 

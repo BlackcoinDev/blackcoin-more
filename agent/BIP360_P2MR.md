@@ -236,3 +236,17 @@ This is where Blackcoin differs dramatically from Bitcoin:
   - Support PQ script-path coinstake spending in `CreateCoinStake()` (with `BXMSS`-style multi-use safety or automatic key rotation + strong wallet-state warnings against VM snapshot restores).
   - Extend `CheckBlockSignature()` (`src/validation.cpp:3663`) to accept PQ `vchBlockSig` / `vout[1]` minter keys.
   - Re-evaluate `miner.cpp:195` (`12,000` WU) coinstake weight reservation for larger PQ witnesses.
+
+---
+
+## 7. Implementation Checklist: Unlocking Witness `v2` (e.g. P2MR) After `v26.2.2` / `v28.4.2`
+
+Starting in `v26.2.2` / `v28.4.2`, `DecodeDestination()` (`src/key_io.cpp`) rejects `v2–v16` and non-32-byte `v1` programs (while `EncodeDestination()` / `ExtractDestination()` preserve historical display and `InferScript()` falls back to `raw(...)`). When Blackcoin activates a future witness `v2` soft fork (such as BIP-360 P2MR), unlock it across all layers together:
+
+1. **Address & script types (`src/addresstype.{h,cpp}`, `src/script/solver.{h,cpp}`):** Add the dedicated `TxoutType` and `CTxDestination` variant with its exact program-size check (e.g., 32 bytes for P2MR).
+2. **Address encoding & decoding (`src/key_io.cpp`):** Add `DestinationEncoder::operator()` (Bech32m), add the `version == 2` branch in `DecodeDestination()` right after `version == 1`, and update the unsupported-version error message (e.g., `only v0, v1, and v2 are supported`).
+3. **Descriptor inference & parsing (`src/script/descriptor.cpp`):** Because the new `WitnessV2...` type is its own `CTxDestination` alternative (not `WitnessUnknown`), `InferScript()` will emit `AddressDescriptor` (or a dedicated `p2mr(...)` descriptor) automatically once added.
+4. **Mempool standardness (`src/policy/policy.cpp`):** Allow the new `TxoutType` in `IsStandard()` once activated, keeping `TxoutType::WITNESS_UNKNOWN` rejected for all remaining unassigned versions.
+5. **Block & script validation (`src/validation.cpp`, `src/script/interpreter.cpp`):** Raise the `ContextualCheckBlock()` `bad-unknown-witness-version` gate on the activation height/deployment and add `v2` verification rules in `VerifyWitnessProgram()` before `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM`.
+6. **Staking & wallet (`src/wallet/staking.cpp`):** Decide whether `v2` UTXOs are supported as PoS kernels; if so, extend `CreateCoinStake()` as noted in Section 4.3.
+7. **Tests:** Add valid/invalid `v2` vectors to `src/test/data/key_io_valid.json`, `src/test/key_io_tests.cpp`, and `test/functional/rpc_validateaddress.py`.

@@ -10,6 +10,7 @@ the index.
 """
 
 from decimal import Decimal
+import platform
 
 from test_framework.blocktools import (
     COINBASE_MATURITY,
@@ -53,6 +54,7 @@ class CoinStatsIndexTest(BitcoinTestFramework):
         self._test_reorg_index()
         self._test_index_rejects_hash_serialized()
         self._test_init_index_after_reorg()
+        self._test_rewind_after_kill()
 
     def block_sanity_check(self, block_info):
         block_subsidy = 50
@@ -321,6 +323,36 @@ class CoinStatsIndexTest(BitcoinTestFramework):
         self.sync_index_node()
         res1 = index_node.gettxoutsetinfo(hash_type='muhash', hash_or_height=None, use_index=True)
         assert_equal(res["muhash"], res1["muhash"])
+
+    def _test_rewind_after_kill(self):
+        self.log.info("Test that coinstatsindex restarts cleanly after a reorg and SIGKILL before flush")
+        index_node = self.nodes[1]
+
+        # Ensure the current block index tip is cleanly persisted on disk.
+        self.restart_node(1, extra_args=self.extra_args[1])
+        self.sync_index_node()
+        base_height = index_node.getblockcount()
+
+        # Mine two new blocks (in memory only until the next periodic flush),
+        # then invalidate the top block and mine two competing blocks to reach
+        # base_height + 3. Waiting for base_height + 3 guarantees BaseIndex::Rewind()
+        # ran without calling gettxoutsetinfo() (which calls ForceFlushStateToDisk()).
+        reorg_blocks = self.generatetoaddress(index_node, 2, getnewdestination()[2], sync_fun=self.no_op)
+        self.wait_until(lambda: index_node.getindexinfo()['coinstatsindex']['best_block_height'] == base_height + 2)
+        index_node.invalidateblock(reorg_blocks[1])
+        self.generatetoaddress(index_node, 2, getnewdestination()[2], sync_fun=self.no_op)
+        self.wait_until(lambda: index_node.getindexinfo()['coinstatsindex']['best_block_height'] == base_height + 3)
+
+        # Simulate SIGKILL / power loss before the hourly block-index flush.
+        index_node.process.kill()
+        index_node.wait_until_stopped(expected_ret_code=1 if platform.system() == "Windows" else -9)
+
+        # Restarting must succeed (previously failed CustomInit with DB_MUHASH mismatch).
+        self.start_node(1, extra_args=self.extra_args[1])
+        self.sync_index_node()
+        res_indexed = index_node.gettxoutsetinfo(hash_type='muhash', use_index=True)
+        res_live = index_node.gettxoutsetinfo(hash_type='muhash', use_index=False)
+        assert_equal(res_indexed['muhash'], res_live['muhash'])
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@
 #include <test/util/validation.h>
 #include <uint256.h>
 #include <validation.h>
+#include <validationinterface.h>
 
 #include <boost/test/unit_test.hpp>
 
@@ -176,6 +177,87 @@ BOOST_AUTO_TEST_CASE(coinstatsindex_coinstake_awareness)
 
     // Verify GetBogoSize accounts for 4 bytes of height + coinbase + coinstake.
     BOOST_CHECK_EQUAL(kernel::GetBogoSize(spk), 32 + 4 + 4 + 8 + 2 + spk.size());
+}
+
+// Test that BaseIndex does not commit ahead of the chainstate's last flushed
+// block. If it did, a subsequent unclean shutdown could corrupt indexes with
+// running state (e.g. coinstatsindex) because rolling back would require
+// blocks that were never flushed to disk.
+BOOST_FIXTURE_TEST_CASE(baseindex_no_commit_ahead_of_flush, TestChain100Setup)
+{
+    Chainstate& chainstate = Assert(m_node.chainman)->ActiveChainstate();
+    auto sync_index = [&](bool do_flush, int expected_sync_height, int expected_commit_height) {
+        CoinStatsIndex index{interfaces::MakeChain(m_node), /*n_cache_size=*/1 << 20};
+        BOOST_REQUIRE(index.Init());
+        index.Sync();
+        if (do_flush) {
+            chainstate.ForceFlushStateToDisk();
+            m_node.validation_signals->SyncWithValidationInterfaceQueue();
+        }
+        BOOST_CHECK_EQUAL(index.GetSummary().best_block_height, expected_sync_height);
+        index.Stop();
+        // Reload index to see which block data was actually committed.
+        BOOST_REQUIRE(index.Init());
+        BOOST_CHECK_EQUAL(index.GetSummary().best_block_height, expected_commit_height);
+        index.Stop();
+    };
+
+    // Part 1: Sync, then "crash" (stop without flushing). Models a node that
+    // started up, had its index catch up, but never flushed before going down.
+    // The end-of-sync Commit() runs at chain tip (height 100) but
+    // m_last_flushed_block is null, so it is skipped.
+    sync_index(false, 100, 0);
+
+    // Part 2: Restart cleanly. Sync, force a chainstate flush, and drain the
+    // validation queue so the index's ChainStateFlushed callback runs.
+    // Now m_last_flushed_block == tip == 100 and the index can commit.
+    sync_index(true, 100, 100);
+
+    // Part 3: Connect a new block on the chain without flushing
+    // (m_last_flushed_block stays at 100). For a real node this would happen
+    // in parallel with Sync(). Here we do it before Sync() to make the race
+    // state deterministic.
+    CreateAndProcessBlock({}, CScript() << OP_TRUE);
+    sync_index(false, 101, 100);
+}
+
+// A chainstate flush during ConnectTip() is notified before the BlockConnected
+// notification for the same block, so the index receives a ChainStateFlushed
+// locator that is ahead of its best block.
+BOOST_FIXTURE_TEST_CASE(baseindex_commit_when_flush_ahead_of_index, TestChain100Setup)
+{
+    Chainstate& chainstate = Assert(m_node.chainman)->ActiveChainstate();
+    ValidationSignals& signals{*Assert(m_node.validation_signals)};
+    chainstate.ForceFlushStateToDisk();
+    signals.SyncWithValidationInterfaceQueue();
+    const int tip_height{WITH_LOCK(cs_main, return chainstate.m_chain.Height())};
+
+    // The index syncs to the flushed tip and commits it.
+    CoinStatsIndex index{interfaces::MakeChain(m_node), /*n_cache_size=*/1 << 20};
+    BOOST_REQUIRE(index.Init());
+    index.Sync();
+
+    // The index connects the next block, which isn't flushed yet.
+    CreateAndProcessBlock({}, CScript() << OP_TRUE);
+    signals.SyncWithValidationInterfaceQueue();
+    BOOST_CHECK_EQUAL(index.GetSummary().best_block_height, tip_height + 1);
+
+    // Connect and flush another block, and notify the index of the flush
+    // before it has connected that block.
+    signals.UnregisterValidationInterface(&index);
+    CreateAndProcessBlock({}, CScript() << OP_TRUE);
+    signals.SyncWithValidationInterfaceQueue();
+    signals.RegisterValidationInterface(&index);
+    chainstate.ForceFlushStateToDisk();
+    signals.SyncWithValidationInterfaceQueue();
+    BOOST_CHECK_EQUAL(index.GetSummary().best_block_height, tip_height + 1);
+
+    // Reload the index to see which block was committed. The index commits
+    // its best block, which the chainstate has flushed past.
+    index.Stop();
+    BOOST_REQUIRE(index.Init());
+    BOOST_CHECK_EQUAL(index.GetSummary().best_block_height, tip_height + 1);
+    index.Stop();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <key_io.h>
 #include <pubkey.h>
 #include <script/descriptor.h>
 #include <script/sign.h>
@@ -657,6 +658,48 @@ BOOST_AUTO_TEST_CASE(descriptor_test)
     CheckInferDescriptor("76a914a31725c74421fadc50d35520ab8751ed120af80588ac", "pkh(04c56fe4a92d401bcbf1b3dfbe4ac3dac5602ca155a3681497f02c1b9a733b92d704e2da6ec4162e4846af9236ef4171069ac8b7f8234a8405b6cadd96f34f5a31)", {}, {{"04c56fe4a92d401bcbf1b3dfbe4ac3dac5602ca155a3681497f02c1b9a733b92d704e2da6ec4162e4846af9236ef4171069ac8b7f8234a8405b6cadd96f34f5a31", ""}});
     // Infer pk() from p2pk with uncompressed key
     CheckInferDescriptor("4104032540df1d3c7070a8ab3a9cdd304dfc7fd1e6541369c53c4c3310b2537d91059afc8b8e7673eb812a32978dabb78c40f2e423f7757dca61d11838c7aeeb5220ac", "pk(04032540df1d3c7070a8ab3a9cdd304dfc7fd1e6541369c53c4c3310b2537d91059afc8b8e7673eb812a32978dabb78c40f2e423f7757dca61d11838c7aeeb5220)", {}, {{"04032540df1d3c7070a8ab3a9cdd304dfc7fd1e6541369c53c4c3310b2537d91059afc8b8e7673eb812a32978dabb78c40f2e423f7757dca61d11838c7aeeb5220", ""}});
+}
+
+BOOST_AUTO_TEST_CASE(descriptor_xonly_odd_privkey)
+{
+    // Regression test for Bitcoin Core #31589 / #31590:
+    // After reloading a descriptor, 32-byte x-only pubkeys in tr() are parsed
+    // with an even (0x02) prefix. ExpandPrivate/GetPrivKey must still find a
+    // private key stored under the odd (0x03) CKeyID.
+    const CKey odd_key = DecodeSecret("L4gM1FBdyHNpkzsFh9ipnofLhpZRp2mwobpeULy1a6dBTvw8Ywtd");
+    BOOST_REQUIRE(odd_key.IsValid());
+    const CPubKey odd_pub = odd_key.GetPubKey();
+    BOOST_REQUIRE_EQUAL(odd_pub[0], 0x03);
+    const std::string odd_xonly = HexStr(odd_pub).substr(2);
+
+    const CKey even_key = DecodeSecret("L4o2kDvXXDRH2VS9uBnouScLduWt4dZnM25se7kvEjJeQ285en2A");
+    BOOST_REQUIRE(even_key.IsValid());
+    const CPubKey even_pub = even_key.GetPubKey();
+    BOOST_REQUIRE_EQUAL(even_pub[0], 0x02);
+    const std::string even_xonly = HexStr(even_pub).substr(2);
+
+    FlatSigningProvider key_provider;
+    key_provider.keys.emplace(odd_pub.GetID(), odd_key);
+    key_provider.keys.emplace(even_pub.GetID(), even_key);
+
+    for (const std::string& expr : {
+             "tr(" + odd_xonly + ")",
+             "tr(" + even_xonly + ",pk(" + odd_xonly + "))",
+         }) {
+        FlatSigningProvider dummy_keys;
+        std::string error;
+        auto desc = Parse(expr, dummy_keys, error);
+        BOOST_REQUIRE_MESSAGE(desc != nullptr, "Failed to parse " + expr + ": " + error);
+
+        FlatSigningProvider priv_out;
+        desc->ExpandPrivate(/*pos=*/0, key_provider, priv_out);
+        CKey recovered;
+        BOOST_CHECK_MESSAGE(priv_out.GetKey(odd_pub.GetID(), recovered), "ExpandPrivate missed odd key for " + expr);
+        BOOST_CHECK(recovered == odd_key);
+
+        std::string prv_str;
+        BOOST_CHECK_MESSAGE(desc->ToPrivateString(key_provider, prv_str), "ToPrivateString failed for " + expr);
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

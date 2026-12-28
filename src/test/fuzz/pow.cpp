@@ -63,7 +63,8 @@ FUZZ_TARGET(pow, .init = initialize_pow)
         }
         {
             (void)GetBlockProof(current_block);
-            (void)CalculateNextTargetRequired(&current_block, fuzzed_data_provider.ConsumeIntegralInRange<int64_t>(0, std::numeric_limits<int64_t>::max()), consensus_params, false);
+            // nFirstBlockTime comes from CBlockIndex::GetBlockTime() (a uint32_t nTime) on real chains.
+            (void)CalculateNextTargetRequired(&current_block, fuzzed_data_provider.ConsumeIntegral<uint32_t>(), consensus_params, false);
             if (current_block.nHeight != std::numeric_limits<int>::max() && current_block.nHeight - (consensus_params.DifficultyAdjustmentInterval() - 1) >= 0) {
                 (void)GetNextTargetRequired(&current_block, consensus_params, false);
             }

@@ -38,7 +38,9 @@ bool operator==(const Coin &a, const Coin &b) {
     // Empty Coin objects are always equal.
     if (a.IsSpent() && b.IsSpent()) return true;
     return a.fCoinBase == b.fCoinBase &&
+           a.fCoinStake == b.fCoinStake &&
            a.nHeight == b.nHeight &&
+           a.nTime == b.nTime &&
            a.out == b.out;
 }
 
@@ -187,7 +189,12 @@ void SimulationTest(CCoinsView* base, bool fake_best_block)
 
             if (m_rng.randrange(5) == 0 || coin.IsSpent()) {
                 Coin newcoin;
-                newcoin.out.nValue = RandMoney(m_rng);
+                // Blackcoin's MAX_MONEY is INT64_MAX (~9.22e18), but CompressAmount() in
+                // src/compressor.cpp computes 1 + (n*9 + d - 1)*10 + e in uint64_t, which
+                // overflows above ~2.0496e18 satoshis (~20.5B BLK, far above real supply).
+                // Bound the LevelDB simulation amount so round-trip serialization is lossless.
+                constexpr uint64_t MAX_COMPRESSIBLE_AMOUNT{2'000'000'000'000'000'000ULL};
+                newcoin.out.nValue = static_cast<CAmount>(m_rng.randrange(MAX_COMPRESSIBLE_AMOUNT + 1));
                 newcoin.nHeight = 1;
 
                 // Infrequently test adding unspendable coins.
@@ -515,35 +522,52 @@ BOOST_FIXTURE_TEST_CASE(updatecoins_simulation_test, UpdateTest)
 
 BOOST_AUTO_TEST_CASE(ccoins_serialization)
 {
-    // Good example
-    DataStream ss1{"97f23c835800816115944e077fe7c803cfa57f29b36bf87c1d35"_hex};
+    // Good example (non-coinbase, non-coinstake, nTime=1393221600)
+    DataStream ss1{"b0e5788497aabe60835800816115944e077fe7c803cfa57f29b36bf87c1d35"_hex};
     Coin cc1;
     ss1 >> cc1;
     BOOST_CHECK_EQUAL(cc1.fCoinBase, false);
+    BOOST_CHECK_EQUAL(cc1.fCoinStake, false);
     BOOST_CHECK_EQUAL(cc1.nHeight, 203998U);
+    BOOST_CHECK_EQUAL(cc1.nTime, 1393221600U);
     BOOST_CHECK_EQUAL(cc1.out.nValue, CAmount{60000000000});
     BOOST_CHECK_EQUAL(HexStr(cc1.out.scriptPubKey), HexStr(GetScriptForDestination(PKHash(uint160("816115944e077fe7c803cfa57f29b36bf87c1d35"_hex_u8)))));
 
-    // Good example
-    DataStream ss2{"8ddf77bbd123008c988f1a4a4de2161e0f50aac7f17e7f9555caa4"_hex};
+    // Good example (coinbase, nTime=0)
+    DataStream ss2{"9cc06d00bbd123008c988f1a4a4de2161e0f50aac7f17e7f9555caa4"_hex};
     Coin cc2;
     ss2 >> cc2;
     BOOST_CHECK_EQUAL(cc2.fCoinBase, true);
+    BOOST_CHECK_EQUAL(cc2.fCoinStake, false);
     BOOST_CHECK_EQUAL(cc2.nHeight, 120891U);
+    BOOST_CHECK_EQUAL(cc2.nTime, 0U);
     BOOST_CHECK_EQUAL(cc2.out.nValue, 110397);
     BOOST_CHECK_EQUAL(HexStr(cc2.out.scriptPubKey), HexStr(GetScriptForDestination(PKHash(uint160("8c988f1a4a4de2161e0f50aac7f17e7f9555caa4"_hex_u8)))));
 
-    // Smallest possible example
-    DataStream ss3{"000006"_hex};
+    // Good example (coinstake, nTime=1407053625)
+    DataStream ss2_cs{"9cc06e849df6dd39bbd123008c988f1a4a4de2161e0f50aac7f17e7f9555caa4"_hex};
+    Coin cc2_cs;
+    ss2_cs >> cc2_cs;
+    BOOST_CHECK_EQUAL(cc2_cs.fCoinBase, false);
+    BOOST_CHECK_EQUAL(cc2_cs.fCoinStake, true);
+    BOOST_CHECK_EQUAL(cc2_cs.nHeight, 120891U);
+    BOOST_CHECK_EQUAL(cc2_cs.nTime, 1407053625U);
+    BOOST_CHECK_EQUAL(cc2_cs.out.nValue, 110397);
+    BOOST_CHECK_EQUAL(HexStr(cc2_cs.out.scriptPubKey), HexStr(GetScriptForDestination(PKHash(uint160("8c988f1a4a4de2161e0f50aac7f17e7f9555caa4"_hex_u8)))));
+
+    // Smallest possible example (VARINT(code=0) + VARINT(nTime=0) + amount=0 + script len=0)
+    DataStream ss3{"00000006"_hex};
     Coin cc3;
     ss3 >> cc3;
     BOOST_CHECK_EQUAL(cc3.fCoinBase, false);
+    BOOST_CHECK_EQUAL(cc3.fCoinStake, false);
     BOOST_CHECK_EQUAL(cc3.nHeight, 0U);
+    BOOST_CHECK_EQUAL(cc3.nTime, 0U);
     BOOST_CHECK_EQUAL(cc3.out.nValue, 0);
     BOOST_CHECK_EQUAL(cc3.out.scriptPubKey.size(), 0U);
 
     // scriptPubKey that ends beyond the end of the stream
-    DataStream ss4{"000007"_hex};
+    DataStream ss4{"00000007"_hex};
     try {
         Coin cc4;
         ss4 >> cc4;
@@ -556,7 +580,7 @@ BOOST_AUTO_TEST_CASE(ccoins_serialization)
     uint64_t x = 3000000000ULL;
     tmp << VARINT(x);
     BOOST_CHECK_EQUAL(HexStr(tmp), "8a95c0bb00");
-    DataStream ss5{"00008a95c0bb00"_hex};
+    DataStream ss5{"0000008a95c0bb00"_hex};
     try {
         Coin cc5;
         ss5 >> cc5;

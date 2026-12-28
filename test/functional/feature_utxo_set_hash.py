@@ -4,10 +4,11 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test UTXO set hash value calculation in gettxoutsetinfo."""
 
+from io import BytesIO
+
 from test_framework.messages import (
     CBlock,
     COutPoint,
-    from_hex,
 )
 from test_framework.crypto.muhash import MuHash3072
 from test_framework.test_framework import BitcoinTestFramework
@@ -27,16 +28,22 @@ class UTXOSetHashTest(BitcoinTestFramework):
         mocktime = node.getblockheader(node.getblockhash(0))['time'] + 1
         node.setmocktime(mocktime)
 
+        def block_from_rpc_hex(hex_str):
+            # Blackcoin getblock(verbosity=0) omits SER_POSMARKER nFlags (80-byte header).
+            block = CBlock()
+            block.deserialize(BytesIO(bytes.fromhex(hex_str)), with_posmarker=False)
+            return block
+
         # Generate 100 blocks and remove the first since we plan to spend its
         # coinbase
         block_hashes = self.generate(wallet, 1) + self.generate(node, 99)
-        blocks = list(map(lambda block: from_hex(CBlock(), node.getblock(block, False)), block_hashes))
+        blocks = [block_from_rpc_hex(node.getblock(block, False)) for block in block_hashes]
         blocks.pop(0)
 
         # Create a spending transaction and mine a block which includes it
         txid = wallet.send_self_transfer(from_node=node)['txid']
         tx_block = self.generateblock(node, output=wallet.get_address(), transactions=[txid])
-        blocks.append(from_hex(CBlock(), node.getblock(tx_block['hash'], False)))
+        blocks.append(block_from_rpc_hex(node.getblock(tx_block['hash'], False)))
 
         # Serialize the outputs that should be in the UTXO set and add them to
         # a MuHash object
@@ -50,13 +57,14 @@ class UTXOSetHashTest(BitcoinTestFramework):
             for tx in block.vtx:
                 for n, tx_out in enumerate(tx.vout):
                     coinbase = 1 if not tx.vin[0].prevout.hash else 0
+                    coinstake = 1 if (len(tx.vin) > 0 and tx.vin[0].prevout.hash and len(tx.vout) >= 2 and tx.vout[0].nValue == 0 and len(tx.vout[0].scriptPubKey) == 0) else 0
 
                     # Skip witness commitment
                     if (coinbase and n > 0):
                         continue
 
                     data = COutPoint(int(tx.rehash(), 16), n).serialize()
-                    data += (height * 2 + coinbase).to_bytes(4, "little")
+                    data += ((height << 2) | coinbase | (coinstake << 1)).to_bytes(4, "little")
                     data += tx_out.serialize()
 
                     muhash.insert(data)
@@ -67,8 +75,8 @@ class UTXOSetHashTest(BitcoinTestFramework):
         assert_equal(finalized[::-1].hex(), node_muhash)
 
         self.log.info("Test deterministic UTXO set hash results")
-        assert_equal(node.gettxoutsetinfo()['hash_serialized_3'], "d1c7fec1c0623f6793839878cbe2a531eb968b50b27edd6e2a57077a5aed6094")
-        assert_equal(node.gettxoutsetinfo("muhash")['muhash'], "d1725b2fe3ef43e55aa4907480aea98d406fc9e0bf8f60169e2305f1fbf5961b")
+        assert_equal(node.gettxoutsetinfo()['hash_serialized_3'], "83402586e78ba9085a28a9db48209752bd40dbbbe92f32d4db0398e7cede712b")
+        assert_equal(node.gettxoutsetinfo("muhash")['muhash'], "8c9869a1698c0c4812bf6137bf88989a55b4c76bb2594c9125fa8e950e72bbdc")
 
     def run_test(self):
         self.test_muhash_implementation()

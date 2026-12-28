@@ -727,14 +727,14 @@ class CBlockHeader:
         self.sha256 = None
         self.hash = None
 
-    def deserialize(self, f):
+    def deserialize(self, f, with_posmarker=True):
         self.nVersion = int.from_bytes(f.read(4), "little", signed=True)
         self.hashPrevBlock = deser_uint256(f)
         self.hashMerkleRoot = deser_uint256(f)
         self.nTime = int.from_bytes(f.read(4), "little")
         self.nBits = int.from_bytes(f.read(4), "little")
         self.nNonce = int.from_bytes(f.read(4), "little")
-        self.nFlags = int.from_bytes(f.read(4), "little")
+        self.nFlags = int.from_bytes(f.read(4), "little") if with_posmarker else 0
         self.sha256 = None
         self.hash = None
 
@@ -783,8 +783,8 @@ class CBlock(CBlockHeader):
         self.vtx = []
         self.vchBlockSig = b""
 
-    def deserialize(self, f):
-        super().deserialize(f)
+    def deserialize(self, f, with_posmarker=True):
+        super().deserialize(f, with_posmarker=with_posmarker)
         self.vtx = deser_vector(f, CTransaction)
         self.vchBlockSig = deser_string(f)
 

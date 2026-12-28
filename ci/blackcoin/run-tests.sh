@@ -42,7 +42,7 @@ if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
   SSE2_OPT="-DENABLE_SSE2=ON"
 fi
 
-# 22 verified Blackcoin core C++ unit-test suites.
+# 24 verified Blackcoin core C++ unit-test suites.
 UNIT_SUITES=(
   minfee_tests
   pow_tests
@@ -66,19 +66,22 @@ UNIT_SUITES=(
   walletload_tests
   txdownload_tests
   txpackage_tests
+  bip324_tests
+  coins_tests
 )
 UNIT_SUITES_BDB=(
   db_tests
   walletdb_tests
 )
 
-# 16 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
+# 17 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
 FUNCTIONAL_TESTS_SQLITE=(
   "feature_block.py"
   "feature_coinstatsindex.py"
   "feature_segwit.py --descriptors --v1transport"
   "feature_segwit.py --descriptors --v2transport"
   "feature_taproot.py"
+  "feature_utxo_set_hash.py"
   "mining_basic.py"
   "p2p_invalid_block.py --v1transport"
   "p2p_invalid_block.py --v2transport"
@@ -92,7 +95,7 @@ FUNCTIONAL_TESTS_SQLITE=(
   "p2p_seednode.py"
 )
 
-# 4 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (20 total with WITH_BDB=ON).
+# 4 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (21 total with WITH_BDB=ON).
 FUNCTIONAL_TESTS_BDB=(
   "feature_segwit.py --legacy-wallet"
   "rpc_psbt.py --legacy-wallet"

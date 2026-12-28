@@ -67,3 +67,4 @@ agents/
 *.code-workspace
 .sisyphus/
 .DS_Store
+.ccache/

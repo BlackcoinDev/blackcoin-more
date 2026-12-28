@@ -1,0 +1,183 @@
+name: CI Tests (Docker)
+
+on:
+  pull_request:
+    branches:
+      - v29.x-dev
+      - 29.x
+  push:
+    branches:
+      - v29.x-dev
+      - 29.x
+  schedule:
+    # Weekly fuzz + full CI check (Sundays 04:00 UTC)
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      run_fuzz:
+        description: "Run fuzz-asan-ubsan job?"
+        required: true
+        type: boolean
+        default: true
+      fuzz_seconds:
+        description: "Seconds per fuzz target"
+        required: false
+        type: string
+        default: "10"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  native-sqlite:
+    name: Native SQLite + Unit/Functional + Security
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build Blackcoin CI image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ci/blackcoin
+          file: ci/blackcoin/Dockerfile
+          tags: blackmore-ci:local
+          load: true
+          cache-from: type=gha,scope=blackmore-ci-image
+          cache-to: type=gha,mode=max,scope=blackmore-ci-image
+
+      - name: ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: ci-ccache-native-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            ci-ccache-native-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-
+            ci-ccache-native-
+
+      - name: Run native SQLite tests & check-security in Docker
+        run: |
+          mkdir -p .ccache
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e CCACHE_DIR=/ccache \
+            -e CCACHE_MAXSIZE=1G \
+            -e JOBS="$(nproc)" \
+            -v "$PWD:/src" \
+            -v "$PWD/.ccache:/ccache" \
+            -w /src \
+            blackmore-ci:local \
+            ./ci/blackcoin/run-tests.sh native
+
+  depends-bdb62:
+    name: Depends BDB 6.2 + Full Functional + Security
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build Blackcoin CI image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ci/blackcoin
+          file: ci/blackcoin/Dockerfile
+          tags: blackmore-ci:local
+          load: true
+          cache-from: type=gha,scope=blackmore-ci-image
+          cache-to: type=gha,mode=max,scope=blackmore-ci-image
+
+      - name: Depends cache (BDB 6.2.38, NO_QT)
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            depends/built
+            depends/sources
+          key: ci-depends-bdb62-x86_64-${{ hashFiles('depends/Makefile', 'depends/toolchain.cmake.in', 'depends/packages/*', 'depends/patches/**', 'depends/hosts/*', 'depends/builders/*', 'ci/blackcoin/Dockerfile') }}
+
+      - name: ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: ci-ccache-bdb62-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            ci-ccache-bdb62-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-
+            ci-ccache-bdb62-
+
+      - name: Run depends BDB 6.2 tests & check-security in Docker
+        run: |
+          mkdir -p .ccache depends/built depends/sources
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e CCACHE_DIR=/ccache \
+            -e CCACHE_MAXSIZE=1G \
+            -e JOBS="$(nproc)" \
+            -v "$PWD:/src" \
+            -v "$PWD/.ccache:/ccache" \
+            -w /src \
+            blackmore-ci:local \
+            ./ci/blackcoin/run-tests.sh depends-bdb
+
+  fuzz-asan-ubsan:
+    name: Fuzz Smoke (Clang 16 + ASan/UBSan)
+    # Run on pushes, weekly schedule, or manual dispatch (skip per-PR to keep PR turnaround fast)
+    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.run_fuzz)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build Blackcoin CI image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ci/blackcoin
+          file: ci/blackcoin/Dockerfile
+          tags: blackmore-ci:local
+          load: true
+          cache-from: type=gha,scope=blackmore-ci-image
+          cache-to: type=gha,mode=max,scope=blackmore-ci-image
+
+      - name: ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: ci-ccache-fuzz-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            ci-ccache-fuzz-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-
+            ci-ccache-fuzz-
+
+      - name: Run Clang 16 libFuzzer + ASan/UBSan smoke pass in Docker
+        env:
+          FUZZ_SECONDS_INPUT: ${{ inputs.fuzz_seconds || '10' }}
+        run: |
+          if ! [[ "$FUZZ_SECONDS_INPUT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "ERROR: fuzz_seconds must be a positive integer, got: $FUZZ_SECONDS_INPUT" >&2
+            exit 2
+          fi
+          mkdir -p .ccache
+          # Run as root so --cap-add=SYS_PTRACE remains effective for ASan/LSan;
+          # mount /src read-only and set CCACHE_UMASK=000 so host cache stays writable.
+          docker run --rm \
+            --cap-add=SYS_PTRACE \
+            -e HOME=/tmp \
+            -e CCACHE_DIR=/ccache \
+            -e CCACHE_MAXSIZE=1G \
+            -e CCACHE_UMASK=000 \
+            -e JOBS="$(nproc)" \
+            -e FUZZ_SECONDS="$FUZZ_SECONDS_INPUT" \
+            -v "$PWD:/src:ro" \
+            -v "$PWD/.ccache:/ccache" \
+            -w /src \
+            blackmore-ci:local \
+            ./ci/blackcoin/run-tests.sh fuzz

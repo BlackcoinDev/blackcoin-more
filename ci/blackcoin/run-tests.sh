@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# Shared Blackcoin More CI test runner (used by GitHub Actions and local Docker runs).
+#
+# Usage:
+#   ./ci/blackcoin/run-tests.sh <native|depends-bdb|fuzz>
+#
+# Optional environment variables:
+#   JOBS          Parallelism (default: nproc)
+#   BUILD_DIR     Out-of-source CMake build dir (default: /tmp/blackmore-ci-<mode>)
+#   CI_PYTHON     Python interpreter with lief installed (default: /opt/ci-venv/bin/python)
+#   HOST          depends/ host triplet override for depends-bdb (default: ./depends/config.guess)
+#   FUZZ_SECONDS  Seconds per fuzz target in fuzz mode (default: 10)
+
+set -euo pipefail
+
+MODE="${1:-}"
+if [ -z "$MODE" ]; then
+  echo "Usage: $0 <native|depends-bdb|fuzz>" >&2
+  exit 2
+fi
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$REPO_ROOT"
+
+JOBS="${JOBS:-$(nproc)}"
+BUILD_DIR="${BUILD_DIR:-/tmp/blackmore-ci-${MODE}}"
+CI_PYTHON="${CI_PYTHON:-/opt/ci-venv/bin/python}"
+FUZZ_SECONDS="${FUZZ_SECONDS:-10}"
+if ! [[ "$FUZZ_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: FUZZ_SECONDS must be a positive integer, got: ${FUZZ_SECONDS}" >&2
+  exit 2
+fi
+
+if [ ! -x "$CI_PYTHON" ]; then
+  echo "ERROR: CI_PYTHON not executable: $CI_PYTHON" >&2
+  exit 1
+fi
+
+ARCH="$(uname -m)"
+SSE2_OPT="-DENABLE_SSE2=OFF"
+if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
+  SSE2_OPT="-DENABLE_SSE2=ON"
+fi
+
+# 22 verified Blackcoin core C++ unit-test suites.
+UNIT_SUITES=(
+  minfee_tests
+  pow_tests
+  validation_tests
+  validation_block_tests
+  validation_chainstate_tests
+  validation_chainstatemanager_tests
+  transaction_tests
+  miner_tests
+  pos_tests
+  scrypt_tests
+  v2_transaction_tests
+  key_io_tests
+  descriptor_tests
+  coinstatsindex_tests
+  policy_fee_tests
+  mempool_tests
+  wallet_tests
+  spend_tests
+  txvalidationcache_tests
+  walletload_tests
+  txdownload_tests
+  txpackage_tests
+)
+UNIT_SUITES_BDB=(
+  db_tests
+  walletdb_tests
+)
+
+# 16 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
+FUNCTIONAL_TESTS_SQLITE=(
+  "feature_block.py"
+  "feature_coinstatsindex.py"
+  "feature_segwit.py --descriptors --v1transport"
+  "feature_segwit.py --descriptors --v2transport"
+  "feature_taproot.py"
+  "mining_basic.py"
+  "p2p_invalid_block.py --v1transport"
+  "p2p_invalid_block.py --v2transport"
+  "rpc_blockchain.py --v1transport"
+  "rpc_blockchain.py --v2transport"
+  "rpc_psbt.py --descriptors"
+  "wallet_descriptor.py --descriptors"
+  "wallet_taproot.py --descriptors"
+  "rpc_orphans.py"
+  "rpc_getdescriptoractivity.py"
+  "p2p_seednode.py"
+)
+
+# 4 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (20 total with WITH_BDB=ON).
+FUNCTIONAL_TESTS_BDB=(
+  "feature_segwit.py --legacy-wallet"
+  "rpc_psbt.py --legacy-wallet"
+  "rpc_rawtransaction.py --legacy-wallet"
+  "wallet_migration.py"
+)
+
+# 15 high-value Blackcoin fuzz targets.
+FUZZ_TARGETS=(
+  block
+  block_header
+  pow
+  transaction
+  primitives_transaction
+  script
+  script_interpreter
+  txdownloadman
+  process_message
+  p2p_handshake
+  psbt
+  descriptor_parse
+  key_io
+  fees
+  coins_view
+)
+
+run_unit_and_security() {
+  local extra_suites=("$@")
+  local suites=("${UNIT_SUITES[@]}" "${extra_suites[@]}")
+  local suites_csv
+  suites_csv="$(IFS=,; echo "${suites[*]}")"
+  echo "==> Running ${#suites[@]} core C++ unit test suites"
+  "${BUILD_DIR}/bin/test_blackmore" --run_test="${suites_csv}"
+
+  echo "==> Running binary security checks (check-security)"
+  cmake --build "$BUILD_DIR" -j 1 --target check-security
+}
+
+verify_install() {
+  local prefix="/tmp/blackmore-install-check-${MODE}"
+  rm -rf "$prefix"
+  echo "==> Verifying cmake --install into ${prefix}"
+  cmake --install "$BUILD_DIR" --prefix "$prefix"
+
+  for bin in blackmored blackmore-cli blackmore-tx blackmore-util blackmore-wallet; do
+    if [ ! -x "${prefix}/bin/${bin}" ]; then
+      echo "ERROR: missing installed executable ${prefix}/bin/${bin}" >&2
+      exit 1
+    fi
+    if [ ! -f "${prefix}/share/man/man1/${bin}.1" ]; then
+      echo "ERROR: missing installed manpage ${prefix}/share/man/man1/${bin}.1" >&2
+      exit 1
+    fi
+  done
+  echo "==> Verified all installed binaries and manpages"
+  rm -rf "$prefix"
+}
+
+case "$MODE" in
+  native)
+    echo "==> [native] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
+    cmake -S . -B "$BUILD_DIR" -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=ON \
+      -DWITH_ZMQ=ON \
+      -DBUILD_GUI=OFF \
+      -DBUILD_TESTS=ON \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DENABLE_HARDENING=ON \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+
+    cmake --build "$BUILD_DIR" -j "$JOBS"
+    run_unit_and_security
+    verify_install
+
+    echo "==> Running ${#FUNCTIONAL_TESTS_SQLITE[@]} SQLite/descriptor functional tests"
+    "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
+      -j "$JOBS" \
+      --tmpdirprefix "/tmp/blackmore-func-native" \
+      --failfast \
+      --combinedlogslen=4000 \
+      "${FUNCTIONAL_TESTS_SQLITE[@]}"
+    ;;
+
+  depends-bdb)
+    HOST="${HOST:-$(./depends/config.guess)}"
+    echo "==> [depends-bdb] host=${HOST} arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
+    make -j "$JOBS" -C depends HOST="$HOST" NO_QT=1
+
+    cmake -S . -B "$BUILD_DIR" -G Ninja \
+      --toolchain "$PWD/depends/${HOST}/toolchain.cmake" \
+      -DWITH_BDB=ON \
+      -DWITH_SQLITE=ON \
+      -DBUILD_GUI=OFF \
+      -DBUILD_TESTS=ON \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DENABLE_HARDENING=ON \
+      -DREDUCE_EXPORTS=ON \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+
+    cmake --build "$BUILD_DIR" -j "$JOBS"
+    run_unit_and_security "${UNIT_SUITES_BDB[@]}"
+
+    ALL_FUNC_TESTS=("${FUNCTIONAL_TESTS_SQLITE[@]}" "${FUNCTIONAL_TESTS_BDB[@]}")
+    echo "==> Running all ${#ALL_FUNC_TESTS[@]} functional tests (including BDB 6.2 -> SQLite migration)"
+    "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
+      -j "$JOBS" \
+      --tmpdirprefix "/tmp/blackmore-func-bdb" \
+      --failfast \
+      --combinedlogslen=4000 \
+      "${ALL_FUNC_TESTS[@]}"
+    ;;
+
+  fuzz)
+    echo "==> [fuzz] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT} seconds_per_target=${FUZZ_SECONDS}"
+    cmake -S . -B "$BUILD_DIR" -G Ninja \
+      -DCMAKE_C_COMPILER=clang-16 \
+      -DCMAKE_CXX_COMPILER=clang++-16 \
+      -DBUILD_FOR_FUZZING=ON \
+      -DSANITIZERS=fuzzer,address,undefined \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=ON \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+
+    cmake --build "$BUILD_DIR" -j "$JOBS" --target fuzz
+
+    SYMBOLIZER="${LLVM_SYMBOLIZER_PATH:-$(command -v llvm-symbolizer-16 || command -v llvm-symbolizer || true)}"
+    UBSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/ubsan:print_stacktrace=1:halt_on_error=1:report_error_type=1"
+    ASAN_OPTS="detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1"
+    LSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/lsan"
+    SYMBOLIZER_ENV=()
+    if [ -n "$SYMBOLIZER" ]; then
+      echo "==> Using LLVM symbolizer: ${SYMBOLIZER}"
+      SYMBOLIZER_ENV=(
+        "UBSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
+        "ASAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
+        "MSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
+      )
+    else
+      echo "WARNING: llvm-symbolizer not found; sanitizer stack traces will be unsymbolized" >&2
+    fi
+
+    CORPUS_ROOT="${BUILD_DIR}/fuzz-corpus"
+    for target in "${FUZZ_TARGETS[@]}"; do
+      corpus_dir="${CORPUS_ROOT}/${target}"
+      mkdir -p "$corpus_dir"
+      echo "==> Fuzzing target: ${target} (${FUZZ_SECONDS}s)"
+      env \
+        "FUZZ=${target}" \
+        "UBSAN_OPTIONS=${UBSAN_OPTS}" \
+        "ASAN_OPTIONS=${ASAN_OPTS}" \
+        "LSAN_OPTIONS=${LSAN_OPTS}" \
+        "${SYMBOLIZER_ENV[@]}" \
+        "${BUILD_DIR}/bin/fuzz" -max_total_time="$FUZZ_SECONDS" -print_final_stats=1 "$corpus_dir"
+    done
+    ;;
+
+  *)
+    echo "ERROR: Unknown mode '${MODE}'. Expected: native | depends-bdb | fuzz" >&2
+    exit 2
+    ;;
+esac
+
+if command -v ccache >/dev/null 2>&1; then
+  ccache -s || true
+fi

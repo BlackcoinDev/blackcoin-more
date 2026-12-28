@@ -6,6 +6,7 @@
 #define BITCOIN_TEST_UTIL_TRANSACTION_UTILS_H
 
 #include <primitives/transaction.h>
+#include <script/sign.h>
 
 #include <array>
 
@@ -30,4 +31,5 @@ std::vector<CMutableTransaction> SetupDummyInputs(FillableSigningProvider& keyst
 // by appending a single output with padded output script
 void BulkTransaction(CMutableTransaction& tx, int32_t target_weight);
 
+// Blackcoin: SignSignature is declared in script/sign.h.
 #endif // BITCOIN_TEST_UTIL_TRANSACTION_UTILS_H

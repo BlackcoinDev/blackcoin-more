@@ -51,7 +51,7 @@ class WalletDescriptorTest(BitcoinTestFramework):
         w_pkh = self.nodes[0].get_wallet_rpc("p2pk_pkh")
         legacy_addr = w_pkh.getnewaddress(address_type="legacy")
         pubkey = w_pkh.getaddressinfo(legacy_addr)["pubkey"]
-        self.nodes[0].generatetodescriptor(3, descsum_create(f"pk({pubkey})"), invalid_call=False)
+        self.generatetodescriptor(self.nodes[0], 3, descsum_create(f"pk({pubkey})"))
         self.generatetoaddress(self.nodes[0], COINBASE_MATURITY, sink)
 
         utxos = w_pkh.listunspent()
@@ -82,7 +82,7 @@ class WalletDescriptorTest(BitcoinTestFramework):
         import_res = w_pk.importdescriptors([{"desc": descsum_create(f"pk({pk_key.privkey})"), "timestamp": "now"}])
         assert_equal(import_res[0]["success"], True)
 
-        self.nodes[0].generatetodescriptor(1, descsum_create(f"pk({pk_key.pubkey})"), invalid_call=False)
+        self.generatetodescriptor(self.nodes[0], 1, descsum_create(f"pk({pk_key.pubkey})"))
         self.generatetoaddress(self.nodes[0], COINBASE_MATURITY, sink)
 
         pk_utxos = w_pk.listunspent()

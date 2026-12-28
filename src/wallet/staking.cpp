@@ -361,7 +361,7 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
     TxoutType whichType = TxoutType::NONSTANDARD;
 
     if (!wallet.stakeCache.empty()) {
-        LogPrint(BCLog::COINSTAKE, "[%s] CheckKernel: cache active, size=%zu\n", wallet.GetName(), wallet.stakeCache.size());
+        LogDebug(BCLog::COINSTAKE, "[%s] CheckKernel: cache active, size=%zu\n", wallet.GetName(), wallet.stakeCache.size());
     } // blackcoin: stakecache
 
     for (const std::pair<const CWalletTx*, unsigned int> &pcoin : setCoins)
@@ -379,14 +379,14 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                             wallet.chain().getCoinsTip(), wallet.stakeCache))
             {
                 // Found a kernel
-                LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: kernel found\n", wallet.GetName());
+                LogDebug(BCLog::COINSTAKE, "[%s] CreateCoinStake: kernel found\n", wallet.GetName());
                 std::vector<valtype> vSolutions;
                 scriptPubKeyKernel = pcoin.first->tx->vout[pcoin.second].scriptPubKey;
                 whichType = Solver(scriptPubKeyKernel, vSolutions);
 
                 if (!IsStakingSupportedKernelType(whichType))
                 {
-                    LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: no support for kernel type=%s\n", wallet.GetName(), GetTxnOutputType(whichType));
+                    LogDebug(BCLog::COINSTAKE, "[%s] CreateCoinStake: no support for kernel type=%s\n", wallet.GetName(), GetTxnOutputType(whichType));
                     break;  // only support pay to public key and pay to address and pay to witness keyhash
                 }
 
@@ -396,17 +396,17 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                     std::vector<valtype> vSolutionsTmp;
                     TxoutType whichTypeTmp = Solver(scriptPubKeyTmp, vSolutionsTmp);
                     if (whichTypeTmp != TxoutType::PUBKEYHASH || vSolutionsTmp.empty()) {
-                        LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: SignKey destination is not P2PKH (type=%s)\n", wallet.GetName(), GetTxnOutputType(whichTypeTmp));
+                        LogDebug(BCLog::COINSTAKE, "[%s] CreateCoinStake: SignKey destination is not P2PKH (type=%s)\n", wallet.GetName(), GetTxnOutputType(whichTypeTmp));
                         break;
                     }
                     std::unique_ptr<SigningProvider> provider = wallet.GetSolvingProvider(scriptPubKeyTmp);
                     if (!provider) {
-                        LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: failed to get signing provider for minter key\n", wallet.GetName());
+                        LogDebug(BCLog::COINSTAKE, "[%s] CreateCoinStake: failed to get signing provider for minter key\n", wallet.GetName());
                         break;
                     }
                     CKeyID ckey = CKeyID(uint160(vSolutionsTmp[0]));
                     if (!provider.get()->GetPubKey(ckey, minterPubKey)) {
-                        LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: failed to get minter pubkey\n", wallet.GetName());
+                        LogDebug(BCLog::COINSTAKE, "[%s] CreateCoinStake: failed to get minter pubkey\n", wallet.GetName());
                         break;
                     }
                 }
@@ -437,11 +437,11 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                 // OP_RETURN carrier in vout[1], reward in vout[2]
                 txNew.vout.push_back(CTxOut(0, scriptCarrier));
                 txNew.vout.push_back(CTxOut(0, scriptPubKeyOut));
-                LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: added kernel type=%d\n", wallet.GetName(), (int)whichType);
+                LogDebug(BCLog::COINSTAKE, "[%s] CreateCoinStake: added kernel type=%d\n", wallet.GetName(), (int)whichType);
                 fKernelFound = true;
 
                 if (txNew.nTime < pindexPrev->GetMedianTimePast() + 1) {
-                    LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: kernel timestamp %d <= MTP %d, aborting\n",
+                    LogDebug(BCLog::COINSTAKE, "[%s] CreateCoinStake: kernel timestamp %d <= MTP %d, aborting\n",
                              wallet.GetName(), txNew.nTime, pindexPrev->GetMedianTimePast());
                     return false;
                 }

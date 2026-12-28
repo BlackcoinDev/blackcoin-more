@@ -299,9 +299,9 @@ BOOST_FIXTURE_TEST_CASE(wallet_ignores_unsupported_witness_address_book_writes, 
             wallet.SetWalletFlag(WALLET_FLAG_DESCRIPTORS);
             FlatSigningProvider keys;
             std::string parse_err;
-            auto desc = Parse("raw(" + HexStr(v14_script) + ")", keys, parse_err, /*require_checksum=*/false);
-            BOOST_REQUIRE(desc != nullptr);
-            WalletDescriptor w_desc(std::move(desc), /*creation_time=*/0, /*range_start=*/0, /*range_end=*/0, /*next_index=*/0);
+            auto descs = Parse("raw(" + HexStr(v14_script) + ")", keys, parse_err, /*require_checksum=*/false);
+            BOOST_REQUIRE(descs.size() == 1 && descs.at(0) != nullptr);
+            WalletDescriptor w_desc(std::move(descs.at(0)), /*creation_time=*/0, /*range_start=*/0, /*range_end=*/0, /*next_index=*/0);
             BOOST_REQUIRE(wallet.AddWalletDescriptor(w_desc, keys, "qq_v14_descriptor", /*internal=*/false) != nullptr);
             BOOST_CHECK(wallet.m_address_book.find(unsupported_dest) == wallet.m_address_book.end());
             BOOST_CHECK(wallet.m_address_book.find(CNoDestination{}) == wallet.m_address_book.end());

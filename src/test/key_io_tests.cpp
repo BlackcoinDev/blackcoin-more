@@ -13,12 +13,13 @@
 #include <script/signingprovider.h>
 #include <test/util/json.h>
 #include <test/util/setup_common.h>
+#include <univalue.h>
 #include <util/chaintype.h>
 #include <util/strencodings.h>
 
 #include <boost/test/unit_test.hpp>
 
-#include <univalue.h>
+#include <algorithm>
 
 BOOST_FIXTURE_TEST_SUITE(key_io_tests, BasicTestingSetup)
 
@@ -49,7 +50,7 @@ BOOST_AUTO_TEST_CASE(key_io_valid_parse)
             privkey = DecodeSecret(exp_base58string);
             BOOST_CHECK_MESSAGE(privkey.IsValid(), "!IsValid:" + strTest);
             BOOST_CHECK_MESSAGE(privkey.IsCompressed() == isCompressed, "compressed mismatch:" + strTest);
-            BOOST_CHECK_MESSAGE(Span{privkey} == Span{exp_payload}, "key mismatch:" + strTest);
+            BOOST_CHECK_MESSAGE(std::ranges::equal(privkey, exp_payload), "key mismatch:" + strTest);
 
             // Private key must be invalid public key
             destination = DecodeDestination(exp_base58string);
@@ -231,7 +232,7 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
         BOOST_CHECK(desc_str.rfind("raw(", 0) == 0);
         std::string parse_err;
         FlatSigningProvider parsed_provider;
-        BOOST_CHECK(Parse(desc_str, parsed_provider, parse_err, /*require_checksum=*/true) != nullptr);
+        BOOST_CHECK(!Parse(desc_str, parsed_provider, parse_err, /*require_checksum=*/true).empty());
     }
 
     // 2. Non-32-byte v1 programs (2-byte P2A 51024e73, 40-byte v1)
@@ -257,7 +258,7 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
         BOOST_CHECK(desc_str.rfind("raw(", 0) == 0);
         std::string parse_err;
         FlatSigningProvider parsed_provider;
-        BOOST_CHECK(Parse(desc_str, parsed_provider, parse_err, /*require_checksum=*/true) != nullptr);
+        BOOST_CHECK(!Parse(desc_str, parsed_provider, parse_err, /*require_checksum=*/true).empty());
     }
 
     // 3. Witness version > 16 must retain existing invalid-version error

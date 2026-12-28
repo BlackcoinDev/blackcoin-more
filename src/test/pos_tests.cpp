@@ -22,11 +22,10 @@ class CoinsViewTest : public CCoinsView {
     std::map<COutPoint, Coin> m_coins;
     uint256 m_best_block;
 public:
-    bool GetCoin(const COutPoint& outpoint, Coin& coin) const override {
+    std::optional<Coin> GetCoin(const COutPoint& outpoint) const override {
         auto it = m_coins.find(outpoint);
-        if (it == m_coins.end()) return false;
-        coin = it->second;
-        return true;
+        if (it == m_coins.end()) return std::nullopt;
+        return it->second;
     }
     bool HaveCoin(const COutPoint& outpoint) const override {
         return m_coins.count(outpoint);

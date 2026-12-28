@@ -103,7 +103,7 @@ struct Params {
     bool fPowAllowMinDifficultyBlocks;
     int64_t nTargetSpacingV1;
     /**
-      * Enfore BIP94 timewarp attack mitigation. On testnet4 this also enforces
+      * Enforce BIP94 timewarp attack mitigation. On testnet4 this also enforces
       * the block storm mitigation.
       */
     bool enforce_BIP94;

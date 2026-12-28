@@ -90,3 +90,4 @@ void BulkTransaction(CMutableTransaction& tx, int32_t target_weight)
     assert(GetTransactionWeight(CTransaction(tx)) >= target_weight);
     assert(GetTransactionWeight(CTransaction(tx)) <= target_weight + 3);
 }
+// Blackcoin: SignSignature is defined in script/sign.cpp.

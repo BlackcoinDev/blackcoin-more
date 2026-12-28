@@ -137,21 +137,20 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
 
     // Kernel (input 0) must match the stake hash target per coin age (nBits)
     const CTxIn& txin = tx.vin[0];
-    
-    Coin coinPrev;
 
-    if (!view.GetCoin(txin.prevout, coinPrev)) {
+    const std::optional<Coin> coinPrev = view.GetCoin(txin.prevout);
+    if (!coinPrev) {
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-prevout-not-exist", strprintf("CheckProofOfStake(): Stake prevout does not exist %s", txin.prevout.hash.ToString()));
     }
 
     // Min age requirement
-    if (pindexPrev->nHeight + 1 - coinPrev.nHeight < Params().GetConsensus().nCoinbaseMaturity){
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-prevout-not-mature", strprintf("CheckProofOfStake(): Stake prevout is not mature, expecting %i and only matured to %i", Params().GetConsensus().nCoinbaseMaturity, pindexPrev->nHeight + 1 - coinPrev.nHeight));
+    if (pindexPrev->nHeight + 1 - coinPrev->nHeight < Params().GetConsensus().nCoinbaseMaturity){
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-prevout-not-mature", strprintf("CheckProofOfStake(): Stake prevout is not mature, expecting %i and only matured to %i", Params().GetConsensus().nCoinbaseMaturity, pindexPrev->nHeight + 1 - coinPrev->nHeight));
     }
 
-    CBlockIndex* blockFrom = pindexPrev->GetAncestor(coinPrev.nHeight);
+    CBlockIndex* blockFrom = pindexPrev->GetAncestor(coinPrev->nHeight);
     if (!blockFrom) {
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-prevout-not-loaded", strprintf("CheckProofOfStake(): Block at height %i for prevout can not be loaded", coinPrev.nHeight));
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-prevout-not-loaded", strprintf("CheckProofOfStake(): Block at height %i for prevout can not be loaded", coinPrev->nHeight));
     }
 
     // Verify signature
@@ -159,17 +158,17 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
         std::vector<CTxOut> spent_outputs;
         spent_outputs.reserve(tx.vin.size());
         for (const auto& in : tx.vin) {
-            Coin coin;
-            if (!view.GetCoin(in.prevout, coin)) {
+            const std::optional<Coin> coin = view.GetCoin(in.prevout);
+            if (!coin) {
                 return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-prevout-not-exist",
                     strprintf("CheckProofOfStake(): Spent output %s not found", in.prevout.ToString()));
             }
-            spent_outputs.emplace_back(coin.out);
+            spent_outputs.emplace_back(coin->out);
         }
 
         PrecomputedTransactionData txdata;
         txdata.Init(tx, std::move(spent_outputs));
-        TransactionSignatureChecker checker(&tx, 0, coinPrev.out.nValue, txdata, MissingDataBehavior::ASSERT_FAIL);
+        TransactionSignatureChecker checker(&tx, 0, coinPrev->out.nValue, txdata, MissingDataBehavior::ASSERT_FAIL);
 
         // Only enforce SegWit and Taproot script flags once their respective
         // deployments are active after pindexPrev, to avoid mixed-version
@@ -182,13 +181,13 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
             script_flags |= SCRIPT_VERIFY_TAPROOT;
         }
 
-        if (!VerifyScript(txin.scriptSig, coinPrev.out.scriptPubKey, &txin.scriptWitness,
+        if (!VerifyScript(txin.scriptSig, coinPrev->out.scriptPubKey, &txin.scriptWitness,
             script_flags, checker)) {
             return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-verify-signature-failed", strprintf("CheckProofOfStake(): VerifyScript failed on coinstake %s", tx.GetHash().ToString()));
         }
     }
 
-    if (!CheckStakeKernelHash(pindexPrev, nBits, (coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime), coinPrev.out.nValue, txin.prevout, nTimeTx, LogInstance().WillLogCategory(BCLog::COINSTAKE)))
+    if (!CheckStakeKernelHash(pindexPrev, nBits, (coinPrev->nTime ? coinPrev->nTime : blockFrom->nTime), coinPrev->out.nValue, txin.prevout, nTimeTx, LogInstance().WillLogCategory(BCLog::COINSTAKE)))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-check-kernel-failed", strprintf("CheckProofOfStake(): check kernel failed on coinstake %s", tx.GetHash().ToString()));
 
     return true;
@@ -205,28 +204,28 @@ bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, co
 
     if (it == cache.end()) {
         // not found in cache (shouldn't happen during staking, only during verification which does not use cache)
-        Coin coinPrev;
-        if (!view.GetCoin(prevout, coinPrev)) {
+        const std::optional<Coin> coinPrev = view.GetCoin(prevout);
+        if (!coinPrev) {
             return false;
         }
 
-        if (pindexPrev->nHeight + 1 - coinPrev.nHeight < Params().GetConsensus().nCoinbaseMaturity) {
+        if (pindexPrev->nHeight + 1 - coinPrev->nHeight < Params().GetConsensus().nCoinbaseMaturity) {
             LogError("%s: coin is not mature\n", __func__);
             return false;
         }
 
-        CBlockIndex* blockFrom = pindexPrev->GetAncestor(coinPrev.nHeight);
+        CBlockIndex* blockFrom = pindexPrev->GetAncestor(coinPrev->nHeight);
         if (!blockFrom) {
             LogError("%s: could not find block\n", __func__);
             return false;
         }
 
-        if (coinPrev.IsSpent()) {
+        if (coinPrev->IsSpent()) {
             LogError("%s: coin is spent\n", __func__);
             return false;
         }
 
-        return CheckStakeKernelHash(pindexPrev, nBits, (coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime), coinPrev.out.nValue, prevout, nTime);
+        return CheckStakeKernelHash(pindexPrev, nBits, (coinPrev->nTime ? coinPrev->nTime : blockFrom->nTime), coinPrev->out.nValue, prevout, nTime);
     } else {
         // found in cache
         const CStakeCache& stake = it->second;
@@ -258,20 +257,20 @@ void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevo
         cache.erase(it);
     }
 
-    Coin coinPrev;
-    if (!view.GetCoin(prevout, coinPrev) || coinPrev.IsSpent()) {
+    const std::optional<Coin> coinPrev = view.GetCoin(prevout);
+    if (!coinPrev || coinPrev->IsSpent()) {
         return;
     }
 
-    if (pindexPrev->nHeight + 1 - coinPrev.nHeight < Params().GetConsensus().nCoinbaseMaturity) {
+    if (pindexPrev->nHeight + 1 - coinPrev->nHeight < Params().GetConsensus().nCoinbaseMaturity) {
         return;
     }
 
-    CBlockIndex* blockFrom = pindexPrev->GetAncestor(coinPrev.nHeight);
+    CBlockIndex* blockFrom = pindexPrev->GetAncestor(coinPrev->nHeight);
     if (!blockFrom) {
         return;
     }
 
-    CStakeCache c(coinPrev.nHeight, blockFrom->GetBlockHash(), (coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime), coinPrev.out.nValue);
+    CStakeCache c(coinPrev->nHeight, blockFrom->GetBlockHash(), (coinPrev->nTime ? coinPrev->nTime : blockFrom->nTime), coinPrev->out.nValue);
     cache.emplace(prevout, c);
 } // blackcoin: stakecache

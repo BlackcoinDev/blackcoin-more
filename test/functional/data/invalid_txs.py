@@ -204,11 +204,15 @@ class CreateNegative(BadTxTemplate):
 
 
 class CreateTooLarge(BadTxTemplate):
-    reject_reason = 'bad-txns-vout-toolarge'
+    # Blackcoin sets MAX_MONEY = INT64_MAX (2^63 - 1), so no signed int64 CTxOut::nValue
+    # can exceed MAX_MONEY; test the explicit signed int64 minimum boundary (-(1 << 63),
+    # wire 0x8000000000000000, i.e. INT64_MAX + 1 as uint64), which deserializes negative
+    # and triggers bad-txns-vout-negative on all platforms.
+    reject_reason = 'bad-txns-vout-negative'
     expect_disconnect = True
 
     def get_tx(self):
-        return create_tx_with_script(self.spend_tx, 0, amount=MAX_MONEY + 1)
+        return create_tx_with_script(self.spend_tx, 0, amount=-(1 << 63))
 
 
 class CreateSumTooLarge(BadTxTemplate):

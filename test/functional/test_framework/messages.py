@@ -851,9 +851,10 @@ class CBlock(CBlockHeader):
 
     # Calculate the block weight using witness and non-witness
     # serialization size (does NOT use sigops).
+    # C++ GetBlockWeight() uses TX_NO_WITNESS/TX_WITH_WITNESS without SER_POSMARKER (80-byte header).
     def get_weight(self):
-        with_witness_size = len(self.serialize(with_witness=True))
-        without_witness_size = len(self.serialize(with_witness=False))
+        with_witness_size = len(self.serialize(with_witness=True, with_posmarker=False))
+        without_witness_size = len(self.serialize(with_witness=False, with_posmarker=False))
         return (WITNESS_SCALE_FACTOR - 1) * without_witness_size + with_witness_size
 
     def __repr__(self):

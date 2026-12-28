@@ -119,16 +119,13 @@ FUZZ_TARGETS=(
   coins_view
 )
 
-run_unit_and_security() {
+run_unit_tests() {
   local extra_suites=("$@")
   local suites=("${UNIT_SUITES[@]}" "${extra_suites[@]}")
   local suites_csv
   suites_csv="$(IFS=,; echo "${suites[*]}")"
   echo "==> Running ${#suites[@]} core C++ unit test suites"
   "${BUILD_DIR}/bin/test_blackmore" --run_test="${suites_csv}"
-
-  echo "==> Running binary security checks (check-security)"
-  cmake --build "$BUILD_DIR" -j 1 --target check-security
 }
 
 verify_install() {
@@ -169,7 +166,21 @@ case "$MODE" in
       "$SSE2_OPT"
 
     cmake --build "$BUILD_DIR" -j "$JOBS"
-    run_unit_and_security
+    run_unit_tests
+
+    # When libevent is dynamically linked from Debian, the thin blackmore-cli
+    # binary does not import any *_chk symbol directly (libevent's own fortified
+    # calls stay inside libevent.so), so security-check.py flags FORTIFY on it.
+    # The full 6-binary check-security target (including blackmore-cli) runs in
+    # depends-bdb, where libevent is statically linked like release/Guix builds.
+    echo "==> Running binary security checks (native; blackmore-cli checked in depends-bdb)"
+    "$CI_PYTHON" "${REPO_ROOT}/contrib/devtools/security-check.py" \
+      "${BUILD_DIR}/bin/blackmored" \
+      "${BUILD_DIR}/bin/blackmore-tx" \
+      "${BUILD_DIR}/bin/blackmore-util" \
+      "${BUILD_DIR}/bin/blackmore-wallet" \
+      "${BUILD_DIR}/bin/test_blackmore"
+
     verify_install
 
     echo "==> Running ${#FUNCTIONAL_TESTS_SQLITE[@]} SQLite/descriptor functional tests"
@@ -201,7 +212,10 @@ case "$MODE" in
       "$SSE2_OPT"
 
     cmake --build "$BUILD_DIR" -j "$JOBS"
-    run_unit_and_security "${UNIT_SUITES_BDB[@]}"
+    run_unit_tests "${UNIT_SUITES_BDB[@]}"
+
+    echo "==> Running binary security checks (check-security)"
+    cmake --build "$BUILD_DIR" -j 1 --target check-security
 
     ALL_FUNC_TESTS=("${FUNCTIONAL_TESTS_SQLITE[@]}" "${FUNCTIONAL_TESTS_BDB[@]}")
     echo "==> Running all ${#ALL_FUNC_TESTS[@]} functional tests (including BDB 6.2 -> SQLite migration)"

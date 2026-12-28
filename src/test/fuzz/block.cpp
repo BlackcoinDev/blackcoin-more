@@ -19,12 +19,13 @@
 #include <string>
 
 namespace {
-const BasicTestingSetup* g_setup;
+const TestingSetup* g_setup;
 } // namespace
 
 void initialize_block()
 {
-    SelectParams(ChainType::REGTEST);
+    static const auto testing_setup = MakeNoLogFileContext<const TestingSetup>(ChainType::REGTEST);
+    g_setup = testing_setup.get();
 }
 
 FUZZ_TARGET(block, .init = initialize_block)

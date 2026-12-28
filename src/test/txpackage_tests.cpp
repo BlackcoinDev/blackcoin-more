@@ -507,7 +507,8 @@ BOOST_AUTO_TEST_CASE(package_single_tx)
     LOCK(cs_main);
     auto expected_pool_size{m_node.mempool->size()};
 
-    const CAmount high_fee{1000};
+    const CAmount coinbase_value{10000 * COIN};
+    const CAmount high_fee{100'000}; // Blackcoin: above 100 sat/vB minimum fee floor
 
     // No unconfirmed parents
     CKey single_key = GenerateRandomKey();
@@ -515,7 +516,7 @@ BOOST_AUTO_TEST_CASE(package_single_tx)
     auto mtx_single = CreateValidMempoolTransaction(/*input_transaction=*/m_coinbase_txns[0], /*input_vout=*/0,
                                                     /*input_height=*/0, /*input_signing_key=*/coinbaseKey,
                                                     /*output_destination=*/single_locking_script,
-                                                    /*output_amount=*/CAmount(49 * COIN), /*submit=*/false);
+                                                    /*output_amount=*/coinbase_value - COIN, /*submit=*/false);
     CTransactionRef tx_single = MakeTransactionRef(mtx_single);
     Package package_tx_single{tx_single};
     const auto result_single_tx = ProcessNewPackage(m_node.chainman->ActiveChainstate(), *m_node.mempool,
@@ -531,7 +532,7 @@ BOOST_AUTO_TEST_CASE(package_single_tx)
     auto mtx_parent = CreateValidMempoolTransaction(/*input_transaction=*/m_coinbase_txns[1], /*input_vout=*/0,
                                                     /*input_height=*/0, /*input_signing_key=*/coinbaseKey,
                                                     /*output_destination=*/parent_locking_script,
-                                                    /*output_amount=*/CAmount(50 * COIN) - high_fee, /*submit=*/false);
+                                                    /*output_amount=*/coinbase_value - high_fee, /*submit=*/false);
     CTransactionRef tx_parent = MakeTransactionRef(mtx_parent);
     Package package_just_parent{tx_parent};
     const auto result_just_parent = ProcessNewPackage(m_node.chainman->ActiveChainstate(), *m_node.mempool, package_just_parent, /*test_accept=*/false, /*client_maxfeerate=*/{});
@@ -552,7 +553,7 @@ BOOST_AUTO_TEST_CASE(package_single_tx)
     auto mtx_child = CreateValidMempoolTransaction(/*input_transaction=*/tx_parent, /*input_vout=*/0,
                                                    /*input_height=*/101, /*input_signing_key=*/parent_key,
                                                    /*output_destination=*/child_locking_script,
-                                                   /*output_amount=*/CAmount(50 * COIN) - 2 * high_fee, /*submit=*/false);
+                                                   /*output_amount=*/coinbase_value - 2 * high_fee, /*submit=*/false);
     CTransactionRef tx_child = MakeTransactionRef(mtx_child);
     Package package_just_child{tx_child};
     const auto result_just_child = ProcessNewPackage(m_node.chainman->ActiveChainstate(), *m_node.mempool, package_just_child, /*test_accept=*/false, /*client_maxfeerate=*/{});
@@ -568,23 +569,23 @@ BOOST_AUTO_TEST_CASE(package_single_tx)
     expected_pool_size += 1;
     BOOST_CHECK_EQUAL(m_node.mempool->size(), expected_pool_size);
 
-    // Too-low fee to RBF tx_single
-    auto mtx_single_low_fee = CreateValidMempoolTransaction(/*input_transaction=*/m_coinbase_txns[0], /*input_vout=*/0,
+    // Conflicting tx spending the same input as tx_single (Blackcoin disables RBF, rejecting with TX_MEMPOOL_POLICY)
+    auto mtx_single_conflict = CreateValidMempoolTransaction(/*input_transaction=*/m_coinbase_txns[0], /*input_vout=*/0,
                                                     /*input_height=*/0, /*input_signing_key=*/coinbaseKey,
                                                     /*output_destination=*/single_locking_script,
-                                                    /*output_amount=*/CAmount(49 * COIN - 1), /*submit=*/false);
-    CTransactionRef tx_single_low_fee = MakeTransactionRef(mtx_single_low_fee);
-    Package package_tx_single_low_fee{tx_single_low_fee};
-    const auto result_single_tx_low_fee = ProcessNewPackage(m_node.chainman->ActiveChainstate(), *m_node.mempool,
-                                                    package_tx_single_low_fee, /*test_accept=*/false, /*client_maxfeerate=*/{});
+                                                    /*output_amount=*/coinbase_value - COIN - 1, /*submit=*/false);
+    CTransactionRef tx_single_conflict = MakeTransactionRef(mtx_single_conflict);
+    Package package_tx_single_conflict{tx_single_conflict};
+    const auto result_single_tx_conflict = ProcessNewPackage(m_node.chainman->ActiveChainstate(), *m_node.mempool,
+                                                    package_tx_single_conflict, /*test_accept=*/false, /*client_maxfeerate=*/{});
 
     BOOST_CHECK_EQUAL(m_node.mempool->size(), expected_pool_size);
 
-    BOOST_CHECK(!result_single_tx_low_fee.m_state.IsValid());
-    BOOST_CHECK_EQUAL(result_single_tx_low_fee.m_state.GetResult(), PackageValidationResult::PCKG_TX);
-    auto it_low_fee = result_single_tx_low_fee.m_tx_results.find(tx_single_low_fee->GetWitnessHash());
-    BOOST_CHECK_EQUAL(it_low_fee->second.m_state.GetResult(), TxValidationResult::TX_RECONSIDERABLE);
-    if (auto err_single{CheckPackageMempoolAcceptResult(package_tx_single_low_fee, result_single_tx_low_fee, /*expect_valid=*/false, m_node.mempool.get())}) {
+    BOOST_CHECK(!result_single_tx_conflict.m_state.IsValid());
+    BOOST_CHECK_EQUAL(result_single_tx_conflict.m_state.GetResult(), PackageValidationResult::PCKG_TX);
+    auto it_conflict = result_single_tx_conflict.m_tx_results.find(tx_single_conflict->GetWitnessHash());
+    BOOST_CHECK_EQUAL(it_conflict->second.m_state.GetResult(), TxValidationResult::TX_MEMPOOL_POLICY);
+    if (auto err_single{CheckPackageMempoolAcceptResult(package_tx_single_conflict, result_single_tx_conflict, /*expect_valid=*/false, m_node.mempool.get())}) {
         BOOST_ERROR(err_single.value());
     }
     BOOST_CHECK_EQUAL(m_node.mempool->size(), expected_pool_size);

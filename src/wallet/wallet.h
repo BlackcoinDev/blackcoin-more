@@ -434,6 +434,9 @@ private:
     //! Cache of descriptor ScriptPubKeys used for IsMine. Maps ScriptPubKey to set of spkms
     std::unordered_map<CScript, std::vector<ScriptPubKeyMan*>, SaltedSipHasher> m_cached_spks;
 
+    //! Collect PKHash destinations for migrated P2PK scripts (used by ApplyMigrationData).
+    std::set<CTxDestination> GetMigratedP2PKDests() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+
     /**
      * Catch wallet up to current chain, scanning new blocks, updating the best
      * block locator and m_last_block_processed, and registering for

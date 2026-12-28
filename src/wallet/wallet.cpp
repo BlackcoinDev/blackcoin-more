@@ -4255,6 +4255,21 @@ std::optional<MigrationData> CWallet::GetDescriptorsForLegacy(bilingual_str& err
     return res;
 }
 
+std::set<CTxDestination> CWallet::GetMigratedP2PKDests() const
+{
+    std::set<CTxDestination> p2pk_dests;
+    for (const auto& [spk, _spkms] : m_cached_spks) {
+        std::vector<std::vector<unsigned char>> solutions;
+        if (Solver(spk, solutions) == TxoutType::PUBKEY && !solutions.empty() && IsMine(spk)) {
+            CTxDestination p2pk_dest;
+            if (ExtractDestination(spk, p2pk_dest)) {
+                p2pk_dests.emplace(std::move(p2pk_dest));
+            }
+        }
+    }
+    return p2pk_dests;
+}
+
 util::Result<void> CWallet::ApplyMigrationData(WalletBatch& local_wallet_batch, MigrationData& data)
 {
     AssertLockHeld(cs_wallet);
@@ -4401,25 +4416,12 @@ util::Result<void> CWallet::ApplyMigrationData(WalletBatch& local_wallet_batch, 
     // even though MigrateToDescriptor() migrates the script as pk(<pubkey>).
     // Collect PKHash destinations for migrated P2PK scripts per wallet so
     // address-book ownership checks recognise them.
-    auto get_p2pk_dests = [](const CWallet& w) EXCLUSIVE_LOCKS_REQUIRED(w.cs_wallet) {
-        std::set<CTxDestination> p2pk_dests;
-        for (const auto& [spk, _spkms] : w.m_cached_spks) {
-            std::vector<std::vector<unsigned char>> solutions;
-            if (Solver(spk, solutions) == TxoutType::PUBKEY && !solutions.empty() && w.IsMine(spk)) {
-                CTxDestination p2pk_dest;
-                if (ExtractDestination(spk, p2pk_dest)) {
-                    p2pk_dests.emplace(std::move(p2pk_dest));
-                }
-            }
-        }
-        return p2pk_dests;
-    };
-    const std::set<CTxDestination> local_p2pk_dests{get_p2pk_dests(*this)};
+    const std::set<CTxDestination> local_p2pk_dests{GetMigratedP2PKDests()};
     std::vector<std::set<CTxDestination>> ext_p2pk_dests;
     ext_p2pk_dests.reserve(wallets_vec.size());
     for (const auto& [wallet, _batch] : wallets_vec) {
         LOCK(wallet->cs_wallet);
-        ext_p2pk_dests.push_back(get_p2pk_dests(*wallet));
+        ext_p2pk_dests.push_back(wallet->GetMigratedP2PKDests());
     }
 
     // Check the address book data in the same way we did for transactions

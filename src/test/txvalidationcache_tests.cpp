@@ -15,11 +15,6 @@
 
 #include <boost/test/unit_test.hpp>
 
-struct Dersig100Setup : public TestChain100Setup {
-    Dersig100Setup()
-        : TestChain100Setup{ChainType::REGTEST, {.extra_args = {}}} {}
-};
-
 bool CheckInputScripts(const CTransaction& tx, TxValidationState& state,
                        const CCoinsViewCache& inputs, unsigned int flags, bool cacheSigStore,
                        bool cacheFullScriptStore, PrecomputedTransactionData& txdata,
@@ -232,9 +227,34 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, TestChain100Setup)
         ValidateCheckInputsForAllFlags(CTransaction(spend_tx), SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_LOW_S | SCRIPT_VERIFY_STRICTENC, false, m_node.chainman->ActiveChainstate().CoinsTip(), m_node.chainman->m_validation_cache);
     }
 
-    // And if we produce a block with this tx, it should be valid (DERSIG not
-    // enabled yet), even though there's no cache entry.
-    CBlock block;
+    // On Blackcoin, SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_LOW_S are
+    // always consensus-active in blocks, so a block containing the non-DER spend_tx must be rejected.
+    CBlock block = CreateAndProcessBlock({spend_tx}, p2pk_scriptPubKey);
+    {
+        LOCK(cs_main);
+        BOOST_CHECK(m_node.chainman->ActiveChain().Tip()->GetBlockHash() != block.GetHash());
+    }
+
+    // Now re-sign spend_tx with a valid low-S DER signature pushed using non-minimal OP_PUSHDATA1:
+    // it fails policy-only SCRIPT_VERIFY_MINIMALDATA (and invalidity must not be cached), while
+    // succeeding in block validation since MINIMALDATA is not a consensus block flag.
+    {
+        std::vector<unsigned char> vchSig;
+        uint256 hash = SignatureHash(p2pk_scriptPubKey, spend_tx, 0, SIGHASH_ALL, 0, SigVersion::BASE);
+        BOOST_CHECK(coinbaseKey.Sign(hash, vchSig));
+        vchSig.push_back((unsigned char)SIGHASH_ALL);
+        BOOST_REQUIRE_LE(vchSig.size(), 75U);
+        spend_tx.vin[0].scriptSig.clear();
+        spend_tx.vin[0].scriptSig.push_back(OP_PUSHDATA1);
+        spend_tx.vin[0].scriptSig.push_back(static_cast<unsigned char>(vchSig.size()));
+        spend_tx.vin[0].scriptSig.insert(spend_tx.vin[0].scriptSig.end(), vchSig.begin(), vchSig.end());
+
+        LOCK(cs_main);
+        TxValidationState state;
+        PrecomputedTransactionData ptd_spend_tx;
+        BOOST_CHECK(!CheckInputScripts(CTransaction(spend_tx), state, &m_node.chainman->ActiveChainstate().CoinsTip(), SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_MINIMALDATA, true, true, ptd_spend_tx, m_node.chainman->m_validation_cache, nullptr));
+        ValidateCheckInputsForAllFlags(CTransaction(spend_tx), SCRIPT_VERIFY_MINIMALDATA, false, m_node.chainman->ActiveChainstate().CoinsTip(), m_node.chainman->m_validation_cache);
+    }
 
     block = CreateAndProcessBlock({spend_tx}, p2pk_scriptPubKey);
     LOCK(cs_main);

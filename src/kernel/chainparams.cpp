@@ -633,11 +633,11 @@ public:
         };
 
         m_assumeutxo_data = {
-            {   // For use by unit tests
+            {   // For use by unit tests (Blackcoin regtest TestChain100Setup + 10 blocks)
                 .height = 110,
-                .hash_serialized = AssumeutxoHash{uint256{"6657b736d4fe4db0cbc796789e812d5dba7f5c143764b1b6905612f1830609d1"}},
+                .hash_serialized = AssumeutxoHash{uint256{"4a5aeac50595637a1bd75fbabfe70234934d4bd97c650da35a7d66ea509fe2e0"}},
                 .m_chain_tx_count = 111,
-                .blockhash = consteval_ctor(uint256{"696e92821f65549c7ee134edceeeeaaa4105647a3c4fd9f298c0aec0ab50425c"}),
+                .blockhash = consteval_ctor(uint256{"e50b8be6b543975e2f5e7b7b43f87ffe6c2bb1f7be29c8732c5a8debeb9ca5a2"}),
             },
             {
                 // For use by fuzz target src/test/fuzz/utxo_snapshot.cpp

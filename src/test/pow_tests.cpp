@@ -13,79 +13,61 @@
 
 BOOST_FIXTURE_TEST_SUITE(pow_tests, BasicTestingSetup)
 
-/* Test calculation of next difficulty target with no constraints applying */
+/* Test Blackcoin per-block EMA calculation of next difficulty target with no constraints applying */
 BOOST_AUTO_TEST_CASE(get_next_work)
 {
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    int64_t nLastRetargetTime = 1261130161; // Block #30240
+    // Protocol V2 (nTargetSpacing = 64s, nInterval = 15), nActualSpacing = 128s (2x target)
+    int64_t nFirstBlockTime = 1410000000;
     CBlockIndex pindexLast;
     pindexLast.nHeight = 32255;
-    pindexLast.nTime = 1395223285;  // Block #32255
+    pindexLast.nTime = 1410000128;
     pindexLast.nBits = 0x1d028699;
 
-    // Here (and below): expected_nbits is calculated in
-    // CalculateNextWorkRequired(); redoing the calculation here would be just
-    // reimplementing the same code that is written in pow.cpp. Rather than
-    // copy that code, we just hardcode the expected result.
-    unsigned int expected_nbits = 0x1e029263;
-    // Blackcoin
-    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus(), false), expected_nbits);
-    // BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
+    unsigned int expected_nbits = 0x1d02d76c;
+    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nFirstBlockTime, chainParams->GetConsensus(), false), expected_nbits);
 }
 
-/* Test the constraint on the upper bound for next work */
+/* Test the constraint on the upper bound (powLimit) for next work */
 BOOST_AUTO_TEST_CASE(get_next_work_pow_limit)
 {
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    int64_t nLastRetargetTime = 1231006505; // Block #0
+    int64_t nFirstBlockTime = 1410000000;
     CBlockIndex pindexLast;
     pindexLast.nHeight = 2015;
-    pindexLast.nTime = 1393345424;  // Block #2015
-    pindexLast.nBits = 0x1c06a7a5;
-    unsigned int expected_nbits = 0x1d06559e;
-    // Blackcoin
-    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus(), false), expected_nbits);
-    // BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
+    pindexLast.nTime = 1410000300; // 300s spacing near powLimit -> clamps to powLimit
+    pindexLast.nBits = 0x1e0f0000;
+    unsigned int expected_nbits = 0x1e0fffff;
+    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nFirstBlockTime, chainParams->GetConsensus(), false), expected_nbits);
 }
 
-/* Test the constraint on the lower bound for actual time taken */
+/* Test the lower-bound clamp on negative actual spacing (Protocol V1 retarget fix -> clamped to nTargetSpacing) */
 BOOST_AUTO_TEST_CASE(get_next_work_lower_limit_actual)
 {
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    int64_t nLastRetargetTime = 1279008237; // Block #66528
+    int64_t nFirstBlockTime = 1410000100;
     CBlockIndex pindexLast;
     pindexLast.nHeight = 68543;
-    pindexLast.nTime = 1397374088;  // Block #68543
+    pindexLast.nTime = 1410000000; // nActualSpacing = -100s -> clamped to nTargetSpacing (target unchanged)
     pindexLast.nBits = 0x1d055260;
-    unsigned int expected_nbits = 0x1e0428e3;
-    // Blackcoin
-    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus(), false), expected_nbits);
-    /*
-    BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
-    // Test that reducing nbits further would not be a PermittedDifficultyTransition.
-    unsigned int invalid_nbits = expected_nbits-1;
-    BOOST_CHECK(!PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, invalid_nbits));
-    */
+    unsigned int expected_nbits = 0x1d055260;
+    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nFirstBlockTime, chainParams->GetConsensus(), false), expected_nbits);
 }
 
-/* Test the constraint on the upper bound for actual time taken */
+/* Test the upper-bound clamp on actual spacing (Protocol V3 -> clamped to 10 * nTargetSpacing = 640s) */
 BOOST_AUTO_TEST_CASE(get_next_work_upper_limit_actual)
 {
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    int64_t nLastRetargetTime = 1263163443; // NOTE: Not an actual block time
+    int64_t nFirstBlockTime = 1450000000;
     CBlockIndex pindexLast;
     pindexLast.nHeight = 46367;
-    pindexLast.nTime = 1396132439;  // Block #46367
+    pindexLast.nTime = 1450010000; // nActualSpacing = 10000s -> clamped to 640s under Protocol V3
     pindexLast.nBits = 0x1d045f46;
-    unsigned int expected_nbits = 0x1e0fffff;
-    // Blackcoin
-    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus(), false), expected_nbits);
-    /*
-    BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
-    // Test that increasing nbits further would not be a PermittedDifficultyTransition.
-    unsigned int invalid_nbits = expected_nbits+1;
-    BOOST_CHECK(!PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, invalid_nbits));
-    */
+    unsigned int expected_nbits = 0x1d094a74;
+    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nFirstBlockTime, chainParams->GetConsensus(), false), expected_nbits);
+    // Verify identical result when nActualSpacing is exactly 10 * nTargetSpacing (640s)
+    pindexLast.nTime = nFirstBlockTime + 640;
+    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nFirstBlockTime, chainParams->GetConsensus(), false), expected_nbits);
 }
 
 BOOST_AUTO_TEST_CASE(CheckProofOfWork_test_negative_target)

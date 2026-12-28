@@ -147,7 +147,7 @@ class MiningTest(BitcoinTestFramework):
         # on the height % DIFFICULTY_ADJUSTMENT_INTERVAL == 0 boundary.
         self.log.info("Test GBT mintime behavior across interval boundary (BIP94 disabled on Blackcoin)")
         node = self.nodes[0]
-        self.restart_node(0, extra_args=['-test=bip94'])
+        self.restart_node(0)
 
         blockchain_info = node.getblockchaininfo()
         t = blockchain_info['time']

@@ -49,7 +49,7 @@ function(add_windows_deploy_target)
     include(GenerateSetupNsi)
     generate_setup_nsi()
     add_custom_command(
-      OUTPUT ${PROJECT_BINARY_DIR}/blackcoin-win64-setup.exe
+      OUTPUT ${PROJECT_BINARY_DIR}/blackcoin-more-win64-setup.exe
       COMMAND ${CMAKE_COMMAND} -E make_directory ${PROJECT_BINARY_DIR}/release
       COMMAND ${CMAKE_STRIP} $<TARGET_FILE:blackmore-qt> -o ${PROJECT_BINARY_DIR}/release/$<TARGET_FILE_NAME:blackmore-qt>
       COMMAND ${CMAKE_STRIP} $<TARGET_FILE:blackmored> -o ${PROJECT_BINARY_DIR}/release/$<TARGET_FILE_NAME:blackmored>
@@ -58,10 +58,10 @@ function(add_windows_deploy_target)
       COMMAND ${CMAKE_STRIP} $<TARGET_FILE:blackmore-wallet> -o ${PROJECT_BINARY_DIR}/release/$<TARGET_FILE_NAME:blackmore-wallet>
       COMMAND ${CMAKE_STRIP} $<TARGET_FILE:blackmore-util> -o ${PROJECT_BINARY_DIR}/release/$<TARGET_FILE_NAME:blackmore-util>
       COMMAND ${CMAKE_STRIP} $<TARGET_FILE:test_blackmore> -o ${PROJECT_BINARY_DIR}/release/$<TARGET_FILE_NAME:test_blackmore>
-      COMMAND makensis -V2 ${PROJECT_BINARY_DIR}/blackcoin-win64-setup.nsi
+      COMMAND makensis -V2 ${PROJECT_BINARY_DIR}/blackcoin-more-win64-setup.nsi
       VERBATIM
     )
-    add_custom_target(deploy DEPENDS ${PROJECT_BINARY_DIR}/blackcoin-win64-setup.exe)
+    add_custom_target(deploy DEPENDS ${PROJECT_BINARY_DIR}/blackcoin-more-win64-setup.exe)
   endif()
 endfunction()
 

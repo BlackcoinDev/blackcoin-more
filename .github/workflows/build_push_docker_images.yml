@@ -61,73 +61,61 @@ jobs:
             host: i686-pc-linux-gnu
             os: ubuntu-22.04
             packages: "gcc-12 g++-12 gcc-12-multilib g++-12-multilib binutils"
-            check-security: false
-            check-symbols: false
             dep-opts: ""
-            config-opts: "LDFLAGS=-static-libstdc++"
-            goal: install-strip
+            cmake-opts: "-DAPPEND_LDFLAGS=-static-libstdc++"
+            deploy: false
 
           - name: linux-64-bit
             host: x86_64-pc-linux-gnu
             os: ubuntu-22.04
             packages: "gcc-12 g++-12 binutils"
-            check-security: false
-            check-symbols: false
             dep-opts: ""
-            config-opts: "--enable-sse2 LDFLAGS=-static-libstdc++"
-            goal: install-strip
+            cmake-opts: "-DENABLE_SSE2=ON -DAPPEND_LDFLAGS=-static-libstdc++"
+            deploy: false
 
           - name: windows-64-bit
             host: x86_64-w64-mingw32
             os: ubuntu-24.04
             packages: nsis g++-mingw-w64-x86-64-posix
-            check-security: false
-            check-symbols: false
             dep-opts: ""
-            config-opts: "--enable-sse2 LDFLAGS=-static-libgcc"
-            goal: install-strip deploy
+            cmake-opts: "-DENABLE_SSE2=ON -DAPPEND_LDFLAGS=-static-libgcc"
+            deploy: true
 
           - name: macos-64-bit
             host: x86_64-apple-darwin
             os: ubuntu-24.04
-            packages: clang lld llvm g++ zip
-            check-security: false
-            check-symbols: false
+            packages: clang lld llvm zip
             dep-opts: ""
-            config-opts: "--enable-sse2"
-            goal: install-strip deploy
+            cmake-opts: "-DENABLE_SSE2=ON"
+            deploy: true
             sdk: 15.0-15A240d
+            sdk-sha256: c0c2e7bb92c1fee0c4e9f3a485e4530786732d6c6dd9e9f418c282aa6892f55d
 
           - name: macos-arm-64-bit
             host: arm64-apple-darwin
             os: ubuntu-24.04
-            packages: clang lld llvm g++ zip
-            check-security: false
-            check-symbols: false
+            packages: clang lld llvm zip
             dep-opts: ""
-            config-opts: ""
-            goal: install-strip deploy
+            cmake-opts: ""
+            deploy: true
             sdk: 15.0-15A240d
+            sdk-sha256: c0c2e7bb92c1fee0c4e9f3a485e4530786732d6c6dd9e9f418c282aa6892f55d
 
           - name: linux-arm-32-bit
             host: arm-linux-gnueabihf
             os: ubuntu-22.04
             packages: "gcc-12 g++-12 gcc-12-arm-linux-gnueabihf g++-12-arm-linux-gnueabihf binutils-arm-linux-gnueabihf"
-            check-security: false
-            check-symbols: false
             dep-opts: ""
-            config-opts: "LDFLAGS=-static-libstdc++"
-            goal: install-strip
+            cmake-opts: "-DAPPEND_LDFLAGS=-static-libstdc++"
+            deploy: false
 
           - name: linux-arm-64-bit
             host: aarch64-linux-gnu
             os: ubuntu-22.04
             packages: "gcc-12 g++-12 gcc-12-aarch64-linux-gnu g++-12-aarch64-linux-gnu binutils-aarch64-linux-gnu"
-            check-security: false
-            check-symbols: false
             dep-opts: ""
-            config-opts: "LDFLAGS=-static-libstdc++"
-            goal: install-strip
+            cmake-opts: "-DAPPEND_LDFLAGS=-static-libstdc++"
+            deploy: false
 
     runs-on: ${{ matrix.os }}
 
@@ -158,7 +146,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential libtool autotools-dev automake pkg-config \
+            build-essential pkgconf \
             bsdmainutils cmake curl git make patch python3 xz-utils bison
           sudo apt-get install -y ${{ matrix.packages }}
 
@@ -212,7 +200,7 @@ jobs:
           cache-name: sdk
         with:
           path: ./depends/sdk-sources
-          key: ${{ matrix.name }}-${{ env.cache-name }}
+          key: ${{ matrix.name }}-${{ env.cache-name }}-${{ matrix.sdk }}-${{ matrix.sdk-sha256 }}
 
       - name: Install SDK
         if: steps.check_platform.outputs.should_build == 'true' && matrix.sdk
@@ -220,10 +208,12 @@ jobs:
           mkdir -p ./depends/sdk-sources
           mkdir -p ./depends/SDKs
           SDK_TAR="depends/sdk-sources/Xcode-${{ matrix.sdk }}-extracted-SDK-with-libcxx-headers.tar.gz"
-          if [ ! -f "$SDK_TAR" ]; then
-            curl --location --fail "$SDK_URL/Xcode-${{ matrix.sdk }}-extracted-SDK-with-libcxx-headers.tar.gz" -o "$SDK_TAR"
+          if [ ! -f "$SDK_TAR" ] || ! echo "${{ matrix.sdk-sha256 }}  $SDK_TAR" | sha256sum -c - >/dev/null 2>&1; then
+            curl --location --fail --retry 5 --retry-delay 5 \
+              "$SDK_URL/Xcode-${{ matrix.sdk }}-extracted-SDK-with-libcxx-headers.tar.gz" -o "$SDK_TAR"
           fi
-          tar -C depends/SDKs -xzvf "$SDK_TAR"
+          echo "${{ matrix.sdk-sha256 }}  $SDK_TAR" | sha256sum -c -
+          tar -C depends/SDKs -xzf "$SDK_TAR"
 
       - name: Dependency cache
         if: steps.check_platform.outputs.should_build == 'true'
@@ -232,7 +222,7 @@ jobs:
           cache-name: depends
         with:
           path: ./depends/built
-          key: ${{ matrix.name }}-${{ env.cache-name }}-${{ hashFiles('depends/packages/*') }}
+          key: ${{ matrix.name }}-${{ env.cache-name }}-${{ hashFiles('depends/Makefile', 'depends/toolchain.cmake.in', 'depends/packages/*') }}
 
       - name: Build depends
         if: steps.check_platform.outputs.should_build == 'true'
@@ -243,19 +233,19 @@ jobs:
       - name: Build Blackcoin More
         if: steps.check_platform.outputs.should_build == 'true'
         run: |
-          ./autogen.sh
-          CONFIG_SITE=$PWD/depends/${{ matrix.host }}/share/config.site ./configure --prefix=`pwd`/depends/${{ matrix.host }} ${{ matrix.config-opts }} --enable-reduce-exports || ( cat config.log && false)
-          for goal in ${{ matrix.goal }}; do
-            make -j $MAKEJOBS "$goal" || { echo "Build failure. Verbose build follows."; make "$goal" V=1; false; }
-          done
-
-      - name: Check security
-        if: steps.check_platform.outputs.should_build == 'true' && matrix.check-security
-        run: make -C src check-security
-
-      - name: Check symbols
-        if: steps.check_platform.outputs.should_build == 'true' && matrix.check-symbols
-        run: make -C src check-symbols
+          cmake -S . -B build \
+            --toolchain "$PWD/depends/${{ matrix.host }}/toolchain.cmake" \
+            -DWITH_CCACHE=OFF \
+            -DREDUCE_EXPORTS=ON \
+            -DBUILD_BENCH=OFF \
+            -DBUILD_GUI_TESTS=OFF \
+            -DBUILD_FUZZ_BINARY=OFF \
+            ${{ matrix.cmake-opts }}
+          cmake --build build -j "$MAKEJOBS" || { echo "Build failure. Verbose build follows."; cmake --build build -j 1 --verbose; false; }
+          cmake --install build --strip --prefix "$PWD/depends/${{ matrix.host }}"
+          if [ "${{ matrix.deploy }}" = "true" ]; then
+            cmake --build build -j "$MAKEJOBS" --target deploy || { echo "Deploy failure. Verbose build follows."; cmake --build build -j 1 --target deploy --verbose; false; }
+          fi
 
       - name: Upload artifacts
         if: steps.check_platform.outputs.should_build == 'true'
@@ -264,8 +254,8 @@ jobs:
           name: blackmore-${{ github.sha }}-${{ matrix.name }}
           path: |
             depends/${{ matrix.host }}/bin/*blackmore*
-            dist/Blackmore-Qt.app
-            blackcoin-*-win64-setup.exe
+            build/dist/Blackmore-Qt.app
+            build/blackcoin-more-win64-setup.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -385,14 +375,14 @@ jobs:
             mkdir -p "$stage"
 
             # Copy macOS app bundle if present (preserve symlinks/permissions)
-            app_dir="$(find "$dir" -maxdepth 3 -type d -name "Blackmore-Qt.app" -print -quit)"
+            app_dir="$(find "$dir" -maxdepth 4 -type d -name "Blackmore-Qt.app" -print -quit)"
             if [ -n "$app_dir" ]; then
               cp -a "$app_dir" "$stage/"
             fi
             # Copy compiled binaries (handles both flat and nested artifact layouts, skipping .app internals)
             find "$dir" -path "*/Blackmore-Qt.app" -prune -o -type f -name "*blackmore*" -exec cp -a {} "$stage/" \;
             # Copy Windows installer if present
-            find "$dir" -maxdepth 3 -type f -name "blackcoin-*-win64-setup.exe" -exec cp -a {} "$stage/" \;
+            find "$dir" -maxdepth 4 -type f -name "blackcoin-more-*win64-setup.exe" -exec cp -a {} "$stage/" \;
 
             if [ -z "$(ls -A "$stage")" ]; then
               echo "Error: no files found to package for ${platform}" >&2

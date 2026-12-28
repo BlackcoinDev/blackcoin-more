@@ -42,10 +42,11 @@ def calculate_muhash_from_sqlite_utxos(filename):
     muhash = MuHash3072()
     con = sqlite3.connect(filename)
     cur = con.cursor()
-    for (txid_hex, vout, value, coinbase, height, spk_hex) in cur.execute("SELECT * FROM utxos"):
-        # serialize UTXO for MuHash (see function `TxOutSer` in the  coinstats module)
+    for (txid_hex, vout, value, coinbase, coinstake, _ntime, height, spk_hex) in cur.execute("SELECT * FROM utxos"):
+        # serialize UTXO for MuHash (see function `TxOutSer` in the coinstats module;
+        # Blackcoin packs coinbase in bit 0, coinstake in bit 1, and excludes nTime).
         utxo_ser = COutPoint(int(txid_hex, 16), vout).serialize()
-        utxo_ser += (height * 2 + coinbase).to_bytes(4, 'little')
+        utxo_ser += ((height << 2) | coinbase | (coinstake << 1)).to_bytes(4, 'little')
         utxo_ser += CTxOut(value, bytes.fromhex(spk_hex)).serialize()
         muhash.insert(utxo_ser)
     con.close()
@@ -91,9 +92,9 @@ class UtxoToSqliteTest(BitcoinTestFramework):
                 CScript([CScriptOp.encode_op_n(i)]*(1000*i)),  # large script (up to 10000 bytes)
             )
 
-            # create outputs and mine them in a block
+            # create outputs and mine them in a block (fee scaled for Blackcoin's 100 sat/vB floor, including large scripts)
             for output_script in output_scripts:
-                wallet.send_to(from_node=node, scriptPubKey=output_script, amount=i, fee=20000)
+                wallet.send_to(from_node=node, scriptPubKey=output_script, amount=i, fee=max(40000, 100 * (len(output_script) + 250)))
             self.generate(wallet, 1)
 
         self.log.info('Dump UTXO set via `dumptxoutset` RPC')

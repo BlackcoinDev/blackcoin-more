@@ -1148,7 +1148,8 @@ BOOST_AUTO_TEST_CASE(checktxinputs_v2_chained_in_same_block_restored)
     mtx_child.version = 2;
     mtx_child.nTime = 0;
     mtx_child.vin.emplace_back(COutPoint(mtx_parent.GetHash(), 0));
-    mtx_child.vout.emplace_back(100 * COIN, CScript() << OP_TRUE);
+    // Pay a valid fee above Blackcoin's Protocol V3.1 minimum fee (GetMinFee).
+    mtx_child.vout.emplace_back(100 * COIN - 100000, CScript() << OP_TRUE);
     CTransaction tx_child(mtx_child);
 
     TxValidationState state;

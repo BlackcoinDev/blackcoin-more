@@ -5,9 +5,11 @@
 #include <boost/test/unit_test.hpp>
 
 #include <chainparams.h>
+#include <consensus/amount.h>
 #include <consensus/merkle.h>
 #include <consensus/validation.h>
 #include <node/miner.h>
+#include <policy/policy.h>
 #include <pow.h>
 #include <random.h>
 #include <test/util/random.h>
@@ -89,15 +91,12 @@ std::shared_ptr<CBlock> MinerTestingSetup::Block(const uint256& prev_hash)
 
 std::shared_ptr<CBlock> MinerTestingSetup::FinalizeBlock(std::shared_ptr<CBlock> pblock)
 {
-    /*
-    // Blackcoin
     const CBlockIndex* prev_block{WITH_LOCK(::cs_main, return m_node.chainman->m_blockman.LookupBlockIndex(pblock->hashPrevBlock))};
     m_node.chainman->GenerateCoinbaseCommitment(*pblock, prev_block);
-    */
 
     pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
 
-    while (!CheckProofOfWork(pblock->GetHash(), pblock->nBits, Params().GetConsensus())) {
+    while (!CheckProofOfWork(pblock->GetPoWHash(), pblock->nBits, Params().GetConsensus())) {
         ++(pblock->nNonce);
     }
 
@@ -153,11 +152,11 @@ void MinerTestingSetup::BuildChain(const uint256& root, int height, const unsign
 
 BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
 {
-    // build a large-ish chain that's likely to have some forks
+    // Max safe depth is 49 under Blackcoin regtest nMaxReorganizationDepth = 50 (reorgs >= 50 deep are rejected)
     std::vector<std::shared_ptr<const CBlock>> blocks;
-    while (blocks.size() < 50) {
+    while (blocks.size() < 25) {
         blocks.clear();
-        BuildChain(Params().GenesisBlock().GetHash(), 100, 15, 10, 500, blocks);
+        BuildChain(Params().GenesisBlock().GetHash(), 49, 15, 10, 500, blocks);
     }
 
     bool ignored;
@@ -253,7 +252,8 @@ BOOST_AUTO_TEST_CASE(mempool_locks_reorg)
             mtx.vin.emplace_back(COutPoint{last_mined->vtx[0]->GetHash(), 1}, CScript{});
             mtx.vin[0].scriptWitness.stack.push_back(WITNESS_STACK_ELEM_OP_TRUE);
             mtx.vout.push_back(last_mined->vtx[0]->vout[1]);
-            mtx.vout[0].nValue -= 1000;
+            const CAmount min_fee = std::max<CAmount>(MIN_TX_FEE, CFeeRate(DEFAULT_MIN_RELAY_TX_FEE).GetFee(GetVirtualTransactionSize(CTransaction{mtx})));
+            mtx.vout[0].nValue -= min_fee;
             txs.push_back(MakeTransactionRef(mtx));
 
             last_mined = GoodBlock(last_mined->GetHash());

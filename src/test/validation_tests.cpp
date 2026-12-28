@@ -145,11 +145,11 @@ BOOST_AUTO_TEST_CASE(test_assumeutxo)
     }
 
     const auto out110 = *params->AssumeutxoForHeight(110);
-    BOOST_CHECK_EQUAL(out110.hash_serialized.ToString(), "6657b736d4fe4db0cbc796789e812d5dba7f5c143764b1b6905612f1830609d1");
+    BOOST_CHECK_EQUAL(out110.hash_serialized.ToString(), "4a5aeac50595637a1bd75fbabfe70234934d4bd97c650da35a7d66ea509fe2e0");
     BOOST_CHECK_EQUAL(out110.m_chain_tx_count, 111U);
 
-    const auto out110_2 = *params->AssumeutxoForBlockhash(uint256{"696e92821f65549c7ee134edceeeeaaa4105647a3c4fd9f298c0aec0ab50425c"});
-    BOOST_CHECK_EQUAL(out110_2.hash_serialized.ToString(), "6657b736d4fe4db0cbc796789e812d5dba7f5c143764b1b6905612f1830609d1");
+    const auto out110_2 = *params->AssumeutxoForBlockhash(uint256{"e50b8be6b543975e2f5e7b7b43f87ffe6c2bb1f7be29c8732c5a8debeb9ca5a2"});
+    BOOST_CHECK_EQUAL(out110_2.hash_serialized.ToString(), "4a5aeac50595637a1bd75fbabfe70234934d4bd97c650da35a7d66ea509fe2e0");
     BOOST_CHECK_EQUAL(out110_2.m_chain_tx_count, 111U);
 }
 
@@ -275,14 +275,17 @@ BOOST_AUTO_TEST_CASE(block_malleation)
         // }
         // ```
         //
-        // The `random_tx` function used to mine the txs below simply created
-        // empty transactions with a random version field.
+        // The `random_tx` function used to mine the Blackcoin v2+ txs below created
+        // empty transactions with positive versions (>= 2, omitting legacy v1 nTime).
         CMutableTransaction tx1;
-        BOOST_CHECK(DecodeHexTx(tx1, "ff204bd0000000000000", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK(DecodeHexTx(tx1, "09010000000000000000", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK_GE(static_cast<int32_t>(tx1.version), 2);
         CMutableTransaction tx2;
-        BOOST_CHECK(DecodeHexTx(tx2, "8ae53c92000000000000", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK(DecodeHexTx(tx2, "fba00000000000000000", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK_GE(static_cast<int32_t>(tx2.version), 2);
         CMutableTransaction tx3;
-        BOOST_CHECK(DecodeHexTx(tx3, "cdaf22d00002c6a7f848f8ae4d30054e61dcf3303d6fe01d282163341f06feecc10032b3160fcab87bdfe3ecfb769206ef2d991b92f8a268e423a6ef4d485f06", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK(DecodeHexTx(tx3, "32bfd031019e32ba6a5c2f537035804c7f46981c1e04ca0dab299b22a0b3335949c4580fd4ddf948150dd0039cce28ca3ea5361e00d07151a8104100c7a71e5c", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK_GE(static_cast<int32_t>(tx3.version), 2);
         {
             // Verify that double_sha256(txid1||txid2) == txid3
             HashWriter hasher;

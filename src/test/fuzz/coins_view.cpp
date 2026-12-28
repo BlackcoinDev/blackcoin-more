@@ -15,6 +15,7 @@
 #include <test/fuzz/util.h>
 #include <test/util/setup_common.h>
 #include <util/hasher.h>
+#include <util/time.h>
 
 #include <cassert>
 #include <cstdint>
@@ -43,6 +44,8 @@ void initialize_coins_view()
 
 FUZZ_TARGET(coins_view, .init = initialize_coins_view)
 {
+    // CMutableTransaction() initializes nTime via GetAdjustedTimeSeconds().
+    SetMockTime(1610000000);
     FuzzedDataProvider fuzzed_data_provider{buffer.data(), buffer.size()};
     bool good_data{true};
 

@@ -64,9 +64,10 @@ class PSBTTest(BitcoinTestFramework):
             ["-changetype=legacy"],
             []
         ]
-        # whitelist peers to speed up tx relay / mempool sync
+        # whitelist peers to speed up tx relay / mempool sync, and disable background PoS staking
         for args in self.extra_args:
             args.append("-whitelist=noban@127.0.0.1")
+            args.append("-staking=0")
         self.supports_cli = False
 
     def skip_test_if_missing_module(self):

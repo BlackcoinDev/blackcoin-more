@@ -18,7 +18,6 @@ from test_framework.blocktools import (
     TIME_GENESIS_BLOCK,
 )
 from test_framework.messages import (
-    BLOCK_HEADER_SIZE,
     CBlock,
     CBlockHeader,
     COIN,
@@ -29,26 +28,25 @@ from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
     assert_greater_than,
-    assert_greater_than_or_equal,
     assert_raises_rpc_error,
     get_fee,
 )
 from test_framework.wallet import MiniWallet
 
 
-DIFFICULTY_ADJUSTMENT_INTERVAL = 144
-MAX_FUTURE_BLOCK_TIME = 2 * 3600
-MAX_TIMEWARP = 600
+# Blackcoin RPC block serialization omits the P2P-only 4-byte SER_POSMARKER nFlags field (80-byte header)
+RPC_BLOCK_HEADER_SIZE = 80
+DIFFICULTY_ADJUSTMENT_INTERVAL = 15  # Blackcoin: nTargetTimespan (960) / nTargetSpacing (64)
 VERSIONBITS_TOP_BITS = 0x20000000
 VERSIONBITS_DEPLOYMENT_TESTDUMMY_BIT = 28
-DEFAULT_BLOCK_MIN_TX_FEE = 1 # default `-blockmintxfee` setting [sat/kvB]
+DEFAULT_BLOCK_MIN_TX_FEE = 100000  # Blackcoin default `-blockmintxfee` setting [sat/kvB] (100 sat/vB)
 
 
 def assert_template(node, block, expect, rehash=True):
     if rehash:
         block.hashMerkleRoot = block.calc_merkle_root()
     rsp = node.getblocktemplate(template_request={
-        'data': block.serialize().hex(),
+        'data': block.serialize(with_posmarker=False).hex(),
         'mode': 'proposal',
         'rules': ['segwit'],
     })
@@ -83,41 +81,42 @@ class MiningTest(BitcoinTestFramework):
 
     def test_blockmintxfee_parameter(self):
         self.log.info("Test -blockmintxfee setting")
-        self.restart_node(0, extra_args=['-minrelaytxfee=0', '-persistmempool=0'])
+        self.restart_node(0, extra_args=['-persistmempool=0'])
         node = self.nodes[0]
 
-        # test default (no parameter), zero and a bunch of arbitrary blockmintxfee rates [sat/kvB]
-        for blockmintxfee_sat_kvb in (DEFAULT_BLOCK_MIN_TX_FEE, 0, 5, 10, 50, 100, 500, 1000, 2500, 5000, 21000, 333333, 2500000):
+        # Blackcoin enforces a protocol minimum fee floor of 100000 sat/kvB (100 sat/vB).
+        # Test default, sub-floor rates (verifying a 100 sat/vB floor tx is still included),
+        # and higher rates where both tx_with_min_feerate and tx_below_min_feerate enter the mempool.
+        floor_btc_kvb = DEFAULT_BLOCK_MIN_TX_FEE / Decimal(COIN)
+        for blockmintxfee_sat_kvb in (DEFAULT_BLOCK_MIN_TX_FEE, 0, 5, 10, 50, 100, 500, 1000, 2500, 5000, 21000, 150000, 333333, 2500000):
             blockmintxfee_btc_kvb = blockmintxfee_sat_kvb / Decimal(COIN)
             if blockmintxfee_sat_kvb == DEFAULT_BLOCK_MIN_TX_FEE:
                 self.log.info(f"-> Default -blockmintxfee setting ({blockmintxfee_sat_kvb} sat/kvB)...")
             else:
                 blockmintxfee_parameter = f"-blockmintxfee={blockmintxfee_btc_kvb:.8f}"
                 self.log.info(f"-> Test {blockmintxfee_parameter} ({blockmintxfee_sat_kvb} sat/kvB)...")
-                self.restart_node(0, extra_args=[blockmintxfee_parameter, '-minrelaytxfee=0', '-persistmempool=0'])
+                self.restart_node(0, extra_args=[blockmintxfee_parameter, '-persistmempool=0'])
                 self.wallet.rescan_utxos()  # to avoid spending outputs of txs that are not in mempool anymore after restart
 
-            # submit one tx with exactly the blockmintxfee rate, and one slightly below
-            tx_with_min_feerate = self.wallet.send_self_transfer(from_node=node, fee_rate=blockmintxfee_btc_kvb, confirmed_only=True)
-            assert_equal(tx_with_min_feerate["fee"], get_fee(tx_with_min_feerate["tx"].get_vsize(), blockmintxfee_btc_kvb))
-            if blockmintxfee_sat_kvb > 5:
-                lowerfee_btc_kvb = blockmintxfee_btc_kvb - Decimal(10)/COIN  # 0.01 sat/vbyte lower
+            # Submit one tx at max(blockmintxfee, Blackcoin 100 sat/vB floor), and when above
+            # the floor also submit one slightly below. Blackcoin removes prioritisetransaction,
+            # so at or below the protocol floor we verify inclusion at the 100 sat/vB floor.
+            tx_feerate_btc_kvb = max(blockmintxfee_btc_kvb, floor_btc_kvb)
+            tx_with_min_feerate = self.wallet.send_self_transfer(from_node=node, fee_rate=tx_feerate_btc_kvb, confirmed_only=True)
+            assert_equal(tx_with_min_feerate["fee"], get_fee(tx_with_min_feerate["tx"].get_vsize(), tx_feerate_btc_kvb))
+            tx_below_min_feerate = None
+            if blockmintxfee_sat_kvb > DEFAULT_BLOCK_MIN_TX_FEE:
+                lowerfee_btc_kvb = blockmintxfee_btc_kvb - Decimal(1000)/COIN  # 1 sat/vB lower, still >= 100 sat/vB floor
                 tx_below_min_feerate = self.wallet.send_self_transfer(from_node=node, fee_rate=lowerfee_btc_kvb, confirmed_only=True)
                 assert_equal(tx_below_min_feerate["fee"], get_fee(tx_below_min_feerate["tx"].get_vsize(), lowerfee_btc_kvb))
-            else:  # go below zero fee by using modified fees
-                tx_below_min_feerate = self.wallet.send_self_transfer(from_node=node, fee_rate=blockmintxfee_btc_kvb, confirmed_only=True)
-                node.prioritisetransaction(tx_below_min_feerate["txid"], 0, -1)
 
             # check that tx below specified fee-rate is neither in template nor in the actual block
             block_template = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
             block_template_txids = [tx['txid'] for tx in block_template['transactions']]
 
-            # Unless blockmintxfee is 0, the template shouldn't contain free transactions.
-            # Note that the real block assembler uses package feerates, but we didn't create dependent transactions so it's ok to use base feerate.
-            if blockmintxfee_btc_kvb > 0:
-                for txid in block_template_txids:
-                    tx = node.getmempoolentry(txid)
-                    assert_greater_than(tx['fees']['base'], 0)
+            for txid in block_template_txids:
+                tx = node.getmempoolentry(txid)
+                assert_greater_than(tx['fees']['base'], 0)
 
             self.generate(self.wallet, 1, sync_fun=self.no_op)
             block = node.getblock(node.getbestblockhash(), verbosity=2)
@@ -125,57 +124,47 @@ class MiningTest(BitcoinTestFramework):
 
             assert tx_with_min_feerate['txid'] in block_template_txids
             assert tx_with_min_feerate['txid'] in block_txids
-            assert tx_below_min_feerate['txid'] not in block_template_txids
-            assert tx_below_min_feerate['txid'] not in block_txids
+            if tx_below_min_feerate is not None:
+                assert tx_below_min_feerate['txid'] not in block_template_txids
+                assert tx_below_min_feerate['txid'] not in block_txids
 
     def test_timewarp(self):
-        self.log.info("Test timewarp attack mitigation (BIP94)")
+        # Blackcoin retargets every block via EMA (DifficultyAdjustmentInterval() == 15) and sets
+        # enforce_BIP94 = false on all networks. Verify GBT mintime remains MTP + 1 both off and
+        # on the height % DIFFICULTY_ADJUSTMENT_INTERVAL == 0 boundary.
+        self.log.info("Test GBT mintime behavior across interval boundary (BIP94 disabled on Blackcoin)")
         node = self.nodes[0]
 
-        self.log.info("Mine until the last block of the retarget period")
-        blockchain_info = self.nodes[0].getblockchaininfo()
-        n = DIFFICULTY_ADJUSTMENT_INTERVAL - blockchain_info['blocks'] % DIFFICULTY_ADJUSTMENT_INTERVAL - 2
+        blockchain_info = node.getblockchaininfo()
         t = blockchain_info['time']
+        n = DIFFICULTY_ADJUSTMENT_INTERVAL - blockchain_info['blocks'] % DIFFICULTY_ADJUSTMENT_INTERVAL - 1
+        if n == 0:
+            n = DIFFICULTY_ADJUSTMENT_INTERVAL
 
         for _ in range(n):
             t += 600
-            self.nodes[0].setmocktime(t)
+            node.setmocktime(t)
             self.generate(self.wallet, 1, sync_fun=self.no_op)
+            step_info = node.getblockchaininfo()
+            step_tmpl = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
+            assert_equal(step_tmpl['mintime'], step_info['mediantime'] + 1)
 
-        self.log.info("Create block two hours in the future")
-        self.nodes[0].setmocktime(t + MAX_FUTURE_BLOCK_TIME)
-        self.generate(self.wallet, 1, sync_fun=self.no_op)
-        assert_equal(node.getblock(node.getbestblockhash())['time'], t + MAX_FUTURE_BLOCK_TIME)
-
-        self.log.info("First block template of retarget period can't use wall clock time")
-        self.nodes[0].setmocktime(t)
-        # The template will have an adjusted timestamp, which we then modify
+        info = node.getblockchaininfo()
         tmpl = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
-        assert_greater_than_or_equal(tmpl['curtime'], t + MAX_FUTURE_BLOCK_TIME - MAX_TIMEWARP)
+        assert_equal(tmpl['height'] % DIFFICULTY_ADJUSTMENT_INTERVAL, 0)
+        assert_equal(tmpl['mintime'], info['mediantime'] + 1)
 
         block = CBlock()
         block.nVersion = tmpl["version"]
         block.hashPrevBlock = int(tmpl["previousblockhash"], 16)
-        block.nTime = tmpl["curtime"]
+        block.nTime = tmpl["mintime"]
         block.nBits = int(tmpl["bits"], 16)
         block.nNonce = 0
         block.vtx = [create_coinbase(height=int(tmpl["height"]))]
+        block.hashMerkleRoot = block.calc_merkle_root()
         block.solve()
-        assert_template(node, block, None)
-
-        bad_block = copy.deepcopy(block)
-        bad_block.nTime = t
-        bad_block.solve()
-        assert_raises_rpc_error(-25, 'time-timewarp-attack', lambda: node.submitheader(hexdata=CBlockHeader(bad_block).serialize().hex()))
-
-        self.log.info("Test timewarp protection boundary")
-        bad_block.nTime = t + MAX_FUTURE_BLOCK_TIME - MAX_TIMEWARP - 1
-        bad_block.solve()
-        assert_raises_rpc_error(-25, 'time-timewarp-attack', lambda: node.submitheader(hexdata=CBlockHeader(bad_block).serialize().hex()))
-
-        bad_block.nTime = t + MAX_FUTURE_BLOCK_TIME - MAX_TIMEWARP
-        bad_block.solve()
-        node.submitheader(hexdata=CBlockHeader(bad_block).serialize().hex())
+        assert_template(node, block, None, rehash=False)
+        node.submitheader(hexdata=CBlockHeader(block).serialize(with_posmarker=False).hex())
 
     def run_test(self):
         node = self.nodes[0]
@@ -185,8 +174,14 @@ class MiningTest(BitcoinTestFramework):
         def assert_submitblock(block, result_str_1, result_str_2=None):
             block.solve()
             result_str_2 = result_str_2 or 'duplicate-invalid'
-            assert_equal(result_str_1, node.submitblock(hexdata=block.serialize().hex()))
-            assert_equal(result_str_2, node.submitblock(hexdata=block.serialize().hex()))
+            assert_equal(result_str_1, node.submitblock(hexdata=block.serialize(with_posmarker=False).hex()))
+            assert_equal(result_str_2, node.submitblock(hexdata=block.serialize(with_posmarker=False).hex()))
+
+        def assert_submitblock_checkblock_fail(block):
+            # Blackcoin's submitblock runs CheckBlock() upfront and throws -100 on context-free failures
+            block.solve()
+            assert_raises_rpc_error(-100, "Block failed CheckBlock() function", node.submitblock, hexdata=block.serialize(with_posmarker=False).hex())
+            assert_raises_rpc_error(-100, "Block failed CheckBlock() function", node.submitblock, hexdata=block.serialize(with_posmarker=False).hex())
 
         self.log.info('getmininginfo')
         mining_info = node.getmininginfo()
@@ -240,7 +235,7 @@ class MiningTest(BitcoinTestFramework):
         assert_template(node, block, None)
 
         self.log.info("submitblock: Test block decode failure")
-        assert_raises_rpc_error(-22, "Block decode failed", node.submitblock, block.serialize()[:-15].hex())
+        assert_raises_rpc_error(-22, "Block decode failed", node.submitblock, block.serialize(with_posmarker=False)[:-15].hex())
 
         self.log.info("getblocktemplate: Test bad input hash for coinbase transaction")
         bad_block = copy.deepcopy(block)
@@ -249,12 +244,12 @@ class MiningTest(BitcoinTestFramework):
         assert_template(node, bad_block, 'bad-cb-missing')
 
         self.log.info("submitblock: Test invalid coinbase transaction")
-        assert_raises_rpc_error(-22, "Block does not start with a coinbase", node.submitblock, CBlock().serialize().hex())
-        assert_raises_rpc_error(-22, "Block does not start with a coinbase", node.submitblock, bad_block.serialize().hex())
+        assert_raises_rpc_error(-22, "Block does not start with a coinbase", node.submitblock, CBlock().serialize(with_posmarker=False).hex())
+        assert_raises_rpc_error(-22, "Block does not start with a coinbase", node.submitblock, bad_block.serialize(with_posmarker=False).hex())
 
         self.log.info("getblocktemplate: Test truncated final transaction")
         assert_raises_rpc_error(-22, "Block decode failed", node.getblocktemplate, {
-            'data': block.serialize()[:-1].hex(),
+            'data': block.serialize(with_posmarker=False)[:-1].hex(),
             'mode': 'proposal',
             'rules': ['segwit'],
         })
@@ -263,7 +258,7 @@ class MiningTest(BitcoinTestFramework):
         bad_block = copy.deepcopy(block)
         bad_block.vtx.append(bad_block.vtx[0])
         assert_template(node, bad_block, 'bad-txns-duplicate')
-        assert_submitblock(bad_block, 'bad-txns-duplicate', 'bad-txns-duplicate')
+        assert_submitblock_checkblock_fail(bad_block)
 
         self.log.info("getblocktemplate: Test invalid transaction")
         bad_block = copy.deepcopy(block)
@@ -282,10 +277,10 @@ class MiningTest(BitcoinTestFramework):
         assert_submitblock(bad_block, 'bad-txns-nonfinal')
 
         self.log.info("getblocktemplate: Test bad tx count")
-        # The tx count is immediately after the block header
-        bad_block_sn = bytearray(block.serialize())
-        assert_equal(bad_block_sn[BLOCK_HEADER_SIZE], 1)
-        bad_block_sn[BLOCK_HEADER_SIZE] += 1
+        # The tx count is immediately after the 80-byte RPC block header
+        bad_block_sn = bytearray(block.serialize(with_posmarker=False))
+        assert_equal(bad_block_sn[RPC_BLOCK_HEADER_SIZE], 1)
+        bad_block_sn[RPC_BLOCK_HEADER_SIZE] += 1
         assert_raises_rpc_error(-22, "Block decode failed", node.getblocktemplate, {
             'data': bad_block_sn.hex(),
             'mode': 'proposal',
@@ -301,7 +296,7 @@ class MiningTest(BitcoinTestFramework):
         bad_block = copy.deepcopy(block)
         bad_block.hashMerkleRoot += 1
         assert_template(node, bad_block, 'bad-txnmrklroot', False)
-        assert_submitblock(bad_block, 'bad-txnmrklroot', 'bad-txnmrklroot')
+        assert_submitblock_checkblock_fail(bad_block)
 
         self.log.info("getblocktemplate: Test bad timestamps")
         bad_block = copy.deepcopy(block)
@@ -319,9 +314,9 @@ class MiningTest(BitcoinTestFramework):
         assert_submitblock(bad_block, 'prev-blk-not-found', 'prev-blk-not-found')
 
         self.log.info('submitheader tests')
-        assert_raises_rpc_error(-22, 'Block header decode failed', lambda: node.submitheader(hexdata='xx' * BLOCK_HEADER_SIZE))
-        assert_raises_rpc_error(-22, 'Block header decode failed', lambda: node.submitheader(hexdata='ff' * (BLOCK_HEADER_SIZE-2)))
-        assert_raises_rpc_error(-25, 'Must submit previous header', lambda: node.submitheader(hexdata=super(CBlock, bad_block).serialize().hex()))
+        assert_raises_rpc_error(-22, 'Block header decode failed', lambda: node.submitheader(hexdata='xx' * RPC_BLOCK_HEADER_SIZE))
+        assert_raises_rpc_error(-22, 'Block header decode failed', lambda: node.submitheader(hexdata='ff' * (RPC_BLOCK_HEADER_SIZE-2)))
+        assert_raises_rpc_error(-25, 'Must submit previous header', lambda: node.submitheader(hexdata=super(CBlock, bad_block).serialize(with_posmarker=False).hex()))
 
         block.nTime += 1
         block.solve()
@@ -330,23 +325,23 @@ class MiningTest(BitcoinTestFramework):
             return {'hash': b_hash, 'height': 202, 'branchlen': branchlen, 'status': status}
 
         assert chain_tip(block.hash) not in node.getchaintips()
-        node.submitheader(hexdata=block.serialize().hex())
+        node.submitheader(hexdata=block.serialize(with_posmarker=False).hex())
         assert chain_tip(block.hash) in node.getchaintips()
-        node.submitheader(hexdata=CBlockHeader(block).serialize().hex())  # Noop
+        node.submitheader(hexdata=CBlockHeader(block).serialize(with_posmarker=False).hex())  # Noop
         assert chain_tip(block.hash) in node.getchaintips()
 
         bad_block_root = copy.deepcopy(block)
         bad_block_root.hashMerkleRoot += 2
         bad_block_root.solve()
         assert chain_tip(bad_block_root.hash) not in node.getchaintips()
-        node.submitheader(hexdata=CBlockHeader(bad_block_root).serialize().hex())
+        node.submitheader(hexdata=CBlockHeader(bad_block_root).serialize(with_posmarker=False).hex())
         assert chain_tip(bad_block_root.hash) in node.getchaintips()
         # Should still reject invalid blocks, even if we have the header:
-        assert_equal(node.submitblock(hexdata=bad_block_root.serialize().hex()), 'bad-txnmrklroot')
-        assert_equal(node.submitblock(hexdata=bad_block_root.serialize().hex()), 'bad-txnmrklroot')
+        assert_raises_rpc_error(-100, "Block failed CheckBlock() function", node.submitblock, hexdata=bad_block_root.serialize(with_posmarker=False).hex())
+        assert_raises_rpc_error(-100, "Block failed CheckBlock() function", node.submitblock, hexdata=bad_block_root.serialize(with_posmarker=False).hex())
         assert chain_tip(bad_block_root.hash) in node.getchaintips()
         # We know the header for this invalid block, so should just return early without error:
-        node.submitheader(hexdata=CBlockHeader(bad_block_root).serialize().hex())
+        node.submitheader(hexdata=CBlockHeader(bad_block_root).serialize(with_posmarker=False).hex())
         assert chain_tip(bad_block_root.hash) in node.getchaintips()
 
         bad_block_lock = copy.deepcopy(block)
@@ -354,19 +349,19 @@ class MiningTest(BitcoinTestFramework):
         bad_block_lock.vtx[0].rehash()
         bad_block_lock.hashMerkleRoot = bad_block_lock.calc_merkle_root()
         bad_block_lock.solve()
-        assert_equal(node.submitblock(hexdata=bad_block_lock.serialize().hex()), 'bad-txns-nonfinal')
-        assert_equal(node.submitblock(hexdata=bad_block_lock.serialize().hex()), 'duplicate-invalid')
+        assert_equal(node.submitblock(hexdata=bad_block_lock.serialize(with_posmarker=False).hex()), 'bad-txns-nonfinal')
+        assert_equal(node.submitblock(hexdata=bad_block_lock.serialize(with_posmarker=False).hex()), 'duplicate-invalid')
         # Build a "good" block on top of the submitted bad block
         bad_block2 = copy.deepcopy(block)
         bad_block2.hashPrevBlock = bad_block_lock.sha256
         bad_block2.solve()
-        assert_raises_rpc_error(-25, 'bad-prevblk', lambda: node.submitheader(hexdata=CBlockHeader(bad_block2).serialize().hex()))
+        assert_raises_rpc_error(-25, 'bad-prevblk', lambda: node.submitheader(hexdata=CBlockHeader(bad_block2).serialize(with_posmarker=False).hex()))
 
         # Should reject invalid header right away
         bad_block_time = copy.deepcopy(block)
         bad_block_time.nTime = 1
         bad_block_time.solve()
-        assert_raises_rpc_error(-25, 'time-too-old', lambda: node.submitheader(hexdata=CBlockHeader(bad_block_time).serialize().hex()))
+        assert_raises_rpc_error(-25, 'time-too-old', lambda: node.submitheader(hexdata=CBlockHeader(bad_block_time).serialize(with_posmarker=False).hex()))
 
         # Should ask for the block from a p2p node, if they announce the header as well:
         peer = node.add_p2p_connection(P2PDataStore())
@@ -375,13 +370,14 @@ class MiningTest(BitcoinTestFramework):
         # Must be active now:
         assert chain_tip(block.hash, status='active', branchlen=0) in node.getchaintips()
 
-        # Building a few blocks should give the same results
-        self.generatetoaddress(node, 10, node.get_deterministic_priv_key().address)
-        assert_raises_rpc_error(-25, 'time-too-old', lambda: node.submitheader(hexdata=CBlockHeader(bad_block_time).serialize().hex()))
-        assert_raises_rpc_error(-25, 'bad-prevblk', lambda: node.submitheader(hexdata=CBlockHeader(bad_block2).serialize().hex()))
-        node.submitheader(hexdata=CBlockHeader(block).serialize().hex())
-        node.submitheader(hexdata=CBlockHeader(bad_block_root).serialize().hex())
-        assert_equal(node.submitblock(hexdata=block.serialize().hex()), 'duplicate')  # valid
+        # Building a few blocks should give the same results (stay within Blackcoin's regtest dynamic checkpoint window)
+        self.generatetoaddress(node, 5, node.get_deterministic_priv_key().address)
+        # Non-tip header with nTime=1 is rejected upfront by Blackcoin's rolling sync-checkpoint check
+        assert_raises_rpc_error(-25, 'older-than-checkpoint', lambda: node.submitheader(hexdata=CBlockHeader(bad_block_time).serialize(with_posmarker=False).hex()))
+        assert_raises_rpc_error(-25, 'bad-prevblk', lambda: node.submitheader(hexdata=CBlockHeader(bad_block2).serialize(with_posmarker=False).hex()))
+        node.submitheader(hexdata=CBlockHeader(block).serialize(with_posmarker=False).hex())
+        node.submitheader(hexdata=CBlockHeader(bad_block_root).serialize(with_posmarker=False).hex())
+        assert_equal(node.submitblock(hexdata=block.serialize(with_posmarker=False).hex()), 'duplicate')  # valid
 
         self.test_blockmintxfee_parameter()
         self.test_timewarp()

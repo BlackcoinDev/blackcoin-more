@@ -28,7 +28,7 @@ import subprocess
 import textwrap
 
 from test_framework.blocktools import (
-    MAX_FUTURE_BLOCK_TIME,
+    MAX_FUTURE_TIP_AGE,
     TIME_GENESIS_BLOCK,
     create_block,
     create_coinbase,
@@ -58,7 +58,7 @@ TIME_RANGE_STEP = 600  # ten-minute steps
 TIME_RANGE_MTP = TIME_GENESIS_BLOCK + (HEIGHT - 6) * TIME_RANGE_STEP
 TIME_RANGE_TIP = TIME_GENESIS_BLOCK + (HEIGHT - 1) * TIME_RANGE_STEP
 TIME_RANGE_END = TIME_GENESIS_BLOCK + HEIGHT * TIME_RANGE_STEP
-DIFFICULTY_ADJUSTMENT_INTERVAL = 144
+DIFFICULTY_ADJUSTMENT_INTERVAL = 15  # Blackcoin: nTargetTimespan (960) / nTargetSpacing (64)
 
 
 class BlockchainTest(BitcoinTestFramework):
@@ -112,16 +112,16 @@ class BlockchainTest(BitcoinTestFramework):
 
     def _test_max_future_block_time(self):
         self.stop_node(0)
-        self.log.info("A block tip of more than MAX_FUTURE_BLOCK_TIME in the future raises an error")
+        self.log.info("A block tip of more than MAX_FUTURE_TIP_AGE in the future raises an error")
         self.nodes[0].assert_start_raises_init_error(
-            extra_args=[f"-mocktime={TIME_RANGE_TIP - MAX_FUTURE_BLOCK_TIME - 1}"],
+            extra_args=[f"-mocktime={TIME_RANGE_TIP - MAX_FUTURE_TIP_AGE - 1}"],
             expected_msg=": The block database contains a block which appears to be from the future."
             " This may be due to your computer's date and time being set incorrectly."
             f" Only rebuild the block database if you are sure that your computer's date and time are correct.{os.linesep}"
             "Please restart with -reindex or -reindex-chainstate to recover.",
         )
-        self.log.info("A block tip of MAX_FUTURE_BLOCK_TIME in the future is fine")
-        self.start_node(0, extra_args=[f"-mocktime={TIME_RANGE_TIP - MAX_FUTURE_BLOCK_TIME}"])
+        self.log.info("A block tip of MAX_FUTURE_TIP_AGE in the future is fine")
+        self.start_node(0, extra_args=[f"-mocktime={TIME_RANGE_TIP - MAX_FUTURE_TIP_AGE}"])
 
     def _test_getblockchaininfo(self):
         self.log.info("Test getblockchaininfo")
@@ -190,7 +190,8 @@ class BlockchainTest(BitcoinTestFramework):
         assert_greater_than(res['size_on_disk'], 0)
 
     def check_signalling_deploymentinfo_result(self, gdi_result, height, blockhash, status_next):
-        assert height >= 144 and height <= 287
+        # Blackcoin regtest BIP9 parameters: period=150, threshold=120
+        assert height >= 150 and height <= 299
 
         assert_equal(gdi_result, {
           "hash": blockhash,
@@ -207,15 +208,15 @@ class BlockchainTest(BitcoinTestFramework):
                     'min_activation_height': 0,
                     'status': 'started',
                     'status_next': status_next,
-                    'since': 144,
+                    'since': 150,
                     'statistics': {
-                        'period': 144,
-                        'threshold': 108,
-                        'elapsed': height - 143,
-                        'count': height - 143,
+                        'period': 150,
+                        'threshold': 120,
+                        'elapsed': height - 149,
+                        'count': height - 149,
                         'possible': True,
                     },
-                    'signalling': '#'*(height-143),
+                    'signalling': '#'*(height-149),
                 },
                 'active': False
             },
@@ -249,10 +250,10 @@ class BlockchainTest(BitcoinTestFramework):
         gbci207 = self.nodes[0].getblockchaininfo()
         self.check_signalling_deploymentinfo_result(self.nodes[0].getdeploymentinfo(), gbci207["blocks"], gbci207["bestblockhash"], "started")
 
-        # block just prior to lock in
-        self.generate(self.wallet, 287 - gbci207["blocks"])
-        gbci287 = self.nodes[0].getblockchaininfo()
-        self.check_signalling_deploymentinfo_result(self.nodes[0].getdeploymentinfo(), gbci287["blocks"], gbci287["bestblockhash"], "locked_in")
+        # block just prior to lock in (period=150 -> window 150..299)
+        self.generate(self.wallet, 299 - gbci207["blocks"])
+        gbci299 = self.nodes[0].getblockchaininfo()
+        self.check_signalling_deploymentinfo_result(self.nodes[0].getdeploymentinfo(), gbci299["blocks"], gbci299["bestblockhash"], "locked_in")
 
         # calling with an explicit hash works
         self.check_signalling_deploymentinfo_result(self.nodes[0].getdeploymentinfo(gbci207["bestblockhash"]), gbci207["blocks"], gbci207["bestblockhash"], "started")
@@ -262,7 +263,10 @@ class BlockchainTest(BitcoinTestFramework):
         self.generate(self.nodes[0], 8)[-1]
         time_2106 = 2**32 - 1
         self.nodes[0].setmocktime(time_2106)
-        last = self.generate(self.nodes[0], 6)[-1]
+        # Under Blackcoin Protocol V2, GetMedianTimePast() == GetBlockTime(), so a single
+        # block at max uint32 timestamp immediately sets mediantime to time_2106 (a second
+        # block would require MTP + 1 which overflows uint32).
+        last = self.generate(self.nodes[0], 1)[-1]
         assert_equal(self.nodes[0].getblockheader(last)["mediantime"], time_2106)
 
     def _test_getchaintxstats(self):
@@ -423,9 +427,11 @@ class BlockchainTest(BitcoinTestFramework):
     def _test_getdifficulty(self):
         self.log.info("Test getdifficulty")
         difficulty = self.nodes[0].getdifficulty()
-        # 1 hash in 2 should be valid, so difficulty should be 1/2**31
+        # Blackcoin returns {"proof-of-work": ..., "proof-of-stake": ...}
+        assert 'proof-of-work' in difficulty and 'proof-of-stake' in difficulty
+        # 1 hash in 2 should be valid, so PoW difficulty should be 1/2**31
         # binary => decimal => binary math is why we do this check
-        assert abs(difficulty * 2**31 - 1) < 0.0001
+        assert abs(difficulty['proof-of-work'] * 2**31 - 1) < 0.0001
 
     def _test_getnetworkhashps(self):
         self.log.info("Test getnetworkhashps")
@@ -511,12 +517,13 @@ class BlockchainTest(BitcoinTestFramework):
         # (Previously this was broken based on setting
         # `rpc/blockchain.cpp:latestblock` incorrectly.)
         #
-        fork_height = current_height - 100 # choose something vaguely near our tip
+        # Blackcoin rejects deep forks past the dynamic checkpoint window, so fork near the tip
+        fork_height = current_height - 5
         fork_hash = node.getblockhash(fork_height)
         fork_block = node.getblock(fork_hash)
 
         def solve_and_send_block(prevhash, height, time):
-            b = create_block(prevhash, create_coinbase(height), time)
+            b = create_block(prevhash, create_coinbase(height), time, version=0x20000000)
             b.solve()
             peer.send_and_ping(msg_block(b))
             return b
@@ -538,7 +545,8 @@ class BlockchainTest(BitcoinTestFramework):
 
     def _test_getblock(self):
         node = self.nodes[0]
-        fee_per_byte = Decimal('0.00000010')
+        # Blackcoin enforces a 100 sat/vB minimum fee floor
+        fee_per_byte = Decimal('0.00000100')
         fee_per_kb = 1000 * fee_per_byte
 
         self.wallet.send_self_transfer(fee_rate=fee_per_kb, from_node=node)

@@ -53,7 +53,11 @@ MAX_STANDARD_TX_WEIGHT = 400000
 # Genesis block time (regtest)
 TIME_GENESIS_BLOCK = 1393221600
 
-MAX_FUTURE_BLOCK_TIME = 2 * 60 * 60
+# Blackcoin regtest PoW block/tx FutureDrift limit (src/validation.cpp:148)
+MAX_FUTURE_BLOCK_TIME = 24 * 60 * 60
+
+# Blackcoin startup tip-age limit (MAX_FUTURE_BLOCK_TIME = 10 * 60 in src/chain.h:30, src/node/chainstate.cpp:248)
+MAX_FUTURE_TIP_AGE = 10 * 60
 
 # Coinbase transaction outputs can only be spent after this number of new blocks (network rule)
 COINBASE_MATURITY = 10

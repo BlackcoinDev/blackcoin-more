@@ -233,29 +233,3 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
 
     return true;
 }
-
-// Blackcoin: GetMinFee
-CAmount GetMinFee(const CTransaction& tx, uint32_t nTimeTx)
-{
-    size_t nBytes = GetVirtualTransactionSize(tx);
-    return GetMinFee(nBytes, nTimeTx);
-}
-
-CAmount GetMinFee(size_t nBytes, uint32_t nTime)
-{
-    CAmount nMinFee;
-    CFeeRate nMinFeeRate;
-
-    if (Params().GetConsensus().IsProtocolV3_1(nTime)) {
-        nMinFeeRate = CFeeRate{TX_FEE_PER_KB};
-        nMinFee = (nBytes <= 100) ? MIN_TX_FEE : nMinFeeRate.GetFee(nBytes);
-    }
-    else {
-        nMinFeeRate = CFeeRate{DEFAULT_MIN_RELAY_TX_FEE};
-        nMinFee = nMinFeeRate.GetFee(nBytes);
-    }
-
-    if (!MoneyRange(nMinFee))
-        nMinFee = MAX_MONEY;
-    return nMinFee;
-}

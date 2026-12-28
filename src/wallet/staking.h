@@ -12,6 +12,8 @@
 #include <wallet/spend.h>
 #include <wallet/wallet.h>
 
+#include <vector>
+
 namespace wallet {
 /* Start staking */
 void StartStake(CWallet& wallet);
@@ -21,8 +23,18 @@ void StopStake(CWallet& wallet);
 
 uint64_t GetStakeWeight(const CWallet& wallet);
 // blackcoin: returns true if whichType / scriptPubKey is a kernel script type supported by CreateCoinStake()
-bool IsStakingSupportedKernelType(TxoutType whichType);
-bool IsStakingSupportedScript(const CScript& scriptPubKey);
+inline bool IsStakingSupportedKernelType(TxoutType whichType)
+{
+    return whichType == TxoutType::PUBKEY ||
+           whichType == TxoutType::PUBKEYHASH ||
+           whichType == TxoutType::WITNESS_V0_KEYHASH ||
+           whichType == TxoutType::WITNESS_V1_TAPROOT;
+}
+inline bool IsStakingSupportedScript(const CScript& scriptPubKey)
+{
+    std::vector<std::vector<unsigned char>> vSolutions;
+    return IsStakingSupportedKernelType(Solver(scriptPubKey, vSolutions));
+}
 // blackcoin: look up or create the wallet's persistent legacy PKHash SignKey
 // (untagging any stale non-PKHash SIGNKEY address-book entries back to RECEIVE)
 util::Result<CTxDestination> GetOrCreateSignKey(CWallet& wallet) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);

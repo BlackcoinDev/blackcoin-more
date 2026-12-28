@@ -148,6 +148,7 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   common/system.cpp
   common/url.cpp
   compressor.cpp
+  consensus/minfee.cpp
   core_read.cpp
   core_write.cpp
   deploymentinfo.cpp
@@ -307,11 +308,14 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   validationinterface.cpp
   versionbits.cpp
   $<$<TARGET_EXISTS:bitcoin_wallet>:wallet/init.cpp>
+  $<$<TARGET_EXISTS:bitcoin_wallet>:wallet/rpc/staking.cpp>
+  $<$<TARGET_EXISTS:bitcoin_wallet>:wallet/staking.cpp>
   $<$<NOT:$<TARGET_EXISTS:bitcoin_wallet>>:dummywallet.cpp>
 )
 target_link_libraries(bitcoin_node
   PRIVATE
     core_interface
+    $<TARGET_NAME_IF_EXISTS:bitcoin_wallet>
     bitcoin_common
     bitcoin_util
     $<TARGET_NAME_IF_EXISTS:bitcoin_zmq>

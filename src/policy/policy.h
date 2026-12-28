@@ -62,6 +62,7 @@ static constexpr unsigned int MAX_STANDARD_SCRIPTSIG_SIZE{1650};
 static constexpr unsigned int DUST_RELAY_TX_FEE{100000};
 /** Default for -minrelaytxfee, minimum relay fee for transactions */
 static constexpr unsigned int DEFAULT_MIN_RELAY_TX_FEE{100000};
+static_assert(DEFAULT_MIN_RELAY_TX_FEE == TX_FEE_PER_KB, "DEFAULT_MIN_RELAY_TX_FEE must match TX_FEE_PER_KB");
 /** Default for -incrementalrelayfee, minimum feerate increase for mempool limiting or replacement **/
 static constexpr unsigned int DEFAULT_INCREMENTAL_RELAY_FEE{100000};
 /** Default for -limitancestorcount, max number of in-mempool ancestors */

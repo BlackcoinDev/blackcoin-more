@@ -64,21 +64,6 @@ void StopStake(CWallet& wallet) {
     }
 }
 
-bool IsStakingSupportedKernelType(TxoutType whichType)
-{
-    // blackcoin: single source of truth for PoS kernel script types supported by CreateCoinStake()
-    return whichType == TxoutType::PUBKEY ||
-           whichType == TxoutType::PUBKEYHASH ||
-           whichType == TxoutType::WITNESS_V0_KEYHASH ||
-           whichType == TxoutType::WITNESS_V1_TAPROOT;
-}
-
-bool IsStakingSupportedScript(const CScript& scriptPubKey)
-{
-    std::vector<std::vector<unsigned char>> vSolutions;
-    return IsStakingSupportedKernelType(Solver(scriptPubKey, vSolutions));
-}
-
 util::Result<CTxDestination> GetOrCreateSignKey(CWallet& wallet)
 {
     AssertLockHeld(wallet.cs_wallet);

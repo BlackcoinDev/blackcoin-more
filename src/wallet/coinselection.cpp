@@ -14,7 +14,9 @@
 #include <util/time.h>
 #include <util/check.h>
 #include <util/moneystr.h>
+#include <util/overflow.h>
 
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <queue>
@@ -813,11 +815,14 @@ void OutputGroupTypeMap::Push(const OutputGroup& group, OutputType type, bool in
 CAmount GenerateChangeTarget(const CAmount payment_value, const CAmount change_fee, FastRandomContext& rng)
 {
     if (payment_value <= CHANGE_LOWER / 2) {
-        return change_fee + CHANGE_LOWER;
+        return SaturatingAdd(change_fee, CHANGE_LOWER);
     } else {
-        // random value between 50ksat and min (payment_value * 2, 1milsat)
-        const auto upper_bound = std::min(payment_value * 2, CHANGE_UPPER);
-        return change_fee + rng.randrange(upper_bound - CHANGE_LOWER) + CHANGE_LOWER;
+        // Random value between CHANGE_LOWER and min(payment_value * 2, CHANGE_UPPER).
+        // Avoid signed overflow in payment_value * 2 without parity assumptions on CHANGE_UPPER.
+        constexpr CAmount max_amt{std::numeric_limits<CAmount>::max()};
+        const CAmount doubled{payment_value > max_amt / 2 ? max_amt : payment_value * 2};
+        const CAmount upper_bound{std::min(doubled, CHANGE_UPPER)};
+        return SaturatingAdd(change_fee, rng.randrange(upper_bound - CHANGE_LOWER) + CHANGE_LOWER);
     }
 }
 

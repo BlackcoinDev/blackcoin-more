@@ -200,21 +200,22 @@ After successfully finding and broadcasting a block, the staker immediately rest
 ### 5c. Pre-Search Pauses (Rescan, IBD, Disconnected)
 
 Before attempting to stake, `PoSMiner` checks for unstable or unsynced states:
+
 - **`IsLocked()` / `!m_enabled_staking`**: Pauses (5s) if the wallet is locked or staking is disabled for that wallet.
 - **`IsScanning()`**: Pauses (5s) while the wallet is actively rescanning the blockchain and UTXOs are in flux.
 - **`m_importing` / `!m_blockfiles_indexed`**: Pauses (5s) during `-reindex` or `-loadblock`.
 - **`getNodeCount(Both) == 0` / `isInitialBlockDownload()`**: Pauses (10s) if disconnected or in IBD (skipped on regtest via `MineBlocksOnDemand()`).
 - **`GuessVerificationProgress(...) < 0.996`**: Pauses (10s) until chain verification progress reaches at least 99.6%.
 
-These pauses happen *before* any UTXOs are evaluated, ensuring the staker never operates on an inconsistent `mapWallet` or obsolete chain.
+These pauses happen _before_ any UTXOs are evaluated, ensuring the staker never operates on an inconsistent `mapWallet` or obsolete chain.
 
 ---
 
 ## 6. Files Involved
 
-| File | Role |
-|---|---|
-| `src/wallet/wallet.cpp:1617-1636` | `updatedBlockTip()` — pure wake signal |
-| `src/wallet/wallet.h:453-462, 747` | `cv_new_block`, `cv_block_mutex`, `m_new_block_arrived`, `m_last_coin_stake_search_time`, `m_last_coin_stake_search_tip`, `m_last_coin_stake_search_interval` |
-| `src/node/miner.cpp:54-68, 248-296, 642-674, 748-895` | `MsUntilNextWindow()`, `SleepStaker()`, `CreateNewBlock()` (timer guard), `PoSMiner()` (sleep paths) |
-| `src/node/miner.h:51` | `DEFAULT_STAKETIMIO` |
+| File                                                  | Role                                                                                                                                                          |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/wallet/wallet.cpp:1617-1636`                     | `updatedBlockTip()` — pure wake signal                                                                                                                        |
+| `src/wallet/wallet.h:453-462, 747`                    | `cv_new_block`, `cv_block_mutex`, `m_new_block_arrived`, `m_last_coin_stake_search_time`, `m_last_coin_stake_search_tip`, `m_last_coin_stake_search_interval` |
+| `src/node/miner.cpp:54-68, 248-296, 642-674, 748-895` | `MsUntilNextWindow()`, `SleepStaker()`, `CreateNewBlock()` (timer guard), `PoSMiner()` (sleep paths)                                                          |
+| `src/node/miner.h:51`                                 | `DEFAULT_STAKETIMIO`                                                                                                                                          |

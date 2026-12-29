@@ -9,6 +9,7 @@
 During live monitoring of the Blackcoin mainnet, incompatible fork clients were observed advertising a non-standard service bit (`UNKNOWN[2^24]`, e.g. `services: 0000000001000809` / `0000000001000c0d`) while participating in P2P address gossip.
 
 Official Blackcoin More `28.4.x` nodes already enforce **consensus-level** and **chain-selection** defenses:
+
 - `ContextualCheckBlock` (`src/validation.cpp`) rejects any Protocol V3.2 block containing an output with an unknown witness program version (`bad-unknown-witness-version`, version > 1).
 - Hardened checkpoints in `AcceptBlockHeader` disconnect and discourage peers on incompatible pre-V3.2 forks during header sync.
 
@@ -33,14 +34,14 @@ Official Blackcoin More `28.4.x` nodes already enforce **consensus-level** and *
 
 Defined in `src/protocol.h`:
 
-| Bit | Symbol | Description |
-|---|---|---|
-| 0 | `NODE_NETWORK` | Full block chain available |
-| 2 | `NODE_BLOOM` | Bloom filter support |
-| 3 | `NODE_WITNESS` | SegWit witness data support |
-| 6 | `NODE_COMPACT_FILTERS` | BIP157/158 block filters |
-| 10 | `NODE_NETWORK_LIMITED` | Last 2,700 blocks (~2 days, BIP159) |
-| 11 | `NODE_P2P_V2` | BIP324 v2 transport |
+| Bit | Symbol                 | Description                         |
+| --- | ---------------------- | ----------------------------------- |
+| 0   | `NODE_NETWORK`         | Full block chain available          |
+| 2   | `NODE_BLOOM`           | Bloom filter support                |
+| 3   | `NODE_WITNESS`         | SegWit witness data support         |
+| 6   | `NODE_COMPACT_FILTERS` | BIP157/158 block filters            |
+| 10  | `NODE_NETWORK_LIMITED` | Last 2,700 blocks (~2 days, BIP159) |
+| 11  | `NODE_P2P_V2`          | BIP324 v2 transport                 |
 
 ## Target Service-Bit Range
 
@@ -59,12 +60,12 @@ static bool HasForbiddenServiceBits(ServiceFlags services)
 
 ## Implemented Changes (v1 — commit `1ab5f9bf4a`)
 
-| File | Implementation |
-|---|---|
-| `src/init.cpp` | Registers `-blockunknownservices` under `OptionsCategory::CONNECTION` (`ArgsManager::ALLOW_ANY`, default off) |
-| `src/node/peerman_args.cpp` | Plumbs `-blockunknownservices` into `PeerManager::Options::block_unknown_services` in `ApplyArgsManOptions()` |
-| `src/net_processing.h` | Adds `bool block_unknown_services{false};` to `PeerManager::Options` |
-| `src/net_processing.cpp` | Defines `FORBIDDEN_SERVICE_BITS` / `HasForbiddenServiceBits()`, disconnects in `VERSION` handler, and drops matching records in `ADDR`/`ADDRV2` handler |
+| File                        | Implementation                                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/init.cpp`              | Registers `-blockunknownservices` under `OptionsCategory::CONNECTION` (`ArgsManager::ALLOW_ANY`, default off)                                           |
+| `src/node/peerman_args.cpp` | Plumbs `-blockunknownservices` into `PeerManager::Options::block_unknown_services` in `ApplyArgsManOptions()`                                           |
+| `src/net_processing.h`      | Adds `bool block_unknown_services{false};` to `PeerManager::Options`                                                                                    |
+| `src/net_processing.cpp`    | Defines `FORBIDDEN_SERVICE_BITS` / `HasForbiddenServiceBits()`, disconnects in `VERSION` handler, and drops matching records in `ADDR`/`ADDRV2` handler |
 
 ### 1. Command-line option (`src/init.cpp`)
 
@@ -143,7 +144,7 @@ Reviewing commit `1ab5f9bf4a` against both `blackcoin-more-284` and `blackcoin-m
    - **Safety:** Official Bitcoin/Blackcoin BIPs allocate service bits in `0–23` (e.g., `NODE_P2P_V2` = bit `11`); bits `24–31` are reserved for temporary private experiments and are used by **0 / 17,000+** observed honest Blackcoin nodes. Operators can always opt out with `-blockunknownservices=0`, and `-addnode` / `NoBan` peers are exempted.
 
 1. **Skip forbidden service bits in outbound & feeler `addrman` selection (`src/net.cpp`) + record `SetServices()` before disconnect (`src/net_processing.cpp`):**
-   - **Problem in v1:** Pre-existing polluted `peers.dat` entries (and `anchors.dat` entries) with bit 24 set still pass `HasAllDesirableServiceFlags()`, so `ThreadOpenConnections()` keeps opening TCP + BIP324 v2 connections to them only to drop them at `VERSION`. Likewise, returning *before* `m_addrman.SetServices()` prevents `addrman` from ever learning that an outbound address advertises forbidden bits.
+   - **Problem in v1:** Pre-existing polluted `peers.dat` entries (and `anchors.dat` entries) with bit 24 set still pass `HasAllDesirableServiceFlags()`, so `ThreadOpenConnections()` keeps opening TCP + BIP324 v2 connections to them only to drop them at `VERSION`. Likewise, returning _before_ `m_addrman.SetServices()` prevents `addrman` from ever learning that an outbound address advertises forbidden bits.
    - **Fix:**
      - In `CConnman::ThreadOpenConnections()` (`28.4`: `src/net.cpp:2681, 2700, 2729`; `26.2`: `src/net.cpp:2647, 2666, 2713`), skip any `addr` where `m_block_unknown_services && HasForbiddenServiceBits(addr.nServices)` for anchors, full-relay, block-relay, and feeler connections.
      - **Feeler tried-table collision safety (`CConnman::SelectFeelerAddress()`):** Extracted into a private helper (`28.4`: `src/net.cpp:3434-3461`) so unit tests can exercise it directly. When `addrman.SelectTriedCollision()` returns a forbidden tried-table incumbent, check `m_block_unknown_services && HasForbiddenServiceBits(addr.nServices)` **before** `AlreadyConnectedToAddress(addr)` — do **not** call `addrman.Good(addr)` (even if an exempt manual/`NoBan` connection shares that IP) and do **not** `continue` (which would leave `m_tried_collisions` unresolved and dead-loop up to `nTries == 100`). Instead fall back immediately to `addrman.Select(true)` so the feeler probes a new-table address while `ResolveCollisions_()` (`src/addrman.cpp:904-965`) evicts the untested forbidden incumbent.
@@ -151,7 +152,7 @@ Reviewing commit `1ab5f9bf4a` against both `blackcoin-more-284` and `blackcoin-m
      - In `VERSION` handling (`28.4`: `src/net_processing.cpp:4084-4094`; `26.2`: `src/net_processing.cpp:3713-3723`), call `m_addrman.SetServices(pfrom.addr, nServices)` for outbound peers **before** disconnecting so `addrman` records the forbidden bits (when the address is present in `addrman`) and stops re-selecting that address.
 
 2. **Filter `GETADDR` P2P responses pre-quota inside `AddrManImpl::GetAddr_()` (`src/addrman.*`, `src/net.*`, `src/net_processing.cpp`):**
-   - **Problem in v1 / post-sampling filtering:** A node enabling `-blockunknownservices=1` on a polluted `peers.dat` keeps serving legacy bit-24 entries in `GETADDR`, and filtering *after* `AddrManImpl::GetAddr_()` lets forbidden entries consume the 23% reply quota (`nNodes`) and poison the 21–27h `CConnman::GetAddresses(CNode&)` cache.
+   - **Problem in v1 / post-sampling filtering:** A node enabling `-blockunknownservices=1` on a polluted `peers.dat` keeps serving legacy bit-24 entries in `GETADDR`, and filtering _after_ `AddrManImpl::GetAddr_()` lets forbidden entries consume the 23% reply quota (`nNodes`) and poison the 21–27h `CConnman::GetAddresses(CNode&)` cache.
    - **Fix:** Add an optional `const bool exclude_forbidden_services = false` parameter to `AddrMan::GetAddr()` / `AddrManImpl::GetAddr_()` and both `CConnman::GetAddresses()` overloads (also including `exclude_forbidden_services` in the cached overload's `cache_id`). Skip forbidden entries inside `AddrManImpl::GetAddr_()` **before** `addresses.push_back(ai)`. Both P2P `GETADDR` call sites in `src/net_processing.cpp` pass `m_opts.block_unknown_services` (keeping the loop check as defense-in-depth), while `getnodeaddresses` RPC (`src/rpc/net.cpp:943`) keeps the default `false` so operator diagnostics stay unfiltered.
 
 3. **Exempt manual `-addnode` connections (`src/net_processing.cpp`):**
@@ -168,22 +169,24 @@ Reviewing commit `1ab5f9bf4a` against both `blackcoin-more-284` and `blackcoin-m
 
 ### File-by-File Backport Map (`28.4.2` & `26.2.2`)
 
-| File | `28.4.2` | `26.2.2` Backport |
-|---|---|---|
-| `src/protocol.h` | Move `FORBIDDEN_SERVICE_BITS` & `HasForbiddenServiceBits()` here + add `DEFAULT_BLOCK_UNKNOWN_SERVICES{true}` | Add `DEFAULT_BLOCK_UNKNOWN_SERVICES{true}`, `FORBIDDEN_SERVICE_BITS`, & `HasForbiddenServiceBits()` |
-| `src/init.cpp` | Update `-blockunknownservices` default to `true` (`DEFAULT_BLOCK_UNKNOWN_SERVICES`) + help text; pass into `connOptions.block_unknown_services` | Register `-blockunknownservices` CLI arg (default `true`) and pass into `connOptions.block_unknown_services` |
-| `src/addrman.h` / `src/addrman_impl.h` / `src/addrman.cpp` | Add optional `exclude_forbidden_services = false` to `GetAddr()` / `GetAddr_()` and skip forbidden entries before `addresses.push_back()` | Same |
-| `src/net.h` / `src/net.cpp` | Add `block_unknown_services{DEFAULT_BLOCK_UNKNOWN_SERVICES}` to `CConnman::Options` / `CConnman`; extract `SelectFeelerAddress()` helper (feeler collision fallback); skip forbidden bits in `ThreadOpenConnections()`; forward `exclude_forbidden_services` through both `GetAddresses()` overloads (and include in `cache_id`) | Same |
-| `src/node/peerman_args.cpp` / `src/net_processing.h` | Update `PeerManager::Options::block_unknown_services` default to `DEFAULT_BLOCK_UNKNOWN_SERVICES` (`true`) | Backport `PeerManager::Options::block_unknown_services{DEFAULT_BLOCK_UNKNOWN_SERVICES}` plumbing |
-| `src/net_processing.cpp` | Update `VERSION` (`:4088` — after `SetServices`, `!IsManualConn()`, `Discourage()`), `ADDR` summary counter (`:4501-4551`), `GETADDR` passing `m_opts.block_unknown_services` to both `GetAddresses()` paths (`:5459-5468`) — **do not** alter `HasAllDesirableServiceFlags()` | Identical: `VERSION` (`:3718`), `ADDR` filter + summary counter (`:4136-4185`), `GETADDR` (`:5083-5095`) |
+| File                                                       | `28.4.2`                                                                                                                                                                                                                                                                                                                         | `26.2.2` Backport                                                                                            |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `src/protocol.h`                                           | Move `FORBIDDEN_SERVICE_BITS` & `HasForbiddenServiceBits()` here + add `DEFAULT_BLOCK_UNKNOWN_SERVICES{true}`                                                                                                                                                                                                                    | Add `DEFAULT_BLOCK_UNKNOWN_SERVICES{true}`, `FORBIDDEN_SERVICE_BITS`, & `HasForbiddenServiceBits()`          |
+| `src/init.cpp`                                             | Update `-blockunknownservices` default to `true` (`DEFAULT_BLOCK_UNKNOWN_SERVICES`) + help text; pass into `connOptions.block_unknown_services`                                                                                                                                                                                  | Register `-blockunknownservices` CLI arg (default `true`) and pass into `connOptions.block_unknown_services` |
+| `src/addrman.h` / `src/addrman_impl.h` / `src/addrman.cpp` | Add optional `exclude_forbidden_services = false` to `GetAddr()` / `GetAddr_()` and skip forbidden entries before `addresses.push_back()`                                                                                                                                                                                        | Same                                                                                                         |
+| `src/net.h` / `src/net.cpp`                                | Add `block_unknown_services{DEFAULT_BLOCK_UNKNOWN_SERVICES}` to `CConnman::Options` / `CConnman`; extract `SelectFeelerAddress()` helper (feeler collision fallback); skip forbidden bits in `ThreadOpenConnections()`; forward `exclude_forbidden_services` through both `GetAddresses()` overloads (and include in `cache_id`) | Same                                                                                                         |
+| `src/node/peerman_args.cpp` / `src/net_processing.h`       | Update `PeerManager::Options::block_unknown_services` default to `DEFAULT_BLOCK_UNKNOWN_SERVICES` (`true`)                                                                                                                                                                                                                       | Backport `PeerManager::Options::block_unknown_services{DEFAULT_BLOCK_UNKNOWN_SERVICES}` plumbing             |
+| `src/net_processing.cpp`                                   | Update `VERSION` (`:4088` — after `SetServices`, `!IsManualConn()`, `Discourage()`), `ADDR` summary counter (`:4501-4551`), `GETADDR` passing `m_opts.block_unknown_services` to both `GetAddresses()` paths (`:5459-5468`) — **do not** alter `HasAllDesirableServiceFlags()`                                                   | Identical: `VERSION` (`:3718`), `ADDR` filter + summary counter (`:4136-4185`), `GETADDR` (`:5083-5095`)     |
 
 ### Exact Code Placement (Implemented on Both `28.4.2` & `26.2.2`)
 
 Below is the exact line-by-line placement for every change across both branches:
 
 #### Step 1 — `src/protocol.h` (Identical on `28.4.2` & `26.2.2`)
+
 - **Where:** Immediately after `MayHaveUsefulAddressDB()` (`28.4.2`: `:363`; `26.2.2`: `:359`).
 - **What to add:**
+
   ```cpp
   static constexpr bool DEFAULT_BLOCK_UNKNOWN_SERVICES{true};
 
@@ -197,9 +200,11 @@ Below is the exact line-by-line placement for every change across both branches:
       return (services & FORBIDDEN_SERVICE_BITS) != 0;
   }
   ```
+
 - **Cleanup (`28.4.2` only):** Remove the old anonymous-namespace `FORBIDDEN_SERVICE_BITS` / `HasForbiddenServiceBits()` from `src/net_processing.cpp:200-209`.
 
 #### Step 2 — `src/init.cpp` (CLI Arg + `CConnman::Options` Wiring)
+
 - **CLI arg registration:**
   - `28.4.2`: Update existing `argsman.AddArg("-blockunknownservices", ...)` at `:555-560`.
   - `26.2.2`: Insert right after `-txreconciliation` at `:529`.
@@ -218,6 +223,7 @@ Below is the exact line-by-line placement for every change across both branches:
   ```
 
 #### Step 3 — `src/net.h` (`CConnman::Options` & Member Field)
+
 - **In `struct Options`:**
   - `28.4.2`: After `bool whitelist_relay = DEFAULT_WHITELISTRELAY;` (`:1061`).
   - `26.2.2`: After `bool m_i2p_accept_incoming;` (`:1069`).
@@ -238,6 +244,7 @@ Below is the exact line-by-line placement for every change across both branches:
   ```
 
 #### Step 4 — `src/addrman.*`, `src/net.h`, & `src/net.cpp` (Outbound/Feeler Selection & Pre-Quota `GETADDR` Filtering)
+
 - **Pre-quota `GETADDR` filtering (`src/addrman.h`, `src/addrman_impl.h`, `src/addrman.cpp`, `src/net.h`, `src/net.cpp`):**
   - Add `const bool exclude_forbidden_services = false` to `AddrMan::GetAddr()`, `AddrManImpl::GetAddr()`, `AddrManImpl::GetAddr_()`, and both `CConnman::GetAddresses()` overloads (default `false` preserves unfiltered `getnodeaddresses` RPC diagnostics).
   - Inside `AddrManImpl::GetAddr_()` (`28.4.2`: `src/addrman.cpp:840`), skip before `addresses.push_back(ai)`:
@@ -283,6 +290,7 @@ Below is the exact line-by-line placement for every change across both branches:
   ```
 
 #### Step 5 — `src/net_processing.h` & `src/node/peerman_args.cpp`
+
 - **`src/net_processing.h`** (`PeerManager::Options`):
   - `28.4.2`: Change `:93` from `bool block_unknown_services{false};` to `bool block_unknown_services{DEFAULT_BLOCK_UNKNOWN_SERVICES};`.
   - `26.2.2`: Add after `bool capture_messages{false};` (`:75`):
@@ -298,7 +306,8 @@ Below is the exact line-by-line placement for every change across both branches:
     ```
 
 #### Step 6 — `src/net_processing.cpp` (3 Identical Spots on `28.4.2` & `26.2.2`)
-*(Do **not** modify `HasAllDesirableServiceFlags()` — `ExpectServicesFromConn() && !HasAllDesirableServiceFlags(nServices)` runs even for `NoBan` outbound peers and would contradict the `NoBan` exemption.)*
+
+_(Do **not** modify `HasAllDesirableServiceFlags()` — `ExpectServicesFromConn() && !HasAllDesirableServiceFlags(nServices)` runs even for `NoBan` outbound peers and would contradict the `NoBan` exemption.)_
 
 1. **`VERSION` handler (`28.4.2`: remove v1 block at `:4090-4096`, insert right after `m_addrman.SetServices()` at `:4106`; `26.2.2`: insert right after `m_addrman.SetServices()` at `:3716`):**
    ```cpp
@@ -310,7 +319,7 @@ Below is the exact line-by-line placement for every change across both branches:
        return;
    }
    ```
-   *(Runs **after** outbound `m_addrman.SetServices()` so `addrman` records the forbidden bits when the address is already present in `addrman`, and **before** `PushNodeVersion()`, `VERACK`, `GETADDR`, `AddTimeData()`, and `m_addrman.Good()`.)*
+   _(Runs **after** outbound `m_addrman.SetServices()` so `addrman` records the forbidden bits when the address is already present in `addrman`, and **before** `PushNodeVersion()`, `VERACK`, `GETADDR`, `AddTimeData()`, and `m_addrman.Good()`.)_
 2. **`ADDR` / `ADDRV2` handler (`28.4.2`: `:4511-4562`; `26.2.2`: `:4126-4172`):**
    - Declare `uint64_t num_forbidden_services = 0;` next to `num_proc` and `num_rate_limit`.
    - Inside the loop (after rate-limiting, before `MayHaveUsefulAddressDB`):
@@ -343,25 +352,26 @@ Below is the exact line-by-line placement for every change across both branches:
    ```
 
 #### Step 7 — Pre-Implementation Test Audit
+
 - Before flipping `DEFAULT_BLOCK_UNKNOWN_SERVICES` to `true`, audit existing tests in `src/test/` and `test/functional/` (e.g., `p2p_addr_relay.py`, `net_tests.cpp`, `addrman_tests.cpp`) to verify no upstream test fixture injects arbitrary service bits in `24–31` expecting them to be accepted under default settings.
 
 ## Key Comparisons & Architectural Notes
 
 ### 1. `disconnect-only` vs. `Discourage()` vs. `Ban`
 
-| Action | What the Node Does | Saved to Disk? | Trade-Off |
-|---|---|---|---|
-| **`disconnect-only`** (`pfrom.fDisconnect = true`) | Closes **this** connection right after `VERSION`. Outbound `addrman` still remembers the bad bits via `SetServices()`, so your node won't re-dial that `IP:port`. Inbound peers can reconnect immediately and get dropped again at `VERSION`. | No | Narrowest scope (per `IP:port`); zero side effects behind shared NAT. |
+| Action                                                               | What the Node Does                                                                                                                                                                                                                                                                                                      | Saved to Disk?               | Trade-Off                                                                                       |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| **`disconnect-only`** (`pfrom.fDisconnect = true`)                   | Closes **this** connection right after `VERSION`. Outbound `addrman` still remembers the bad bits via `SetServices()`, so your node won't re-dial that `IP:port`. Inbound peers can reconnect immediately and get dropped again at `VERSION`.                                                                           | No                           | Narrowest scope (per `IP:port`); zero side effects behind shared NAT.                           |
 | **`Discourage()` + disconnect** (`m_banman->Discourage(pfrom.addr)`) | Closes this connection **and** places the IP in an in-memory rolling bloom filter. Drops inbound reconnects before handshake when slots are nearly full (`nInbound + 1 >= m_max_inbound`), refuses outbound dials, and strips the IP from `ADDR` and `GETADDR` even if a gossip record omits bit 24. Clears on restart. | No (never in `banlist.json`) | IP-wide scope (affects another honest node sharing the same NAT IP until evicted or restarted). |
-| **`Ban` (`setban`)** | Hard-blocks the IP at TCP accept regardless of free inbound slots. | Yes (`banlist.json`) | Too heavy for unauthenticated service-bit hygiene. |
+| **`Ban` (`setban`)**                                                 | Hard-blocks the IP at TCP accept regardless of free inbound slots.                                                                                                                                                                                                                                                      | Yes (`banlist.json`)         | Too heavy for unauthenticated service-bit hygiene.                                              |
 
 ### 2. `26.2.2` vs. `28.4.2` P2P Differences
 
-| Area | `26.2.2` | `28.4.2` | Impact on `-blockunknownservices` |
-|---|---|---|---|
-| **`Misbehaving()`** | 0–100 DoS score system (`Misbehaving(peer, 100, ...)` triggers `Discourage()` at 100). | Immediate boolean flag (no score — any `Misbehaving()` triggers `Discourage()`). | **None** — calling `m_banman->Discourage(pfrom.addr)` directly (or `disconnect-only`) bypasses `Misbehaving()` completely. |
-| **`m_banman->Discourage()`** | In-memory `CRollingBloomFilter` (`src/banman.cpp:82-86`), checked in inbound accept (`net.cpp:1778`), outbound dial (`net.cpp:2876`), `GetAddresses()` (`net.cpp:3395`), and `ADDR` (`net_processing.cpp:4153`). | Identical (`src/banman.cpp:83-87`; `net.cpp:1774, 2914, 3449`; `net_processing.cpp:4543`). | **100% identical** behavior across both branches. |
-| **`HasAllDesirableServiceFlags()`** | Standalone free function in `src/protocol.h`. | Method on `PeerManagerImpl` (`m_msgproc->HasAllDesirableServiceFlags()`). | **Not modified on either branch** — `ThreadOpenConnections()` checks `HasForbiddenServiceBits()` directly via `src/protocol.h` + `CConnman::Options`, preserving `NoBan` outbound exemptions and keeping both patches identical. |
+| Area                                | `26.2.2`                                                                                                                                                                                                         | `28.4.2`                                                                                   | Impact on `-blockunknownservices`                                                                                                                                                                                                |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`Misbehaving()`**                 | 0–100 DoS score system (`Misbehaving(peer, 100, ...)` triggers `Discourage()` at 100).                                                                                                                           | Immediate boolean flag (no score — any `Misbehaving()` triggers `Discourage()`).           | **None** — calling `m_banman->Discourage(pfrom.addr)` directly (or `disconnect-only`) bypasses `Misbehaving()` completely.                                                                                                       |
+| **`m_banman->Discourage()`**        | In-memory `CRollingBloomFilter` (`src/banman.cpp:82-86`), checked in inbound accept (`net.cpp:1778`), outbound dial (`net.cpp:2876`), `GetAddresses()` (`net.cpp:3395`), and `ADDR` (`net_processing.cpp:4153`). | Identical (`src/banman.cpp:83-87`; `net.cpp:1774, 2914, 3449`; `net_processing.cpp:4543`). | **100% identical** behavior across both branches.                                                                                                                                                                                |
+| **`HasAllDesirableServiceFlags()`** | Standalone free function in `src/protocol.h`.                                                                                                                                                                    | Method on `PeerManagerImpl` (`m_msgproc->HasAllDesirableServiceFlags()`).                  | **Not modified on either branch** — `ThreadOpenConnections()` checks `HasForbiddenServiceBits()` directly via `src/protocol.h` + `CConnman::Options`, preserving `NoBan` outbound exemptions and keeping both patches identical. |
 
 ### 3. Transport Compatibility: v1 vs. v2 (BIP-324)
 
@@ -393,9 +403,11 @@ Both `addnode <ip> add` and `addnode <ip> onetry` create a `ConnectionType::MANU
 ## Test Coverage & Verification Results (`28.4.2` & `26.2.2`)
 
 ### Pre-Implementation Audit
+
 - Audited `src/test/` and `test/functional/` in `28.4.2`: **zero** existing tests inject service bits in `24–31` expecting acceptance under defaults (`test/functional/rpc_net.py:275` tests bits `4` and `63`, both outside `24–31`).
 
 ### Unit Test Coverage (`./src/test/test_blackmore -t denialofservice_tests -l test_suite`)
+
 All **6/6** cases in `denialofservice_tests` passed (`*** No errors detected`) on `28.4.2`:
 
 - [x] **Bit `0–63` boundary check:** `DEFAULT_BLOCK_UNKNOWN_SERVICES == true`; bits `0–23` and `32–63` permitted, bits `24–31` rejected (`HasForbiddenServiceBits()`).
@@ -407,7 +419,7 @@ All **6/6** cases in `denialofservice_tests` passed (`*** No errors detected`) o
 - [x] **Pre-quota & cached `GETADDR` filtering (mixed 8 forbidden + 2 clean):**
   - 10 forbidden / 0 clean → queues no `ADDR` reply.
   - Mixed 8 forbidden + 2 clean (`23%` quota = `2`): `GetAddr(..., exclude_forbidden_services=true)` returns both clean entries without forbidden entries consuming quota; default `exclude_forbidden_services=false` returns all 10 entries (protecting `getnodeaddresses` diagnostics); both direct (`NetPermissionFlags::Addr`) and cached (`GetAddresses(CNode&)`) P2P `GETADDR` paths populate/queue strictly the 2 clean entries.
-- [x] **Feeler tried-table collision fallback (`CConnman::SelectFeelerAddress()`):** With a forbidden tried-table incumbent (including when an active manual connection shares that IP so `AlreadyConnectedToAddress()` is true) and a clean `new`-table collision candidate, `SelectFeelerAddress()` checks forbidden bits *before* `AlreadyConnectedToAddress()`, returns the clean `new`-table entry without calling `addrman.Good(incumbent)`, leaves the collision pending, and advancing time + `ResolveCollisions()` evicts the forbidden incumbent from `tried` and promotes the clean candidate.
+- [x] **Feeler tried-table collision fallback (`CConnman::SelectFeelerAddress()`):** With a forbidden tried-table incumbent (including when an active manual connection shares that IP so `AlreadyConnectedToAddress()` is true) and a clean `new`-table collision candidate, `SelectFeelerAddress()` checks forbidden bits _before_ `AlreadyConnectedToAddress()`, returns the clean `new`-table entry without calling `addrman.Good(incumbent)`, leaves the collision pending, and advancing time + `ResolveCollisions()` evicts the forbidden incumbent from `tried` and promotes the clean candidate.
 - [x] **`addrman_tests` (`28.4.2`):** **23/23 passed** (`*** No errors detected`) after removing the dev-only `g_relax_network_mask` toggle from `src/netgroup.{h,cpp}` and updating the 2 stale port-`8333` bucket IDs (`40` → `120`, `236` → `53`) for Blackcoin port `15714` in `src/test/addrman_tests.cpp`.
 - [x] **Functional tests (`p2p_addr_relay.py`, `rpc_net.py --v1transport`, `rpc_net.py --v2transport`):** **3/3 passed** on the final revision (with port-`15714` vectors, `CTransaction._has_legacy_time()`, Blackcoin-only HRPs in `address.py`, and updated `DecodeTxDoc()` `"time"` doc).
 - [x] **Rebase annotations (`28.4.2` & `26.2.2`):** All `-blockunknownservices` changes across `src/` on both branches are tagged with `// blackcoin:` comments.
@@ -418,6 +430,7 @@ All **6/6** cases in `denialofservice_tests` passed (`*** No errors detected`) o
   - Verification: `test_blackmore` reported `*** No errors detected`; `test_runner.py` passed `rpc_net.py` and `p2p_addr_relay.py` (ALL Passed, 25 s); Test Framework Modules passed 17/17.
 
 ### Incidental Findings Fixed During Verification (`28.4.2` & `26.2.2`)
+
 - **`denialofservice_tests/stale_tip_peer_management` (`28.4.2` `:154`; `26.2.2` `:156`):** Failed pre-existing because `time_later` advanced by `3 * nTargetSpacing + 1s` (`193s`), which is less than `STALE_CHECK_INTERVAL` (`10min` = `600s`, restored in `1bf443bbb0`), causing `CheckForStaleTipAndEvictPeers()` to return early. Fixed to `std::max(3 * nTargetSpacing, 10min) + 1s` (`601s`) on both branches.
 - **`g_relax_network_mask` (`28.4.2` `src/netgroup.{h,cpp}` only):** Removed the unused dev-only `/32` & `/128` subnet toggle completely, restoring upstream `/16` & `/32` grouping and fixing 6 bucketing/collision/eviction tests in `addrman_tests`. (`26.2.2` never had this toggle.)
 - **`addrman_tests` port-`15714` bucket IDs (`28.4.2` `:465, 593`; `26.2.2` `:446, 574`):** Updated the 2 stale Bitcoin port-`8333` bucket IDs (`40` → `120`, `236` → `53`) for Blackcoin port `15714` on both branches.
@@ -427,11 +440,11 @@ All **6/6** cases in `denialofservice_tests` passed (`*** No errors detected`) o
 
 ## Risks and Mitigations
 
-| Risk | Mitigation |
-|---|---|
-| Future honest nodes using bits 24–31 get disconnected | Official BIPs use bits `0–23` (bits `24–31` are private/experimental); flag help text warns operators and `-blockunknownservices=0` / `-addnode` / `NoBan` disable or bypass it. |
-| Incompatible peers clear bits 24–31 to bypass the filter | Expected; this is a P2P hygiene filter, not a consensus defense. Consensus enforcement remains `bad-unknown-witness-version` and checkpoints. |
-| Pre-existing `peers.dat` still serves old bit-24 records on `GETADDR` | Resolved in v2 by skipping forbidden service bits in `GETADDR` replies and outbound/feeler selection (or delete `peers.dat` once for immediate disk cleanup). |
+| Risk                                                                  | Mitigation                                                                                                                                                                       |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Future honest nodes using bits 24–31 get disconnected                 | Official BIPs use bits `0–23` (bits `24–31` are private/experimental); flag help text warns operators and `-blockunknownservices=0` / `-addnode` / `NoBan` disable or bypass it. |
+| Incompatible peers clear bits 24–31 to bypass the filter              | Expected; this is a P2P hygiene filter, not a consensus defense. Consensus enforcement remains `bad-unknown-witness-version` and checkpoints.                                    |
+| Pre-existing `peers.dat` still serves old bit-24 records on `GETADDR` | Resolved in v2 by skipping forbidden service bits in `GETADDR` replies and outbound/feeler selection (or delete `peers.dat` once for immediate disk cleanup).                    |
 
 ## Relationship to Existing Defenses
 
@@ -442,13 +455,13 @@ All **6/6** cases in `denialofservice_tests` passed (`*** No errors detected`) o
 
 ## Design Decisions
 
-| Decision | Resolution |
-|---|---|
-| Default value | `true` in v2 (`DEFAULT_BLOCK_UNKNOWN_SERVICES = true`, disable with `-blockunknownservices=0`); v1 was `false` |
-| Enforcement action | `m_banman->Discourage(pfrom.addr)` + `pfrom.fDisconnect = true` (in-memory, never persisted to `banlist.json`; v1 was disconnect-only) |
-| Where to define `FORBIDDEN_SERVICE_BITS` | `src/protocol.h` (v2 — shared cleanly by `src/net.cpp` and `src/net_processing.cpp` across both `28.4.2` and `26.2.2`; v1 had it local to `src/net_processing.cpp`) |
-| Connection types filtered | All automatic types — inbound, outbound full-relay, block-relay, anchors, and feelers (exempting `NoBan` and manual `-addnode`) |
-| `getpeerinfo` disconnect reason | Not needed; `-debug=net` log is sufficient |
-| Evict existing `addrman` entries on startup | No — skip them during outbound/feeler selection and `GETADDR` replies instead (keeps `getrawaddrman` diagnostics intact) |
-| Log level | `LogPrint(BCLog::NET, ...)` — gated behind `-debug=net`, using a single per-message `ADDR` summary count (no raw IP logging when `-logips=0`) |
-| Forbidden bit range | Hardcoded to bits 24–31 (`0xFF000000`) |
+| Decision                                    | Resolution                                                                                                                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Default value                               | `true` in v2 (`DEFAULT_BLOCK_UNKNOWN_SERVICES = true`, disable with `-blockunknownservices=0`); v1 was `false`                                                      |
+| Enforcement action                          | `m_banman->Discourage(pfrom.addr)` + `pfrom.fDisconnect = true` (in-memory, never persisted to `banlist.json`; v1 was disconnect-only)                              |
+| Where to define `FORBIDDEN_SERVICE_BITS`    | `src/protocol.h` (v2 — shared cleanly by `src/net.cpp` and `src/net_processing.cpp` across both `28.4.2` and `26.2.2`; v1 had it local to `src/net_processing.cpp`) |
+| Connection types filtered                   | All automatic types — inbound, outbound full-relay, block-relay, anchors, and feelers (exempting `NoBan` and manual `-addnode`)                                     |
+| `getpeerinfo` disconnect reason             | Not needed; `-debug=net` log is sufficient                                                                                                                          |
+| Evict existing `addrman` entries on startup | No — skip them during outbound/feeler selection and `GETADDR` replies instead (keeps `getrawaddrman` diagnostics intact)                                            |
+| Log level                                   | `LogPrint(BCLog::NET, ...)` — gated behind `-debug=net`, using a single per-message `ADDR` summary count (no raw IP logging when `-logips=0`)                       |
+| Forbidden bit range                         | Hardcoded to bits 24–31 (`0xFF000000`)                                                                                                                              |

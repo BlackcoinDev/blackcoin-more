@@ -18,7 +18,7 @@ CFeeRate::CFeeRate(const CAmount& nFeePaid, uint32_t num_bytes)
     }
 
     const bool negative{nFeePaid < 0};
-    const uint64_t abs_fee{negative ? (uint64_t{0} - static_cast<uint64_t>(nFeePaid)) : static_cast<uint64_t>(nFeePaid)};
+    const uint64_t abs_fee{negative ? (~static_cast<uint64_t>(nFeePaid) + uint64_t{1}) : static_cast<uint64_t>(nFeePaid)};
     const uint64_t q{abs_fee / num_bytes};
     const uint64_t r{abs_fee % num_bytes};
     // num_bytes is uint32_t, so r * 1000 fits in uint64_t without overflow.
@@ -41,7 +41,7 @@ std::optional<CAmount> CFeeRate::GetFeeChecked(uint32_t num_bytes) const
     }
 
     const bool negative{nSatoshisPerK < 0};
-    const uint64_t abs_rate{negative ? (uint64_t{0} - static_cast<uint64_t>(nSatoshisPerK)) : static_cast<uint64_t>(nSatoshisPerK)};
+    const uint64_t abs_rate{negative ? (~static_cast<uint64_t>(nSatoshisPerK) + uint64_t{1}) : static_cast<uint64_t>(nSatoshisPerK)};
     const uint64_t q{abs_rate / 1000};
     const uint64_t r{abs_rate % 1000};
     const uint64_t size{num_bytes};

@@ -146,23 +146,40 @@ bool DecompressScript(CScript& script, unsigned int nSize, const CompressedScrip
 // * if e==9, we only know the resulting number is not zero, so output 1 + 10*(n - 1) + 9
 // (this is decodable, as d is in [1-9] and e is in [0-9])
 
-uint64_t CompressAmount(uint64_t n)
+std::optional<uint64_t> TryCompressAmount(uint64_t n)
 {
-    if (n == 0)
-        return 0;
+    if (n == 0) {
+        return uint64_t{0};
+    }
     int e = 0;
     while (((n % 10) == 0) && e < 9) {
         n /= 10;
         e++;
     }
+    constexpr uint64_t max_u64{std::numeric_limits<uint64_t>::max()};
     if (e < 9) {
-        int d = (n % 10);
+        const uint64_t d = (n % 10);
         assert(d >= 1 && d <= 9);
         n /= 10;
-        return 1 + (n*9 + d - 1)*10 + e;
+        // Require 1 + (n*9 + d - 1)*10 + e <= max_u64 without uint64_t overflow.
+        const uint64_t max_t1 = (max_u64 - 1 - static_cast<uint64_t>(e)) / 10;
+        const uint64_t d_minus_1 = d - 1;
+        if (n > (max_t1 - d_minus_1) / 9) {
+            return std::nullopt;
+        }
+        return uint64_t{1} + (n * 9 + d_minus_1) * 10 + static_cast<uint64_t>(e);
     } else {
-        return 1 + (n - 1)*10 + 9;
+        // Require 1 + (n - 1)*10 + 9 <= max_u64 without uint64_t overflow.
+        if (n > max_u64 / 10) {
+            return std::nullopt;
+        }
+        return uint64_t{1} + (n - 1) * 10 + uint64_t{9};
     }
+}
+
+uint64_t CompressAmount(uint64_t n)
+{
+    return TryCompressAmount(n).value_or(AMOUNT_COMPRESSION_ESCAPE);
 }
 
 uint64_t DecompressAmount(uint64_t x)

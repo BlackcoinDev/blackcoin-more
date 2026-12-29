@@ -357,7 +357,7 @@ case "$MODE" in
       -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       -DCMAKE_C_COMPILER=clang-16 \
       -DCMAKE_CXX_COMPILER=clang++-16 \
-      -DSANITIZERS=address,undefined \
+      -DSANITIZERS=address,undefined,integer,float-divide-by-zero \
       -DAPPEND_CPPFLAGS=-DDEBUG_LOCKORDER \
       -DENABLE_WALLET=ON \
       -DWITH_BDB=OFF \

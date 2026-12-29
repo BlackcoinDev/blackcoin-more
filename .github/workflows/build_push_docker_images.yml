@@ -420,11 +420,25 @@ jobs:
             "> Development pre-release for testing. Verify downloads against \`SHA256SUMS\`.")"
 
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/${TAG}" \
-              -f sha="${{ github.sha }}" -F force=true
-            gh release edit "$TAG" --repo "${{ github.repository }}" \
-              --title "$TITLE" --notes "$NOTES" --prerelease
-            gh release upload "$TAG" release/* --repo "${{ github.repository }}" --clobber
+            IS_DRAFT="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft)"
+            if [ "$IS_DRAFT" = "true" ]; then
+              # Draft releases have no Git tag ref. Remove and recreate at current SHA.
+              RELEASE_ID="$(gh release view "$TAG" --repo "${{ github.repository }}" --json databaseId --jq .databaseId)"
+              gh api -X DELETE "repos/${{ github.repository }}/releases/${RELEASE_ID}"
+              gh release create "$TAG" release/* --repo "${{ github.repository }}" \
+                --target "${{ github.sha }}" --title "$TITLE" --notes "$NOTES" --prerelease
+            else
+              if gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+                gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/${TAG}" \
+                  -f sha="${{ github.sha }}" -F force=true
+              else
+                gh api -X POST "repos/${{ github.repository }}/git/refs" \
+                  -f ref="refs/tags/${TAG}" -f sha="${{ github.sha }}"
+              fi
+              gh release edit "$TAG" --repo "${{ github.repository }}" \
+                --title "$TITLE" --notes "$NOTES" --prerelease
+              gh release upload "$TAG" release/* --repo "${{ github.repository }}" --clobber
+            fi
           else
             gh release create "$TAG" release/* --repo "${{ github.repository }}" \
               --target "${{ github.sha }}" --title "$TITLE" --notes "$NOTES" --prerelease

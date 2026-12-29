@@ -179,7 +179,7 @@ class ReceivedByTest(BitcoinTestFramework):
         label = "label"
         address = self.nodes[0].getnewaddress(label)
 
-        reward = Decimal("25")
+        reward = Decimal("10000")
         self.generatetoaddress(self.nodes[0], 1, address)
         hash = self.nodes[0].getbestblockhash()
 
@@ -219,7 +219,7 @@ class ReceivedByTest(BitcoinTestFramework):
                             {"label": label},
                             {"label": label, "amount": reward})
 
-        self.log.info("Generate 100 more blocks")
+        self.log.info(f"Generate {COINBASE_MATURITY} more blocks")
         self.generate(self.nodes[0], COINBASE_MATURITY)
 
         self.log.info("getreceivedbyaddress returns reward with defaults")

@@ -18,6 +18,7 @@ from test_framework.messages import (
     CTxIn,
     CTxOut,
     MAX_BIP125_RBF_SEQUENCE,
+    MAX_MONEY,
     WITNESS_SCALE_FACTOR,
 )
 from test_framework.psbt import (
@@ -1062,6 +1063,44 @@ class PSBTTest(BitcoinTestFramework):
 
         self.log.info("Test descriptorprocesspsbt raises if an invalid sighashtype is passed")
         assert_raises_rpc_error(-8, "'all' is not a valid sighash parameter.", self.nodes[2].descriptorprocesspsbt, psbt, [descriptor], sighashtype="all")
+
+        self.log.info("Test decodepsbt and analyzepsbt handle MAX_MONEY input/output sum overflow without UB")
+        # Two MAX_MONEY inputs (sum overflows int64_t)
+        tx_in_overflow = CTransaction()
+        tx_in_overflow.vin = [
+            CTxIn(COutPoint(1, 0)),
+            CTxIn(COutPoint(2, 0)),
+        ]
+        tx_in_overflow.vout = [CTxOut(100000, CScript([OP_TRUE]))]
+        psbt_in_overflow = PSBT(
+            g=PSBTMap(map={PSBT_GLOBAL_UNSIGNED_TX: tx_in_overflow.serialize_without_witness()}),
+            i=[
+                PSBTMap(map={PSBT_IN_WITNESS_UTXO: CTxOut(MAX_MONEY, CScript([OP_TRUE])).serialize()}),
+                PSBTMap(map={PSBT_IN_WITNESS_UTXO: CTxOut(MAX_MONEY, CScript([OP_TRUE])).serialize()}),
+            ],
+            o=[PSBTMap()],
+        ).to_base64()
+        decoded_in_overflow = self.nodes[0].decodepsbt(psbt_in_overflow)
+        assert "fee" not in decoded_in_overflow
+        analyzed_in_overflow = self.nodes[0].analyzepsbt(psbt_in_overflow)
+        assert_equal(analyzed_in_overflow["error"], "PSBT is not valid. Input 1 has invalid value")
+
+        # Two MAX_MONEY outputs (sum overflows int64_t)
+        tx_out_overflow = CTransaction()
+        tx_out_overflow.vin = [CTxIn(COutPoint(3, 0))]
+        tx_out_overflow.vout = [
+            CTxOut(MAX_MONEY, CScript([OP_TRUE])),
+            CTxOut(MAX_MONEY, CScript([OP_TRUE])),
+        ]
+        psbt_out_overflow = PSBT(
+            g=PSBTMap(map={PSBT_GLOBAL_UNSIGNED_TX: tx_out_overflow.serialize_without_witness()}),
+            i=[PSBTMap(map={PSBT_IN_WITNESS_UTXO: CTxOut(100000, CScript([OP_TRUE])).serialize()})],
+            o=[PSBTMap(), PSBTMap()],
+        ).to_base64()
+        decoded_out_overflow = self.nodes[0].decodepsbt(psbt_out_overflow)
+        assert "fee" not in decoded_out_overflow
+        analyzed_out_overflow = self.nodes[0].analyzepsbt(psbt_out_overflow)
+        assert_equal(analyzed_out_overflow["error"], "PSBT is not valid. Output amount invalid")
 
 
 if __name__ == '__main__':

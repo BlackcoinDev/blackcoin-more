@@ -19,6 +19,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -303,9 +304,17 @@ void SerializeTransaction(const TxType& tx, Stream& s, const TransactionSerParam
 }
 
 template<typename TxType>
-inline CAmount CalculateOutputValue(const TxType& tx)
+inline std::optional<CAmount> CalculateOutputValue(const TxType& tx)
 {
-    return std::accumulate(tx.vout.cbegin(), tx.vout.cend(), CAmount{0}, [](CAmount sum, const auto& txout) { return sum + txout.nValue; });
+    CAmount sum{0};
+    for (const auto& txout : tx.vout) {
+        // Check before adding to avoid signed integer overflow UB (MAX_MONEY == INT64_MAX)
+        if (!MoneyRange(txout.nValue) || txout.nValue > MAX_MONEY - sum) {
+            return std::nullopt;
+        }
+        sum += txout.nValue;
+    }
+    return sum;
 }
 
 

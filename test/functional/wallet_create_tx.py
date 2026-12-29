@@ -88,6 +88,12 @@ class CreateTxWalletTest(BitcoinTestFramework):
             lambda: self.nodes[0].fundrawtransaction(hexstring=raw_tx),
         )
         self.nodes[0].settxfee(0)
+        # Regression check: nAmount * 1000 would overflow int64_t and wrap to 100000 sat/kvB
+        assert_raises_rpc_error(
+            -8,
+            "txfee cannot be more than wallet max tx fee",
+            lambda: self.nodes[0].settxfee("184467440.73809552"),
+        )
 
     def test_create_too_long_mempool_chain(self):
         self.log.info('Check too-long mempool chain error')

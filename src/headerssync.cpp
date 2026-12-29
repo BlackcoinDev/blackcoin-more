@@ -17,7 +17,7 @@ constexpr size_t HEADER_COMMITMENT_PERIOD{617};
 
 //! Only feed headers to validation once this many headers on top have been
 //! received and validated against commitments.
-constexpr size_t REDOWNLOAD_BUFFER_SIZE{10885}; // 10885/617 = ~17.6 commitments
+constexpr size_t REDOWNLOAD_BUFFER_SIZE{10880}; // 10880/617 = ~17.6 commitments
 
 // Our memory analysis assumes 48 + 4 bytes for a CompressedHeader (so we should
 // re-calculate parameters if we compress further)

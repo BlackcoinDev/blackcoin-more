@@ -24,6 +24,11 @@ on:
         required: false
         type: string
         default: "10"
+      run_tsan:
+        description: "Run tsan job?"
+        required: true
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -300,6 +305,7 @@ jobs:
     # Run on pushes, weekly schedule, or manual dispatch first; add PRs once runtime/noise are known
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -342,3 +348,53 @@ jobs:
             -w /src \
             blackmore-ci:local \
             ./ci/blackcoin/run-tests.sh asan-ubsan
+
+  tsan:
+    name: TSan (Unit + Concurrency Functional)
+    # Scheduled weekly or run manually first until any pre-existing races/suppressions are triaged
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_tsan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build Blackcoin CI image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ci/blackcoin
+          file: ci/blackcoin/Dockerfile
+          tags: blackmore-ci:local
+          load: true
+          cache-from: type=gha,scope=blackmore-ci-image
+          cache-to: type=gha,mode=max,scope=blackmore-ci-image
+
+      - name: ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: ci-ccache-tsan-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            ci-ccache-tsan-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-
+            ci-ccache-tsan-
+
+      - name: Run unit and concurrency functional tests under TSan in Docker
+        run: |
+          mkdir -p .ccache
+          # Run as root with SYS_PTRACE and seccomp=unconfined so setarch -R can
+          # disable ASLR for Clang 16 TSan; mount /src read-only.
+          docker run --rm \
+            --cap-add=SYS_PTRACE \
+            --security-opt seccomp=unconfined \
+            -e HOME=/tmp \
+            -e CCACHE_DIR=/ccache \
+            -e CCACHE_MAXSIZE=1G \
+            -e CCACHE_UMASK=000 \
+            -e JOBS="$(nproc)" \
+            -v "$PWD:/src:ro" \
+            -v "$PWD/.ccache:/ccache" \
+            -w /src \
+            blackmore-ci:local \
+            ./ci/blackcoin/run-tests.sh tsan

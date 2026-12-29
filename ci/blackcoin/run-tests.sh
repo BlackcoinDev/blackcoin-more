@@ -2,7 +2,7 @@
 # Shared Blackcoin More CI test runner (used by GitHub Actions and local Docker runs).
 #
 # Usage:
-#   ./ci/blackcoin/run-tests.sh <native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan>
+#   ./ci/blackcoin/run-tests.sh <native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan|tsan>
 #
 # Optional environment variables:
 #   JOBS          Parallelism (default: nproc)
@@ -15,7 +15,7 @@ set -euo pipefail
 
 MODE="${1:-}"
 if [ -z "$MODE" ]; then
-  echo "Usage: $0 <native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan>" >&2
+  echo "Usage: $0 <native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan|tsan>" >&2
   exit 2
 fi
 
@@ -116,19 +116,15 @@ FUNCTIONAL_TESTS_BDB=(
   "wallet_sendmany.py --legacy-wallet"
 )
 
-# 11 representative functional tests for ASan/LSan/UBSan runs.
-FUNCTIONAL_TESTS_ASAN=(
-  "feature_utxo_set_hash.py"
+# 7 concurrency-focused functional tests for ThreadSanitizer runs.
+FUNCTIONAL_TESTS_TSAN=(
   "feature_block.py"
-  "feature_coinstatsindex.py"
   "feature_taproot_activation.py"
   "mining_basic.py"
   "p2p_feefilter.py"
-  "wallet_create_tx.py --descriptors"
-  "wallet_descriptor.py --descriptors"
-  "wallet_sendmany.py --descriptors"
-  "wallet_taproot.py --descriptors"
+  "p2p_invalid_block.py --v2transport"
   "rpc_psbt.py --descriptors"
+  "wallet_create_tx.py --descriptors"
 )
 
 setup_sanitizer_env() {
@@ -136,6 +132,7 @@ setup_sanitizer_env() {
   UBSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/ubsan:print_stacktrace=1:halt_on_error=1:report_error_type=1"
   ASAN_OPTS="detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1"
   LSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/lsan"
+  TSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/tsan:halt_on_error=1:second_deadlock_stack=1:history_size=7:detect_deadlocks=1"
   SYMBOLIZER_ENV=()
   if [ -n "$SYMBOLIZER" ]; then
     echo "==> Using LLVM symbolizer: ${SYMBOLIZER}"
@@ -143,6 +140,7 @@ setup_sanitizer_env() {
       "UBSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
       "ASAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
       "MSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
+      "TSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
     )
   else
     echo "WARNING: llvm-symbolizer not found; sanitizer stack traces will be unsymbolized" >&2
@@ -360,8 +358,10 @@ case "$MODE" in
       -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       -DCMAKE_C_COMPILER=clang-16 \
       -DCMAKE_CXX_COMPILER=clang++-16 \
+      -DCMAKE_C_FLAGS="-ftrivial-auto-var-init=pattern" \
+      -DCMAKE_CXX_FLAGS="-ftrivial-auto-var-init=pattern" \
       -DSANITIZERS=address,undefined,integer,float-divide-by-zero \
-      -DAPPEND_CPPFLAGS=-DDEBUG_LOCKORDER \
+      -DAPPEND_CPPFLAGS="-DARENA_DEBUG -DDEBUG_LOCKORDER" \
       -DENABLE_WALLET=ON \
       -DWITH_BDB=OFF \
       -DWITH_SQLITE=ON \
@@ -389,18 +389,68 @@ case "$MODE" in
 
     run_unit_tests
 
-    echo "==> Running ${#FUNCTIONAL_TESTS_ASAN[@]} functional tests under ASan/LSan/UBSan"
+    echo "==> Running ${#FUNCTIONAL_TESTS_SQLITE[@]} SQLite functional tests under ASan/LSan/UBSan"
     "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
       -j "$JOBS" \
       --timeout-factor=4 \
       --tmpdirprefix "/tmp/blackmore-func-asan" \
       --failfast \
       --combinedlogslen=4000 \
-      "${FUNCTIONAL_TESTS_ASAN[@]}"
+      "${FUNCTIONAL_TESTS_SQLITE[@]}"
+    ;;
+
+  tsan)
+    echo "==> [tsan] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
+    cmake -S . -B "$BUILD_DIR" -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DCMAKE_C_COMPILER=clang-16 \
+      -DCMAKE_CXX_COMPILER=clang++-16 \
+      -DSANITIZERS=thread \
+      -DAPPEND_CPPFLAGS=-DDEBUG_LOCKORDER \
+      -DENABLE_WALLET=ON \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=ON \
+      -DWITH_ZMQ=OFF \
+      -DBUILD_GUI=OFF \
+      -DBUILD_TESTS=ON \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DENABLE_HARDENING=ON \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+
+    cmake --build "$BUILD_DIR" -j "$JOBS"
+    setup_sanitizer_env
+
+    export TSAN_OPTIONS="${TSAN_OPTS}"
+    if [ -n "$SYMBOLIZER" ]; then
+      export TSAN_SYMBOLIZER_PATH="${SYMBOLIZER}"
+    fi
+
+    # Disable ASLR on Linux kernels where high-entropy mappings trigger
+    # Clang 16 TSan "unexpected memory mapping" aborts.
+    TSAN_WRAPPER=()
+    if command -v setarch >/dev/null 2>&1; then
+      TSAN_WRAPPER=(setarch "$ARCH" -R)
+    fi
+
+    suites_csv="$(IFS=,; echo "${UNIT_SUITES[*]}")"
+    echo "==> Running ${#UNIT_SUITES[@]} core C++ unit test suites under TSan"
+    "${TSAN_WRAPPER[@]}" "${BUILD_DIR}/bin/test_blackmore" --run_test="${suites_csv}"
+
+    echo "==> Running ${#FUNCTIONAL_TESTS_TSAN[@]} functional tests under TSan"
+    "${TSAN_WRAPPER[@]}" "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
+      -j "$JOBS" \
+      --timeout-factor=6 \
+      --tmpdirprefix "/tmp/blackmore-func-tsan" \
+      --failfast \
+      --combinedlogslen=4000 \
+      "${FUNCTIONAL_TESTS_TSAN[@]}"
     ;;
 
   *)
-    echo "ERROR: Unknown mode '${MODE}'. Expected: native | no-wallet | gui | depends-bdb | fuzz | asan-ubsan" >&2
+    echo "ERROR: Unknown mode '${MODE}'. Expected: native | no-wallet | gui | depends-bdb | fuzz | asan-ubsan | tsan" >&2
     exit 2
     ;;
 esac

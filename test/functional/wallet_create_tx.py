@@ -23,6 +23,8 @@ class CreateTxWalletTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 1
+        # Disable background PoS staking so a mined block cannot reset the mempool chain test.
+        self.extra_args = [["-staking=0"]]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -52,13 +54,14 @@ class CreateTxWalletTest(BitcoinTestFramework):
         assert 0 < tx['locktime'] <= 201
 
     def test_tx_size_too_large(self):
-        # More than 10kB of outputs, so that we hit -maxtxfee with a high feerate
-        outputs = {self.nodes[0].getnewaddress(address_type='bech32'): 0.000025 for _ in range(400)}
+        # More than 10kB of outputs, so that we hit -maxtxfee with a high feerate.
+        # Use 0.0001 BLK (10,000 sat) to stay above Blackcoin's P2WPKH dust threshold (9,800 sat).
+        outputs = {self.nodes[0].getnewaddress(address_type='bech32'): 0.0001 for _ in range(400)}
         raw_tx = self.nodes[0].createrawtransaction(inputs=[], outputs=outputs)
 
         for fee_setting in ['-minrelaytxfee=0.1', '-paytxfee=0.1']:
             self.log.info('Check maxtxfee in combination with {}'.format(fee_setting))
-            self.restart_node(0, extra_args=[fee_setting])
+            self.restart_node(0, extra_args=[fee_setting, "-staking=0"])
             assert_raises_rpc_error(
                 -6,
                 "Fee exceeds maximum configured by user (e.g. -maxtxfee, maxfeerate)",
@@ -84,6 +87,12 @@ class CreateTxWalletTest(BitcoinTestFramework):
             lambda: self.nodes[0].fundrawtransaction(hexstring=raw_tx),
         )
         self.nodes[0].settxfee(0)
+        # Regression check: nAmount * 1000 would overflow int64_t and wrap to 100000 sat/kvB
+        assert_raises_rpc_error(
+            -8,
+            "txfee cannot be more than wallet max tx fee",
+            lambda: self.nodes[0].settxfee("184467440.73809552"),
+        )
 
     def test_create_too_long_mempool_chain(self):
         self.log.info('Check too-long mempool chain error')

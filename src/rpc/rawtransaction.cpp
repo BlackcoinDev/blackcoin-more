@@ -1132,7 +1132,7 @@ static RPCHelpMan decodepsbt()
             have_a_utxo = true;
         }
         if (have_a_utxo) {
-            if (MoneyRange(txout.nValue) && MoneyRange(total_in + txout.nValue)) {
+            if (MoneyRange(txout.nValue) && txout.nValue <= MAX_MONEY - total_in) {
                 total_in += txout.nValue;
             } else {
                 // Hack to just not show fee later
@@ -1420,7 +1420,7 @@ static RPCHelpMan decodepsbt()
         outputs.push_back(std::move(out));
 
         // Fee calculation
-        if (MoneyRange(psbtx.tx->vout[i].nValue) && MoneyRange(output_value + psbtx.tx->vout[i].nValue)) {
+        if (MoneyRange(psbtx.tx->vout[i].nValue) && psbtx.tx->vout[i].nValue <= MAX_MONEY - output_value) {
             output_value += psbtx.tx->vout[i].nValue;
         } else {
             // Hack to just not show fee later

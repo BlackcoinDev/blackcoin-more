@@ -3,9 +3,11 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <consensus/amount.h>
+#include <consensus/consensus.h>
 #include <policy/feerate.h>
 
 #include <limits>
+#include <optional>
 
 #include <boost/test/unit_test.hpp>
 
@@ -85,7 +87,57 @@ BOOST_AUTO_TEST_CASE(GetFeeTest)
     BOOST_CHECK(CFeeRate(CAmount(26), 789) == CFeeRate(32));
     BOOST_CHECK(CFeeRate(CAmount(27), 789) == CFeeRate(34));
     // Maximum size in bytes, should not crash
-    CFeeRate(MAX_MONEY, std::numeric_limits<uint32_t>::max()).GetFeePerK();
+    BOOST_CHECK_EQUAL(CFeeRate(MAX_MONEY, std::numeric_limits<uint32_t>::max()).GetFeePerK(), CAmount(2147483648499));
+
+    // Constructor overflow protection and boundary checks (avoid nFeePaid * 1000 overflow)
+    constexpr CAmount int64_min{std::numeric_limits<CAmount>::min()};
+    BOOST_CHECK(CFeeRate(MAX_MONEY, 1000) == CFeeRate(MAX_MONEY));
+    BOOST_CHECK(CFeeRate(MAX_MONEY, 999) == CFeeRate(MAX_MONEY));
+    BOOST_CHECK(CFeeRate(CAmount(18446744073809552), 1000) == CFeeRate(CAmount(18446744073809552)));
+    BOOST_CHECK(CFeeRate(MAX_MONEY / 1000, 1) == CFeeRate((MAX_MONEY / 1000) * 1000));
+    BOOST_CHECK(CFeeRate(MAX_MONEY / 1000 + 1, 1) == CFeeRate(MAX_MONEY));
+    BOOST_CHECK(CFeeRate(int64_min, 0) == CFeeRate(0));
+    BOOST_CHECK(CFeeRate(int64_min, 1000) == CFeeRate(-MAX_MONEY));
+    BOOST_CHECK(CFeeRate(int64_min, 999) == CFeeRate(-MAX_MONEY));
+    BOOST_CHECK(CFeeRate(-MAX_MONEY, 1000) == CFeeRate(-MAX_MONEY));
+    BOOST_CHECK(CFeeRate(MAX_MONEY, 1000000) == CFeeRate(MAX_MONEY / 1000));
+
+    // GetFeeChecked() and saturated GetFee() boundary checks for MAX_MONEY and INT64_MIN
+    const CFeeRate max_rate(MAX_MONEY);
+    BOOST_CHECK_EQUAL(max_rate.GetFeeChecked(0).value(), CAmount(0));
+    BOOST_CHECK_EQUAL(max_rate.GetFeeChecked(1).value(), CAmount(9223372036854776));
+    BOOST_CHECK_EQUAL(max_rate.GetFeeChecked(2).value(), CAmount(18446744073709552));
+    BOOST_CHECK_EQUAL(max_rate.GetFeeChecked(1000).value(), MAX_MONEY);
+    BOOST_CHECK(!max_rate.GetFeeChecked(1001).has_value());
+    BOOST_CHECK_EQUAL(max_rate.GetFee(0), CAmount(0));
+    BOOST_CHECK_EQUAL(max_rate.GetFee(1), CAmount(9223372036854776));
+    BOOST_CHECK_EQUAL(max_rate.GetFee(2), CAmount(18446744073709552));
+    BOOST_CHECK_EQUAL(max_rate.GetFee(1000), MAX_MONEY);
+    BOOST_CHECK_EQUAL(max_rate.GetFee(1001), MAX_MONEY);
+
+    const CFeeRate min_rate(int64_min);
+    BOOST_CHECK_EQUAL(min_rate.GetFeeChecked(0).value(), CAmount(0));
+    BOOST_CHECK_EQUAL(min_rate.GetFeeChecked(1).value(), CAmount(-9223372036854775));
+    BOOST_CHECK_EQUAL(min_rate.GetFeeChecked(2).value(), CAmount(-18446744073709551));
+    BOOST_CHECK(!min_rate.GetFeeChecked(1000).has_value());
+    BOOST_CHECK(!min_rate.GetFeeChecked(1001).has_value());
+    BOOST_CHECK_EQUAL(min_rate.GetFee(1000), -MAX_MONEY);
+    BOOST_CHECK_EQUAL(min_rate.GetFee(1001), -MAX_MONEY);
+
+    // Negative rounding matches std::ceil(-a * n / 1000) with 0 -> -1 special case
+    BOOST_CHECK_EQUAL(CFeeRate(-123).GetFeeChecked(0).value(), CAmount(0));
+    BOOST_CHECK_EQUAL(CFeeRate(-123).GetFeeChecked(8).value(), CAmount(-1));
+    BOOST_CHECK_EQUAL(CFeeRate(-123).GetFeeChecked(9).value(), CAmount(-1));
+    BOOST_CHECK_EQUAL(CFeeRate(-123).GetFeeChecked(122).value(), CAmount(-15));
+    BOOST_CHECK_EQUAL(CFeeRate(-1000).GetFeeChecked(121).value(), CAmount(-121));
+
+    // Consensus minimum fee rate equivalence (TX_FEE_PER_KB == 100000 sat/kvB -> 100 * nBytes)
+    const CFeeRate consensus_rate(TX_FEE_PER_KB);
+    for (const uint32_t size : {0U, 100U, 101U, 1000U, MAX_BLOCK_WEIGHT / WITNESS_SCALE_FACTOR, std::numeric_limits<uint32_t>::max()}) {
+        const CAmount expected{static_cast<CAmount>(size) * 100};
+        BOOST_CHECK_EQUAL(consensus_rate.GetFeeChecked(size).value(), expected);
+        BOOST_CHECK_EQUAL(consensus_rate.GetFee(size), expected);
+    }
 
     // check multiplication operator
     // check multiplying by zero

@@ -42,8 +42,9 @@ if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
   SSE2_OPT="-DENABLE_SSE2=ON"
 fi
 
-# 24 verified Blackcoin core C++ unit-test suites.
+# 29 verified Blackcoin core C++ unit-test suites.
 UNIT_SUITES=(
+  amount_tests
   minfee_tests
   pow_tests
   validation_tests
@@ -68,13 +69,17 @@ UNIT_SUITES=(
   txpackage_tests
   bip324_tests
   coins_tests
+  blockencodings_tests
+  blockmanager_tests
+  bloom_tests
+  peerman_tests
 )
 UNIT_SUITES_BDB=(
   db_tests
   walletdb_tests
 )
 
-# 17 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
+# 21 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
 FUNCTIONAL_TESTS_SQLITE=(
   "feature_block.py"
   "feature_coinstatsindex.py"
@@ -83,33 +88,42 @@ FUNCTIONAL_TESTS_SQLITE=(
   "feature_taproot.py"
   "feature_utxo_set_hash.py"
   "mining_basic.py"
+  "p2p_feefilter.py"
   "p2p_invalid_block.py --v1transport"
   "p2p_invalid_block.py --v2transport"
   "rpc_blockchain.py --v1transport"
   "rpc_blockchain.py --v2transport"
   "rpc_psbt.py --descriptors"
+  "tool_utxo_to_sqlite.py"
+  "wallet_create_tx.py --descriptors"
   "wallet_descriptor.py --descriptors"
+  "wallet_sendmany.py --descriptors"
   "wallet_taproot.py --descriptors"
   "rpc_orphans.py"
   "rpc_getdescriptoractivity.py"
   "p2p_seednode.py"
 )
 
-# 4 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (21 total with WITH_BDB=ON).
+# 6 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (27 total with WITH_BDB=ON).
 FUNCTIONAL_TESTS_BDB=(
   "feature_segwit.py --legacy-wallet"
   "rpc_psbt.py --legacy-wallet"
   "rpc_rawtransaction.py --legacy-wallet"
+  "wallet_create_tx.py --legacy-wallet"
   "wallet_migration.py"
+  "wallet_sendmany.py --legacy-wallet"
 )
 
-# 7 representative functional tests for ASan/LSan/UBSan runs.
+# 10 representative functional tests for ASan/LSan/UBSan runs.
 FUNCTIONAL_TESTS_ASAN=(
   "feature_utxo_set_hash.py"
   "feature_block.py"
   "feature_coinstatsindex.py"
   "mining_basic.py"
+  "p2p_feefilter.py"
+  "wallet_create_tx.py --descriptors"
   "wallet_descriptor.py --descriptors"
+  "wallet_sendmany.py --descriptors"
   "wallet_taproot.py --descriptors"
   "rpc_psbt.py --descriptors"
 )
@@ -132,7 +146,7 @@ setup_sanitizer_env() {
   fi
 }
 
-# 15 high-value Blackcoin fuzz targets.
+# 17 high-value Blackcoin fuzz targets.
 FUZZ_TARGETS=(
   block
   block_header
@@ -141,9 +155,11 @@ FUZZ_TARGETS=(
   primitives_transaction
   script
   script_interpreter
+  sighash_cache
   txdownloadman
   process_message
   p2p_handshake
+  p2p_headers_presync
   psbt
   descriptor_parse
   key_io

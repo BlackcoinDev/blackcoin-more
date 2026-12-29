@@ -6083,7 +6083,8 @@ bool PeerManagerImpl::SendMessages(CNode* pto)
                         tx_relay->m_tx_inventory_to_send.erase(inv.hash);
 
                         // Don't send transactions that peers will not put into their mempool
-                        if (txinfo.fee < filterrate.GetFee(txinfo.vsize)) {
+                        const auto min_fee = filterrate.GetFeeChecked(txinfo.vsize);
+                        if (!min_fee || txinfo.fee < *min_fee) {
                             continue;
                         }
                         if (tx_relay->m_bloom_filter) {
@@ -6136,7 +6137,8 @@ bool PeerManagerImpl::SendMessages(CNode* pto)
                             continue;
                         }
                         // Peer told you to not send transactions at that feerate? Don't bother sending it.
-                        if (txinfo.fee < filterrate.GetFee(txinfo.vsize)) {
+                        const auto min_fee = filterrate.GetFeeChecked(txinfo.vsize);
+                        if (!min_fee || txinfo.fee < *min_fee) {
                             continue;
                         }
                         if (tx_relay->m_bloom_filter && !tx_relay->m_bloom_filter->IsRelevantAndUpdate(*txinfo.tx)) continue;

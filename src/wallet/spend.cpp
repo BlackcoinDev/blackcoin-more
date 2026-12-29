@@ -1017,6 +1017,9 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
 
         // Include the fee cost for outputs.
         coin_selection_params.tx_noinputs_size += GetSerializeSizeForRecipient(recipient);
+        if (!MoneyRange(recipient.nAmount) || recipient.nAmount > MAX_MONEY - recipients_sum) {
+            return util::Error{_("Transaction amount out of range")};
+        }
         recipients_sum += recipient.nAmount;
 
         if (recipient.fSubtractFeeFromAmount) {
@@ -1087,8 +1090,17 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     // For creating the change output now, we use the effective feerate.
     // For spending the change output in the future, we use the discard feerate for now.
     // So cost of change = (change output size * effective feerate) + (size of spending change output * discard feerate)
-    coin_selection_params.m_change_fee = std::max(GetMinFee(coin_selection_params.change_output_size, current_time), coin_selection_params.m_effective_feerate.GetFee(coin_selection_params.change_output_size));
-    coin_selection_params.m_cost_of_change = std::max(GetMinFee(coin_selection_params.change_spend_size, current_time), coin_selection_params.m_discard_feerate.GetFee(coin_selection_params.change_spend_size)) + coin_selection_params.m_change_fee;
+    const auto change_output_fee = coin_selection_params.m_effective_feerate.GetFeeChecked(coin_selection_params.change_output_size);
+    const auto change_spend_fee_checked = coin_selection_params.m_discard_feerate.GetFeeChecked(coin_selection_params.change_spend_size);
+    if (!change_output_fee || !change_spend_fee_checked) {
+        return util::Error{_("Transaction fee out of range")};
+    }
+    coin_selection_params.m_change_fee = std::max(GetMinFee(coin_selection_params.change_output_size, current_time), *change_output_fee);
+    const CAmount change_spend_cost = std::max(GetMinFee(coin_selection_params.change_spend_size, current_time), *change_spend_fee_checked);
+    if (change_spend_cost > MAX_MONEY - coin_selection_params.m_change_fee) {
+        return util::Error{_("Transaction fee out of range")};
+    }
+    coin_selection_params.m_cost_of_change = change_spend_cost + coin_selection_params.m_change_fee;
 
     coin_selection_params.m_min_change_target = GenerateChangeTarget(std::floor(recipients_sum / vecSend.size()), coin_selection_params.m_change_fee, rng_fast);
 
@@ -1096,11 +1108,21 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     // 1. at least equal to dust threshold
     // 2. at least 1 sat greater than fees to spend it at m_discard_feerate
     const auto dust = GetDustThreshold(change_prototype_txout, coin_selection_params.m_discard_feerate);
-    const auto change_spend_fee = coin_selection_params.m_discard_feerate.GetFee(coin_selection_params.change_spend_size);
-    coin_selection_params.min_viable_change = std::max(change_spend_fee + 1, dust);
+    if (*change_spend_fee_checked >= MAX_MONEY) {
+        return util::Error{_("Transaction fee out of range")};
+    }
+    coin_selection_params.min_viable_change = std::max(*change_spend_fee_checked + 1, dust);
 
     // Include the fees for things that aren't inputs, excluding the change output
-    const CAmount not_input_fees = std::max(coin_selection_params.m_subtract_fee_outputs ? 0 : GetMinFee(coin_selection_params.tx_noinputs_size, current_time), coin_selection_params.m_effective_feerate.GetFee(coin_selection_params.m_subtract_fee_outputs ? 0 : coin_selection_params.tx_noinputs_size));
+    const uint32_t tx_noinputs_fee_size = coin_selection_params.m_subtract_fee_outputs ? 0 : coin_selection_params.tx_noinputs_size;
+    const auto not_input_fee_checked = coin_selection_params.m_effective_feerate.GetFeeChecked(tx_noinputs_fee_size);
+    if (!not_input_fee_checked) {
+        return util::Error{_("Transaction fee out of range")};
+    }
+    const CAmount not_input_fees = std::max(coin_selection_params.m_subtract_fee_outputs ? 0 : GetMinFee(coin_selection_params.tx_noinputs_size, current_time), *not_input_fee_checked);
+    if (not_input_fees > MAX_MONEY - recipients_sum) {
+        return util::Error{_("Transaction amount out of range")};
+    }
     CAmount selection_target = recipients_sum + not_input_fees;
 
     // This can only happen if feerate is 0, and requested destinations are value of 0 (e.g. OP_RETURN)
@@ -1223,9 +1245,22 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     if (nBytes == -1) {
         return util::Error{_("Missing solving data for estimating transaction size")};
     }
-    CAmount fee_needed = std::max(coin_selection_params.m_effective_feerate.GetFee(nBytes), GetMinFee(nBytes, current_time)) + result.GetTotalBumpFees();
-    const CAmount output_value = CalculateOutputValue(txNew);
-    Assume(recipients_sum + change_amount == output_value);
+    const auto fee_from_rate = coin_selection_params.m_effective_feerate.GetFeeChecked(nBytes);
+    if (!fee_from_rate) {
+        return util::Error{_("Transaction fee out of range")};
+    }
+    const CAmount base_fee_needed = std::max(*fee_from_rate, GetMinFee(nBytes, current_time));
+    const CAmount total_bump_fees = result.GetTotalBumpFees();
+    if (!MoneyRange(total_bump_fees) || total_bump_fees > MAX_MONEY - base_fee_needed) {
+        return util::Error{_("Transaction fee out of range")};
+    }
+    CAmount fee_needed = base_fee_needed + total_bump_fees;
+    const auto output_value_opt = CalculateOutputValue(txNew);
+    if (!output_value_opt) {
+        return util::Error{_("Transaction amount out of range")};
+    }
+    const CAmount output_value = *output_value_opt;
+    Assume(MoneyRange(change_amount) && output_value >= recipients_sum && output_value - recipients_sum == change_amount);
     CAmount current_fee = result.GetSelectedValue() - output_value;
 
     // Sanity check that the fee cannot be negative as that means we have more output value than input value
@@ -1236,8 +1271,16 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     // If there is a change output and we overpay the fees then increase the change to match the fee needed
     if (change_pos && fee_needed < current_fee) {
         auto& change = txNew.vout.at(*change_pos);
-        change.nValue += current_fee - fee_needed;
-        current_fee = result.GetSelectedValue() - CalculateOutputValue(txNew);
+        const CAmount fee_refund = current_fee - fee_needed;
+        if (!MoneyRange(change.nValue) || fee_refund > MAX_MONEY - change.nValue) {
+            return util::Error{_("Transaction amount out of range")};
+        }
+        change.nValue += fee_refund;
+        const auto adjusted_output_value = CalculateOutputValue(txNew);
+        if (!adjusted_output_value) {
+            return util::Error{_("Transaction amount out of range")};
+        }
+        current_fee = result.GetSelectedValue() - *adjusted_output_value;
         if (fee_needed != current_fee) {
             return util::Error{Untranslated(STR_INTERNAL_BUG("Change adjustment: Fee needed != fee paid"))};
         }
@@ -1261,7 +1304,11 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
                 change_pos = std::nullopt;
             }
         }
-        current_fee = result.GetSelectedValue() - CalculateOutputValue(txNew);
+        const auto adjusted_output_value = CalculateOutputValue(txNew);
+        if (!adjusted_output_value) {
+            return util::Error{_("Transaction amount out of range")};
+        }
+        current_fee = result.GetSelectedValue() - *adjusted_output_value;
         if (fee_needed > current_fee) {
             return util::Error{_("The transaction amount is too small to pay the fee")};
         }
@@ -1303,7 +1350,11 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
             }
             ++i;
         }
-        current_fee = result.GetSelectedValue() - CalculateOutputValue(txNew);
+        const auto adjusted_output_value = CalculateOutputValue(txNew);
+        if (!adjusted_output_value) {
+            return util::Error{_("Transaction amount out of range")};
+        }
+        current_fee = result.GetSelectedValue() - *adjusted_output_value;
         if (fee_needed != current_fee) {
             return util::Error{Untranslated(STR_INTERNAL_BUG("SFFO: Fee needed != fee paid"))};
         }

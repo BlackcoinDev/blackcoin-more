@@ -1480,6 +1480,9 @@ RPCHelpMan sendall()
 
             CAmount output_amounts_claimed{0};
             for (const CTxOut& out : rawTx.vout) {
+                if (!MoneyRange(out.nValue) || out.nValue > MAX_MONEY - output_amounts_claimed) {
+                    throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "Assigned more value to outputs than available funds.");
+                }
                 output_amounts_claimed += out.nValue;
             }
 

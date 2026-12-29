@@ -40,6 +40,11 @@ class SendmanyTest(BitcoinTestFramework):
         self.log.info("Test valid mixing of string destinations with numeric indexes in SFFO argument")
         self.def_wallet.sendmany(dummy='', amounts={addr_1: 1, addr_2: 1}, subtractfeefrom=[0, addr_2])
 
+    def test_recipient_sum_overflow(self):
+        self.log.info("Test sendmany rejects recipient totals overflowing MAX_MONEY")
+        amounts = {self.wallet.getnewaddress(): "9999999999.99999999" for _ in range(10)}
+        assert_raises_rpc_error(-6, "Transaction amount out of range", self.wallet.sendmany, dummy='', amounts=amounts)
+
     def run_test(self):
         self.nodes[0].createwallet("activewallet")
         self.wallet = self.nodes[0].get_wallet_rpc("activewallet")
@@ -47,6 +52,7 @@ class SendmanyTest(BitcoinTestFramework):
         self.generate(self.nodes[0], 101)
 
         self.test_sffo_repeated_address()
+        self.test_recipient_sum_overflow()
 
 
 if __name__ == '__main__':

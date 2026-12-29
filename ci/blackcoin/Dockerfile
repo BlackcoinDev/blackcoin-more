@@ -1,11 +1,12 @@
 # Blackcoin More CI Docker image (Debian 12 / bookworm, Python 3.11)
 #
-# Supports five modes via ci/blackcoin/run-tests.sh:
+# Supports six modes via ci/blackcoin/run-tests.sh:
 #   - native       (system libs, WITH_BDB=OFF, SQLite, unit + functional + install + check-security)
 #   - no-wallet    (system libs, ENABLE_WALLET=OFF compile check)
 #   - gui          (system libs + Qt5, WITH_BDB=OFF, SQLite, blackmore-qt + test_blackmore-qt)
 #   - depends-bdb  (depends/ with BDB 6.2.38, unit + full 21/21 functional + wallet_migration + check-security)
 #   - fuzz         (Clang 16 + libFuzzer + ASan/UBSan smoke run over core fuzz targets)
+#   - asan-ubsan   (Clang 16 + ASan/LSan/UBSan + DEBUG_LOCKORDER over unit + selected functional tests)
 #
 # Local usage:
 #   docker build -t blackmore-ci -f ci/blackcoin/Dockerfile ci/blackcoin
@@ -14,6 +15,7 @@
 #   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src blackmore-ci ./ci/blackcoin/run-tests.sh gui
 #   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src blackmore-ci ./ci/blackcoin/run-tests.sh depends-bdb
 #   docker run --rm --cap-add=SYS_PTRACE -e HOME=/tmp -v "$PWD:/src:ro" -w /src blackmore-ci ./ci/blackcoin/run-tests.sh fuzz
+#   docker run --rm --cap-add=SYS_PTRACE -e HOME=/tmp -v "$PWD:/src:ro" -w /src blackmore-ci ./ci/blackcoin/run-tests.sh asan-ubsan
 
 FROM debian:12-slim
 

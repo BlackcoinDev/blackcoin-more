@@ -2,7 +2,7 @@
 # Shared Blackcoin More CI test runner (used by GitHub Actions and local Docker runs).
 #
 # Usage:
-#   ./ci/blackcoin/run-tests.sh <native|no-wallet|gui|depends-bdb|fuzz>
+#   ./ci/blackcoin/run-tests.sh <native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan>
 #
 # Optional environment variables:
 #   JOBS          Parallelism (default: nproc)
@@ -15,7 +15,7 @@ set -euo pipefail
 
 MODE="${1:-}"
 if [ -z "$MODE" ]; then
-  echo "Usage: $0 <native|no-wallet|gui|depends-bdb|fuzz>" >&2
+  echo "Usage: $0 <native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan>" >&2
   exit 2
 fi
 
@@ -102,6 +102,35 @@ FUNCTIONAL_TESTS_BDB=(
   "rpc_rawtransaction.py --legacy-wallet"
   "wallet_migration.py"
 )
+
+# 7 representative functional tests for ASan/LSan/UBSan runs.
+FUNCTIONAL_TESTS_ASAN=(
+  "feature_utxo_set_hash.py"
+  "feature_block.py"
+  "feature_coinstatsindex.py"
+  "mining_basic.py"
+  "wallet_descriptor.py --descriptors"
+  "wallet_taproot.py --descriptors"
+  "rpc_psbt.py --descriptors"
+)
+
+setup_sanitizer_env() {
+  SYMBOLIZER="${LLVM_SYMBOLIZER_PATH:-$(command -v llvm-symbolizer-16 || command -v llvm-symbolizer || true)}"
+  UBSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/ubsan:print_stacktrace=1:halt_on_error=1:report_error_type=1"
+  ASAN_OPTS="detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1"
+  LSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/lsan"
+  SYMBOLIZER_ENV=()
+  if [ -n "$SYMBOLIZER" ]; then
+    echo "==> Using LLVM symbolizer: ${SYMBOLIZER}"
+    SYMBOLIZER_ENV=(
+      "UBSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
+      "ASAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
+      "MSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
+    )
+  else
+    echo "WARNING: llvm-symbolizer not found; sanitizer stack traces will be unsymbolized" >&2
+  fi
+}
 
 # 15 high-value Blackcoin fuzz targets.
 FUZZ_TARGETS=(
@@ -245,21 +274,7 @@ case "$MODE" in
 
     cmake --build "$BUILD_DIR" -j "$JOBS" --target fuzz
 
-    SYMBOLIZER="${LLVM_SYMBOLIZER_PATH:-$(command -v llvm-symbolizer-16 || command -v llvm-symbolizer || true)}"
-    UBSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/ubsan:print_stacktrace=1:halt_on_error=1:report_error_type=1"
-    ASAN_OPTS="detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1"
-    LSAN_OPTS="suppressions=${REPO_ROOT}/test/sanitizer_suppressions/lsan"
-    SYMBOLIZER_ENV=()
-    if [ -n "$SYMBOLIZER" ]; then
-      echo "==> Using LLVM symbolizer: ${SYMBOLIZER}"
-      SYMBOLIZER_ENV=(
-        "UBSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
-        "ASAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
-        "MSAN_SYMBOLIZER_PATH=${SYMBOLIZER}"
-      )
-    else
-      echo "WARNING: llvm-symbolizer not found; sanitizer stack traces will be unsymbolized" >&2
-    fi
+    setup_sanitizer_env
 
     CORPUS_ROOT="${BUILD_DIR}/fuzz-corpus"
     for target in "${FUZZ_TARGETS[@]}"; do
@@ -320,8 +335,53 @@ case "$MODE" in
     QT_QPA_PLATFORM=offscreen "${BUILD_DIR}/bin/test_blackmore-qt"
     ;;
 
+  asan-ubsan)
+    echo "==> [asan-ubsan] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
+    cmake -S . -B "$BUILD_DIR" -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DCMAKE_C_COMPILER=clang-16 \
+      -DCMAKE_CXX_COMPILER=clang++-16 \
+      -DSANITIZERS=address,undefined \
+      -DAPPEND_CPPFLAGS=-DDEBUG_LOCKORDER \
+      -DENABLE_WALLET=ON \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=ON \
+      -DWITH_ZMQ=OFF \
+      -DBUILD_GUI=OFF \
+      -DBUILD_TESTS=ON \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DENABLE_HARDENING=ON \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+
+    cmake --build "$BUILD_DIR" -j "$JOBS"
+    setup_sanitizer_env
+
+    export UBSAN_OPTIONS="${UBSAN_OPTS}"
+    export ASAN_OPTIONS="${ASAN_OPTS}"
+    export LSAN_OPTIONS="${LSAN_OPTS}"
+    if [ -n "$SYMBOLIZER" ]; then
+      export UBSAN_SYMBOLIZER_PATH="${SYMBOLIZER}"
+      export ASAN_SYMBOLIZER_PATH="${SYMBOLIZER}"
+      export MSAN_SYMBOLIZER_PATH="${SYMBOLIZER}"
+    fi
+
+    run_unit_tests
+
+    echo "==> Running ${#FUNCTIONAL_TESTS_ASAN[@]} functional tests under ASan/LSan/UBSan"
+    "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
+      -j "$JOBS" \
+      --timeout-factor=4 \
+      --tmpdirprefix "/tmp/blackmore-func-asan" \
+      --failfast \
+      --combinedlogslen=4000 \
+      "${FUNCTIONAL_TESTS_ASAN[@]}"
+    ;;
+
   *)
-    echo "ERROR: Unknown mode '${MODE}'. Expected: native | no-wallet | gui | depends-bdb | fuzz" >&2
+    echo "ERROR: Unknown mode '${MODE}'. Expected: native | no-wallet | gui | depends-bdb | fuzz | asan-ubsan" >&2
     exit 2
     ;;
 esac

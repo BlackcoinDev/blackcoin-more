@@ -7,6 +7,8 @@
 #include <consensus/consensus.h>
 #include <logging.h>
 #include <random.h>
+#include <util/check.h>
+#include <util/overflow.h>
 #include <util/trace.h>
 
 TRACEPOINT_SEMAPHORE(utxocache, add);
@@ -303,8 +305,15 @@ CAmount CCoinsViewCache::GetValueIn(const CTransaction& tx) const
         return 0;
 
     CAmount nResult = 0;
-    for (unsigned int i = 0; i < tx.vin.size(); i++)
-        nResult += AccessCoin(tx.vin[i].prevout).out.nValue;
+    for (unsigned int i = 0; i < tx.vin.size(); i++) {
+        const CAmount val{AccessCoin(tx.vin[i].prevout).out.nValue};
+        // Consensus path: callers (ConnectBlock) validate via CheckTxInputs() first;
+        // fail loudly rather than wrap or saturate if an out-of-range value reaches here.
+        Assert(MoneyRange(val));
+        const std::optional<CAmount> next{CheckedAdd(nResult, val)};
+        Assert(next.has_value() && MoneyRange(*next));
+        nResult = *next;
+    }
 
     return nResult;
 }

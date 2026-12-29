@@ -13,6 +13,7 @@
 #include <txmempool.h>
 #include <uint256.h>
 #include <util/check.h>
+#include <util/overflow.h>
 
 #include <algorithm>
 #include <numeric>
@@ -205,7 +206,9 @@ void MiniMiner::DeleteAncestorPackage(const std::set<MockEntryMap::iterator, Ite
     for (auto& anc : ancestors) {
         Assume(m_in_block.count(anc->first) == 0);
         m_in_block.insert(anc->first);
-        m_total_fees += anc->second.GetModifiedFee();
+        if (m_total_fees.has_value()) {
+            m_total_fees = CheckedAdd(*m_total_fees, anc->second.GetModifiedFee());
+        }
         m_total_vsize += anc->second.GetTxSize();
         auto it = m_descendant_set_by_txid.find(anc->first);
         // Each entry’s descendant set includes itself
@@ -295,7 +298,7 @@ void MiniMiner::BuildMockTemplate(std::optional<CFeeRate> target_feerate)
     if (!target_feerate.has_value()) {
         Assume(m_in_block.size() == num_txns);
     } else {
-        Assume(m_in_block.empty() || m_total_fees >= target_feerate->GetFee(m_total_vsize));
+        Assume(m_in_block.empty() || !m_total_fees.has_value() || *m_total_fees >= target_feerate->GetFee(m_total_vsize));
     }
     Assume(m_in_block.empty() || sequence_num > 0);
     Assume(m_in_block.size() == m_inclusion_order.size());

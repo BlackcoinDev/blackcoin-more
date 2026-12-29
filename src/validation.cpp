@@ -57,6 +57,7 @@
 #include <util/fs_helpers.h>
 #include <util/hasher.h>
 #include <util/moneystr.h>
+#include <util/overflow.h>
 #include <util/signalinterrupt.h>
 #include <util/strencodings.h>
 #include <util/string.h>
@@ -1330,8 +1331,16 @@ PackageMempoolAcceptResult MemPoolAccept::AcceptMultipleTransactions(const std::
     // the feerates of individuals and subsets.
     m_subpackage.m_total_vsize = std::accumulate(workspaces.cbegin(), workspaces.cend(), int64_t{0},
         [](int64_t sum, auto& ws) { return sum + ws.m_vsize; });
-    m_subpackage.m_total_modified_fees = std::accumulate(workspaces.cbegin(), workspaces.cend(), CAmount{0},
-        [](CAmount sum, auto& ws) { return sum + ws.m_modified_fees; });
+    CAmount total_modified_fees{0};
+    for (const Workspace& ws : workspaces) {
+        const std::optional<CAmount> next{CheckedAdd(total_modified_fees, ws.m_modified_fees)};
+        if (!next) {
+            package_state.Invalid(PackageValidationResult::PCKG_POLICY, "package-fee-out-of-range");
+            return PackageMempoolAcceptResult(package_state, std::move(results));
+        }
+        total_modified_fees = *next;
+    }
+    m_subpackage.m_total_modified_fees = total_modified_fees;
     const CFeeRate package_feerate(m_subpackage.m_total_modified_fees, m_subpackage.m_total_vsize);
     std::vector<Wtxid> all_package_wtxids;
     all_package_wtxids.reserve(workspaces.size());

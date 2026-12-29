@@ -18,7 +18,7 @@ TIME = datetime(2028, 12, 1)
 BLOCK_INTERVAL = timedelta(seconds=64)
 
 # The number of headers corresponding to the minchainwork parameter. [headers]
-MINCHAINWORK_HEADERS = 6132000
+MINCHAINWORK_HEADERS = 6165000
 
 # Combined processing bandwidth from all attackers to one victim. [bit/s]
 # 6 Gbit/s is approximately the speed at which a single thread of a Ryzen 5950X CPU thread can hash

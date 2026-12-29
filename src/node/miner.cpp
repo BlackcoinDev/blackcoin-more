@@ -612,6 +612,7 @@ void IncrementExtraNonce(CBlock* pblock, const CBlockIndex* pindexPrev, unsigned
     pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
 }
 
+#ifdef ENABLE_WALLET
 // Peercoin/Blackcoin
 static bool ProcessBlockFound(const CBlock* pblock, ChainstateManager& chainman)
 {
@@ -642,7 +643,6 @@ static bool ProcessBlockFound(const CBlock* pblock, ChainstateManager& chainman)
     return true;
 }
 
-#ifdef ENABLE_WALLET
 // Wake-on-block: condition variable replaces naive UninterruptibleSleep polling.
 // New block arrivals (updatedBlockTip callback) signal cv_new_block to wake
 // the staker instantly, eliminating ~0.9s average wasted sleep per block.

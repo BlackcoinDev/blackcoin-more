@@ -23,6 +23,7 @@ class ReceivedByTest(BitcoinTestFramework):
         self.num_nodes = 2
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
+        self.extra_args = [['-staking=0'], ['-staking=0']]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()

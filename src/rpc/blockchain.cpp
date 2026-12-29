@@ -1894,8 +1894,8 @@ static RPCHelpMan getblockstats()
 
     CAmount maxfee = 0;
     CAmount maxfeerate = 0;
-    CAmount minfee = MAX_MONEY;
-    CAmount minfeerate = MAX_MONEY;
+    std::optional<CAmount> minfee;
+    std::optional<CAmount> minfeerate;
     CAmount total_out = 0;
     CAmount totalfee = 0;
     int64_t inputs = 0;
@@ -2009,7 +2009,7 @@ static RPCHelpMan getblockstats()
                 fee_array.push_back(txfee);
             }
             maxfee = std::max(maxfee, txfee);
-            minfee = std::min(minfee, txfee);
+            minfee = minfee ? std::min(*minfee, txfee) : txfee;
             const auto next_total_fee{CheckedAdd(totalfee, txfee)};
             if (!next_total_fee) {
                 throw JSONRPCError(RPC_MISC_ERROR, "Block total fee overflow");
@@ -2022,7 +2022,7 @@ static RPCHelpMan getblockstats()
                 ? static_cast<CAmount>((arith_uint256{static_cast<uint64_t>(txfee)} * WITNESS_SCALE_FACTOR / static_cast<uint64_t>(weight)).GetLow64())
                 : 0;
             maxfeerate = std::max(maxfeerate, feerate);
-            minfeerate = std::min(minfeerate, feerate);
+            minfeerate = minfeerate ? std::min(*minfeerate, feerate) : feerate;
         }
     }
 
@@ -2045,8 +2045,8 @@ static RPCHelpMan getblockstats()
     ret_all.pushKV("medianfee", CalculateTruncatedMedian(fee_array));
     ret_all.pushKV("mediantime", pindex.GetMedianTimePast());
     ret_all.pushKV("mediantxsize", CalculateTruncatedMedian(txsize_array));
-    ret_all.pushKV("minfee", (minfee == MAX_MONEY) ? 0 : minfee);
-    ret_all.pushKV("minfeerate", (minfeerate == MAX_MONEY) ? 0 : minfeerate);
+    ret_all.pushKV("minfee", minfee.value_or(0));
+    ret_all.pushKV("minfeerate", minfeerate.value_or(0));
     ret_all.pushKV("mintxsize", mintxsize == MAX_BLOCK_SERIALIZED_SIZE ? 0 : mintxsize);
     ret_all.pushKV("outs", outputs);
     ret_all.pushKV("subsidy", GetBlockSubsidy(pindex.nHeight, chainman.GetParams().GetConsensus(), block.IsProofOfStake()));

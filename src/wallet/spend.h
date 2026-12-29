@@ -68,10 +68,10 @@ private:
 struct CoinFilterParams {
     // Outputs below the minimum amount will not get selected
     CAmount min_amount{1};
-    // Outputs above the maximum amount will not get selected
-    CAmount max_amount{MAX_MONEY};
-    // Return outputs until the minimum sum amount is covered
-    CAmount min_sum_amount{MAX_MONEY};
+    // Outputs above the maximum amount will not get selected (nullopt = unbounded)
+    std::optional<CAmount> max_amount;
+    // Return outputs until the minimum sum amount is covered (nullopt = unbounded)
+    std::optional<CAmount> min_sum_amount;
     // Maximum number of outputs that can be returned
     uint64_t max_count{0};
     // By default, return only spendable outputs

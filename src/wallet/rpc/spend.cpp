@@ -1141,15 +1141,16 @@ RPCHelpMan signrawtransactionwithwallet()
     }
     pwallet->chain().findCoins(coins);
 
+    std::set<COutPoint> missing_amounts;
     // Parse the prevtxs array
-    ParsePrevouts(request.params[1], nullptr, coins);
+    ParsePrevouts(request.params[1], nullptr, coins, &missing_amounts);
 
     int nHashType = ParseSighashString(request.params[2]);
 
     // Script verification errors
     std::map<int, bilingual_str> input_errors;
 
-    bool complete = pwallet->SignTransaction(mtx, coins, nHashType, input_errors);
+    bool complete = pwallet->SignTransaction(mtx, coins, nHashType, input_errors, missing_amounts);
     UniValue result(UniValue::VOBJ);
     SignTransactionResultToJSON(mtx, complete, coins, input_errors, result);
     return result;

@@ -469,7 +469,7 @@ CoinsResult AvailableCoins(const CWallet& wallet,
             const CTxOut& output = wtx.tx->vout[i];
             const COutPoint outpoint(Txid::FromUint256(txid), i);
 
-            if (output.nValue < params.min_amount || output.nValue > params.max_amount)
+            if (output.nValue < params.min_amount || (params.max_amount && output.nValue > *params.max_amount))
                 continue;
 
             // Skip manually selected coins (the caller can fetch them directly)
@@ -525,8 +525,8 @@ CoinsResult AvailableCoins(const CWallet& wallet,
             outpoints.push_back(outpoint);
 
             // Checks the sum amount of all UTXO's.
-            if (params.min_sum_amount != MAX_MONEY) {
-                if (result.GetTotalAmount() >= params.min_sum_amount) {
+            if (params.min_sum_amount) {
+                if (result.GetTotalAmount() >= *params.min_sum_amount) {
                     return result;
                 }
             }

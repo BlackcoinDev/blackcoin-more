@@ -1448,5 +1448,82 @@ BOOST_FIXTURE_TEST_CASE(migrate_legacy_watchonly_unknown_witness_script, Testing
     }
 }
 
+BOOST_AUTO_TEST_CASE(sign_transaction_missing_amount_sentinel)
+{
+    const CKey key = GenerateRandomKey();
+    const WitnessV0KeyHash wpkh(key.GetPubKey().GetID());
+    const CScript script_pubkey = GetScriptForDestination(wpkh);
+    FillableSigningProvider keystore;
+    keystore.AddKey(key);
+
+    const COutPoint prevout(Txid::FromUint256(uint256::ONE), 0);
+    auto make_tx = [&]() {
+        CMutableTransaction mtx;
+        mtx.vin.emplace_back(prevout);
+        mtx.vout.emplace_back(1 * COIN, script_pubkey);
+        return mtx;
+    };
+
+    // Explicit MAX_MONEY amount must sign cleanly (no longer collides with missing-amount sentinel).
+    {
+        CMutableTransaction mtx = make_tx();
+        std::map<COutPoint, Coin> coins;
+        coins[prevout].out = CTxOut(MAX_MONEY, script_pubkey);
+        coins[prevout].nHeight = 1;
+        std::map<int, bilingual_str> input_errors;
+        BOOST_CHECK(SignTransaction(mtx, &keystore, coins, SIGHASH_ALL, input_errors));
+        BOOST_CHECK(input_errors.empty());
+    }
+
+    // Explicit 0 amount must also sign cleanly when not listed in missing_amounts.
+    {
+        CMutableTransaction mtx = make_tx();
+        std::map<COutPoint, Coin> coins;
+        coins[prevout].out = CTxOut(0, script_pubkey);
+        coins[prevout].nHeight = 1;
+        std::map<int, bilingual_str> input_errors;
+        BOOST_CHECK(SignTransaction(mtx, &keystore, coins, SIGHASH_ALL, input_errors));
+        BOOST_CHECK(input_errors.empty());
+    }
+
+    // Placeholder 0 amount WITH prevout in missing_amounts must report "Missing amount".
+    {
+        CMutableTransaction mtx = make_tx();
+        std::map<COutPoint, Coin> coins;
+        coins[prevout].out = CTxOut(0, script_pubkey);
+        coins[prevout].nHeight = 1;
+        std::map<int, bilingual_str> input_errors;
+        const std::set<COutPoint> missing_amounts{prevout};
+        BOOST_CHECK(!SignTransaction(mtx, &keystore, coins, SIGHASH_ALL, input_errors, missing_amounts));
+        BOOST_REQUIRE_EQUAL(input_errors.count(0), 1U);
+        BOOST_CHECK_EQUAL(input_errors.at(0).original, "Missing amount");
+    }
+}
+
+BOOST_FIXTURE_TEST_CASE(coin_filter_params_optional_sentinels, TestChain100Setup)
+{
+    auto wallet = CreateSyncedWallet(*m_node.chain, WITH_LOCK(Assert(m_node.chainman)->GetMutex(), return m_node.chainman->ActiveChain()), coinbaseKey);
+    LOCK(wallet->cs_wallet);
+
+    // max_amount = 0 must exclude positive-value UTXOs (optional is engaged even at 0).
+    CoinFilterParams max_zero;
+    max_zero.min_amount = 0;
+    max_zero.max_amount = 0;
+    BOOST_CHECK_EQUAL(AvailableCoins(*wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, max_zero).Size(), 0U);
+
+    // Default (nullopt) max_amount and min_sum_amount must be unbounded and return wallet UTXOs.
+    CoinFilterParams unbounded;
+    BOOST_CHECK(!unbounded.max_amount.has_value());
+    BOOST_CHECK(!unbounded.min_sum_amount.has_value());
+    const auto all_coins = AvailableCoins(*wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, unbounded);
+    BOOST_CHECK_GT(all_coins.Size(), 0U);
+
+    // Explicit min_sum_amount = MAX_MONEY must remain engaged (not treated as unset) and scan all UTXOs.
+    CoinFilterParams sum_max;
+    sum_max.min_sum_amount = MAX_MONEY;
+    const auto sum_max_coins = AvailableCoins(*wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, sum_max);
+    BOOST_CHECK_EQUAL(sum_max_coins.Size(), all_coins.Size());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 } // namespace wallet

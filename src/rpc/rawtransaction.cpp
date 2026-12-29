@@ -793,11 +793,12 @@ static RPCHelpMan signrawtransactionwithkey()
     NodeContext& node = EnsureAnyNodeContext(request.context);
     FindCoins(node, coins);
 
+    std::set<COutPoint> missing_amounts;
     // Parse the prevtxs array
-    ParsePrevouts(request.params[2], &keystore, coins);
+    ParsePrevouts(request.params[2], &keystore, coins, &missing_amounts);
 
     UniValue result(UniValue::VOBJ);
-    SignTransaction(mtx, &keystore, coins, request.params[3], result);
+    SignTransaction(mtx, &keystore, coins, request.params[3], result, missing_amounts);
     return result;
 },
     };

@@ -199,7 +199,7 @@ void AvailableCoinsForStaking(const CWallet& wallet,
             if (output.nValue < wallet.m_min_staking_amount)
                 continue;
 
-            if (output.nValue < params.min_amount || output.nValue > params.max_amount)
+            if (output.nValue < params.min_amount || (params.max_amount && output.nValue > *params.max_amount))
                 continue;
 
             if (wallet.IsLockedCoin(outpoint) && params.skip_locked)
@@ -238,8 +238,8 @@ void AvailableCoinsForStaking(const CWallet& wallet,
             // Cache total amount as we go
             nTotal = SaturatingAdd(nTotal, output.nValue);
             // Checks the sum amount of all UTXO's.
-            if (params.min_sum_amount != MAX_MONEY) {
-                if (nTotal >= params.min_sum_amount) {
+            if (params.min_sum_amount) {
+                if (nTotal >= *params.min_sum_amount) {
                     return;
                 }
             }

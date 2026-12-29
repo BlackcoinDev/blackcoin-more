@@ -57,6 +57,27 @@ jobs:
         run: |
           ruby -ryaml -e 'Dir[".github/workflows/*.yml"].sort.each { |f| YAML.load_file(f); puts "OK #{f}" }'
 
+      - name: Run Blackcoin-compatible test/lint checks
+        run: |
+          # Upstream test/lint scripts that pass cleanly on Blackcoin More.
+          # Skipped for now due to intentional Blackcoin divergences or extra deps:
+          #   lint-include-guards.py (BLACKCOIN_* guards),
+          #   lint-circular-dependencies.py (PoS/staking cycles),
+          #   check-doc.py (-incrementalrelayfee/-prune/-fastprune),
+          #   lint-tests.py (blk_v2_transaction_tests suite name),
+          #   lint-files.py / lint-python-utf8-encoding.py (agent/ files & contrib perms),
+          #   lint-shell.py (SC2336 in contrib/guix & SC1091 in ci/test),
+          #   lint-python.py / vulture / codespell / ruff (optional deps).
+          python3 test/lint/lint-includes.py
+          python3 test/lint/lint-locale-dependence.py
+          python3 test/lint/lint-qt-translation.py
+          python3 test/lint/lint-shell-locale.py
+          python3 test/lint/lint-submodule.py
+          ! git grep -n "std::filesystem" -- ./src/ ':(exclude)src/util/fs.h'
+          ! git grep -nE '\<(A|a)ss(ume|ert)\(' -- src/rpc/ 'src/wallet/rpc*' ':(exclude)src/rpc/server.cpp'
+          ! git grep -nE 'BOOST_ASSERT\(' -- '*.cpp' '*.h'
+          test -z "$(git ls-files -- 'doc/release-notes/' ':(exclude)doc/release-notes/*.*.md')"
+
       - name: Check for regressions in cleaned-up leftovers
         run: |
           ! git grep -n 'CheckProofOfWork.*GetHash' -- src/
@@ -349,12 +370,51 @@ jobs:
             blackmore-ci:local \
             ./ci/blackcoin/run-tests.sh asan-ubsan
 
+  macos-native:
+    name: macOS 15 ARM64 Native (SQLite + Cocoa Qt + Security)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install Homebrew dependencies
+        run: |
+          brew update
+          brew install boost ccache cmake libevent ninja pkgconf python@3.11 qrencode qt@5 sqlite zeromq
+
+      - name: Set up Python 3.11 venv with lief 0.13.2
+        run: |
+          "$(brew --prefix python@3.11)/bin/python3.11" -m venv "$RUNNER_TEMP/ci-venv"
+          "$RUNNER_TEMP/ci-venv/bin/pip" install --no-cache-dir lief==0.13.2
+          "$RUNNER_TEMP/ci-venv/bin/python" -c "import lief; assert lief.__version__.startswith('0.13.2'), lief.__version__"
+
+      - name: ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: ci-ccache-macos-native-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ci-ccache-macos-native-${{ hashFiles('CMakeLists.txt') }}-
+            ci-ccache-macos-native-
+
+      - name: Run native macOS ARM64 SQLite, Cocoa Qt, security, and functional tests
+        run: |
+          mkdir -p .ccache
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          export CCACHE_MAXSIZE=1G
+          export CI_PYTHON="$RUNNER_TEMP/ci-venv/bin/python"
+          export BUILD_DIR="$RUNNER_TEMP/blackmore-ci-macos-native"
+          export CMAKE_PREFIX_PATH="$(brew --prefix qt@5)"
+          export JOBS="$(sysctl -n hw.ncpu)"
+          ./ci/blackcoin/run-tests.sh macos-native
+
   tsan:
-    name: TSan (Unit + Concurrency Functional)
+    name: TSan (Unit + Full SQLite Functional)
     # Scheduled weekly or run manually first until any pre-existing races/suppressions are triaged
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_tsan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -380,14 +440,17 @@ jobs:
             ci-ccache-tsan-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-
             ci-ccache-tsan-
 
-      - name: Run unit and concurrency functional tests under TSan in Docker
+      - name: Lower host vm.mmap_rnd_bits for Clang 16 TSan
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Run unit and full SQLite functional tests under TSan in Docker
         run: |
           mkdir -p .ccache
-          # Run as root with SYS_PTRACE and seccomp=unconfined so setarch -R can
-          # disable ASLR for Clang 16 TSan; mount /src read-only.
+          # Run as root so --cap-add=SYS_PTRACE remains effective for TSan;
+          # host vm.mmap_rnd_bits=28 avoids seccomp=unconfined / setarch -R.
           docker run --rm \
             --cap-add=SYS_PTRACE \
-            --security-opt seccomp=unconfined \
             -e HOME=/tmp \
             -e CCACHE_DIR=/ccache \
             -e CCACHE_MAXSIZE=1G \

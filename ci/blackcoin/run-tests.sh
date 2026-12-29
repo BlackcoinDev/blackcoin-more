@@ -2,27 +2,30 @@
 # Shared Blackcoin More CI test runner (used by GitHub Actions and local Docker runs).
 #
 # Usage:
-#   ./ci/blackcoin/run-tests.sh <native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan|tsan>
+#   ./ci/blackcoin/run-tests.sh <native|macos-native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan|tsan>
 #
 # Optional environment variables:
-#   JOBS          Parallelism (default: nproc)
-#   BUILD_DIR     Out-of-source CMake build dir (default: /tmp/blackmore-ci-<mode>)
-#   CI_PYTHON     Python interpreter with lief installed (default: /opt/ci-venv/bin/python)
-#   HOST          depends/ host triplet override for depends-bdb (default: ./depends/config.guess)
-#   FUZZ_SECONDS  Seconds per fuzz target in fuzz mode (default: 10)
+#   JOBS              Parallelism (default: nproc / hw.ncpu)
+#   BUILD_DIR         Out-of-source CMake build dir (default: /tmp/blackmore-ci-<mode>)
+#   CI_PYTHON         Python interpreter with lief installed (default: /opt/ci-venv/bin/python)
+#   CMAKE_PREFIX_PATH Extra CMake prefix path (e.g., Homebrew qt@5 on macOS)
+#   HOST              depends/ host triplet override for depends-bdb (default: ./depends/config.guess)
+#   FUZZ_SECONDS      Seconds per fuzz target in fuzz mode (default: 10)
+
+export LC_ALL=C.UTF-8
 
 set -euo pipefail
 
 MODE="${1:-}"
 if [ -z "$MODE" ]; then
-  echo "Usage: $0 <native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan|tsan>" >&2
+  echo "Usage: $0 <native|macos-native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan|tsan>" >&2
   exit 2
 fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$REPO_ROOT"
 
-JOBS="${JOBS:-$(nproc)}"
+JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}"
 BUILD_DIR="${BUILD_DIR:-/tmp/blackmore-ci-${MODE}}"
 CI_PYTHON="${CI_PYTHON:-/opt/ci-venv/bin/python}"
 FUZZ_SECONDS="${FUZZ_SECONDS:-10}"
@@ -82,34 +85,41 @@ UNIT_SUITES_BDB=(
   walletdb_tests
 )
 
-# 23 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
+# 30 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
 FUNCTIONAL_TESTS_SQLITE=(
   "feature_block.py"
   "feature_coinstatsindex.py"
+  "feature_nulldummy.py"
   "feature_segwit.py --descriptors --v1transport"
   "feature_segwit.py --descriptors --v2transport"
   "feature_taproot.py"
   "feature_taproot_activation.py"
   "feature_utxo_set_hash.py"
   "mining_basic.py"
+  "p2p_addr_relay.py"
   "p2p_feefilter.py"
   "p2p_invalid_block.py --v1transport"
   "p2p_invalid_block.py --v2transport"
   "rpc_blockchain.py --v1transport"
   "rpc_blockchain.py --v2transport"
+  "rpc_createmultisig.py"
   "rpc_psbt.py --descriptors"
+  "rpc_signrawtransactionwithkey.py"
   "tool_utxo_to_sqlite.py"
   "wallet_create_tx.py --descriptors"
   "wallet_descriptor.py --descriptors"
   "wallet_listreceivedby.py --descriptors"
   "wallet_sendmany.py --descriptors"
+  "wallet_signrawtransactionwithwallet.py --descriptors"
   "wallet_taproot.py --descriptors"
+  "rpc_net.py --v1transport"
+  "rpc_net.py --v2transport"
   "rpc_orphans.py"
   "rpc_getdescriptoractivity.py"
   "p2p_seednode.py"
 )
 
-# 6 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (29 total with WITH_BDB=ON).
+# 7 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (37 total with WITH_BDB=ON).
 FUNCTIONAL_TESTS_BDB=(
   "feature_segwit.py --legacy-wallet"
   "rpc_psbt.py --legacy-wallet"
@@ -117,18 +127,10 @@ FUNCTIONAL_TESTS_BDB=(
   "wallet_create_tx.py --legacy-wallet"
   "wallet_migration.py"
   "wallet_sendmany.py --legacy-wallet"
+  "wallet_signrawtransactionwithwallet.py --legacy-wallet"
 )
 
-# 7 concurrency-focused functional tests for ThreadSanitizer runs.
-FUNCTIONAL_TESTS_TSAN=(
-  "feature_block.py"
-  "feature_taproot_activation.py"
-  "mining_basic.py"
-  "p2p_feefilter.py"
-  "p2p_invalid_block.py --v2transport"
-  "rpc_psbt.py --descriptors"
-  "wallet_create_tx.py --descriptors"
-)
+# Note: tsan now runs all FUNCTIONAL_TESTS_SQLITE tests.
 
 setup_sanitizer_env() {
   SYMBOLIZER="${LLVM_SYMBOLIZER_PATH:-$(command -v llvm-symbolizer-16 || command -v llvm-symbolizer || true)}"
@@ -239,6 +241,56 @@ case "$MODE" in
     "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
       -j "$JOBS" \
       --tmpdirprefix "/tmp/blackmore-func-native" \
+      --failfast \
+      --combinedlogslen=4000 \
+      "${FUNCTIONAL_TESTS_SQLITE[@]}"
+    ;;
+
+  macos-native)
+    echo "==> [macos-native] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
+    CMAKE_EXTRA=()
+    if [ -n "${CMAKE_PREFIX_PATH:-}" ]; then
+      CMAKE_EXTRA+=("-DCMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}")
+    fi
+    cmake -S . -B "$BUILD_DIR" -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=ON \
+      -DWITH_ZMQ=ON \
+      -DBUILD_GUI=ON \
+      -DBUILD_GUI_TESTS=ON \
+      -DBUILD_TESTS=ON \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DENABLE_HARDENING=ON \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      -DENABLE_SSE2=OFF \
+      "${CMAKE_EXTRA[@]}"
+
+    cmake --build "$BUILD_DIR" -j "$JOBS"
+    run_unit_tests
+
+    echo "==> Running Qt GUI unit tests on Cocoa (test_blackmore-qt)"
+    QT_QPA_PLATFORM=cocoa "${BUILD_DIR}/bin/test_blackmore-qt"
+
+    echo "==> Running macOS binary security checks (security-check.py)"
+    "$CI_PYTHON" "${REPO_ROOT}/contrib/devtools/security-check.py" \
+      "${BUILD_DIR}/bin/blackmored" \
+      "${BUILD_DIR}/bin/blackmore-cli" \
+      "${BUILD_DIR}/bin/blackmore-tx" \
+      "${BUILD_DIR}/bin/blackmore-util" \
+      "${BUILD_DIR}/bin/blackmore-wallet" \
+      "${BUILD_DIR}/bin/blackmore-qt" \
+      "${BUILD_DIR}/bin/test_blackmore" \
+      "${BUILD_DIR}/bin/test_blackmore-qt"
+
+    verify_install
+
+    echo "==> Running ${#FUNCTIONAL_TESTS_SQLITE[@]} SQLite/descriptor functional tests"
+    "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
+      -j "$JOBS" \
+      --tmpdirprefix "/tmp/blackmore-func-macos-native" \
       --failfast \
       --combinedlogslen=4000 \
       "${FUNCTIONAL_TESTS_SQLITE[@]}"
@@ -431,29 +483,25 @@ case "$MODE" in
       export TSAN_SYMBOLIZER_PATH="${SYMBOLIZER}"
     fi
 
-    # Disable ASLR on Linux kernels where high-entropy mappings trigger
-    # Clang 16 TSan "unexpected memory mapping" aborts.
-    TSAN_WRAPPER=()
-    if command -v setarch >/dev/null 2>&1; then
-      TSAN_WRAPPER=(setarch "$ARCH" -R)
-    fi
-
+    # Host kernel parameter vm.mmap_rnd_bits=28 (set on the CI runner before
+    # launching Docker) avoids Clang 16 TSan "unexpected memory mapping" aborts
+    # without needing seccomp=unconfined or setarch -R.
     suites_csv="$(IFS=,; echo "${UNIT_SUITES[*]}")"
     echo "==> Running ${#UNIT_SUITES[@]} core C++ unit test suites under TSan"
-    "${TSAN_WRAPPER[@]}" "${BUILD_DIR}/bin/test_blackmore" --run_test="${suites_csv}"
+    "${BUILD_DIR}/bin/test_blackmore" --run_test="${suites_csv}"
 
-    echo "==> Running ${#FUNCTIONAL_TESTS_TSAN[@]} functional tests under TSan"
-    "${TSAN_WRAPPER[@]}" "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
+    echo "==> Running ${#FUNCTIONAL_TESTS_SQLITE[@]} SQLite functional tests under TSan"
+    "$CI_PYTHON" "${BUILD_DIR}/test/functional/test_runner.py" \
       -j "$JOBS" \
       --timeout-factor=6 \
       --tmpdirprefix "/tmp/blackmore-func-tsan" \
       --failfast \
       --combinedlogslen=4000 \
-      "${FUNCTIONAL_TESTS_TSAN[@]}"
+      "${FUNCTIONAL_TESTS_SQLITE[@]}"
     ;;
 
   *)
-    echo "ERROR: Unknown mode '${MODE}'. Expected: native | no-wallet | gui | depends-bdb | fuzz | asan-ubsan | tsan" >&2
+    echo "ERROR: Unknown mode '${MODE}'. Expected: native | macos-native | no-wallet | gui | depends-bdb | fuzz | asan-ubsan | tsan" >&2
     exit 2
     ;;
 esac

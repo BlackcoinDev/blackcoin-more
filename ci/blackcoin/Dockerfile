@@ -1,13 +1,15 @@
 # Blackcoin More CI Docker image (Debian 12 / bookworm, Python 3.11)
 #
-# Supports three test modes via ci/blackcoin/run-tests.sh:
+# Supports four modes via ci/blackcoin/run-tests.sh:
 #   - native       (system libs, WITH_BDB=OFF, SQLite, unit + functional + install + check-security)
-#   - depends-bdb  (depends/ with BDB 6.2.38, unit + full 20/20 functional + wallet_migration + check-security)
+#   - no-wallet    (system libs, ENABLE_WALLET=OFF compile check)
+#   - depends-bdb  (depends/ with BDB 6.2.38, unit + full 21/21 functional + wallet_migration + check-security)
 #   - fuzz         (Clang 16 + libFuzzer + ASan/UBSan smoke run over core fuzz targets)
 #
 # Local usage:
 #   docker build -t blackmore-ci -f ci/blackcoin/Dockerfile ci/blackcoin
 #   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src blackmore-ci ./ci/blackcoin/run-tests.sh native
+#   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src blackmore-ci ./ci/blackcoin/run-tests.sh no-wallet
 #   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src blackmore-ci ./ci/blackcoin/run-tests.sh depends-bdb
 #   docker run --rm --cap-add=SYS_PTRACE -e HOME=/tmp -v "$PWD:/src:ro" -w /src blackmore-ci ./ci/blackcoin/run-tests.sh fuzz
 

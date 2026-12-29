@@ -2,7 +2,7 @@
 # Shared Blackcoin More CI test runner (used by GitHub Actions and local Docker runs).
 #
 # Usage:
-#   ./ci/blackcoin/run-tests.sh <native|depends-bdb|fuzz>
+#   ./ci/blackcoin/run-tests.sh <native|depends-bdb|fuzz|no-wallet>
 #
 # Optional environment variables:
 #   JOBS          Parallelism (default: nproc)
@@ -15,7 +15,7 @@ set -euo pipefail
 
 MODE="${1:-}"
 if [ -z "$MODE" ]; then
-  echo "Usage: $0 <native|depends-bdb|fuzz>" >&2
+  echo "Usage: $0 <native|depends-bdb|fuzz|no-wallet>" >&2
   exit 2
 fi
 
@@ -276,8 +276,28 @@ case "$MODE" in
     done
     ;;
 
+  no-wallet)
+    echo "==> [no-wallet] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
+    cmake -S . -B "$BUILD_DIR" -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DENABLE_WALLET=OFF \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=OFF \
+      -DWITH_ZMQ=OFF \
+      -DBUILD_GUI=OFF \
+      -DBUILD_TESTS=ON \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DENABLE_HARDENING=ON \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+
+    cmake --build "$BUILD_DIR" -j "$JOBS"
+    ;;
+
   *)
-    echo "ERROR: Unknown mode '${MODE}'. Expected: native | depends-bdb | fuzz" >&2
+    echo "ERROR: Unknown mode '${MODE}'. Expected: native | depends-bdb | fuzz | no-wallet" >&2
     exit 2
     ;;
 esac

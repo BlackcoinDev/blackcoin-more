@@ -5,6 +5,7 @@
 #include <consensus/amount.h>
 #include <policy/fees.h>
 #include <script/solver.h>
+#include <util/time.h>
 #include <validation.h>
 #include <wallet/coincontrol.h>
 #include <wallet/spend.h>
@@ -119,6 +120,32 @@ BOOST_FIXTURE_TEST_CASE(wallet_duplicated_preset_inputs_test, TestChain100Setup)
     // Second case, don't use 'subtract_fee_from_outputs'.
     recipients[0].fSubtractFeeFromAmount = false;
     BOOST_CHECK(!CreateTransaction(*wallet, recipients, /*change_pos=*/std::nullopt, coin_control));
+}
+
+BOOST_FIXTURE_TEST_CASE(create_tx_v1_sets_legacy_time_v2_stays_zero, TestChain100Setup)
+{
+    CreateAndProcessBlock({}, GetScriptForRawPubKey(coinbaseKey.GetPubKey()));
+    auto wallet = CreateSyncedWallet(*m_node.chain, WITH_LOCK(Assert(m_node.chainman)->GetMutex(), return m_node.chainman->ActiveChain()), coinbaseKey);
+    const std::vector<CRecipient> recipients{{PubKeyDestination{coinbaseKey.GetPubKey()}, COIN, false}};
+
+    SetMockTime(1610000000);
+    {
+        CCoinControl cc_v1;
+        cc_v1.m_version = 1;
+        auto res_v1 = CreateTransaction(*wallet, recipients, /*change_pos=*/std::nullopt, cc_v1);
+        BOOST_REQUIRE(res_v1);
+        BOOST_CHECK_EQUAL(res_v1->tx->version, 1U);
+        BOOST_CHECK_EQUAL(res_v1->tx->nTime, 1610000000U);
+    }
+    {
+        CCoinControl cc_v2;
+        cc_v2.m_version = 2;
+        auto res_v2 = CreateTransaction(*wallet, recipients, /*change_pos=*/std::nullopt, cc_v2);
+        BOOST_REQUIRE(res_v2);
+        BOOST_CHECK_EQUAL(res_v2->tx->version, 2U);
+        BOOST_CHECK_EQUAL(res_v2->tx->nTime, 0U);
+    }
+    SetMockTime(0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

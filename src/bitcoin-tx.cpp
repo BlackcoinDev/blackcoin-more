@@ -25,11 +25,13 @@
 #include <util/moneystr.h>
 #include <util/strencodings.h>
 #include <util/string.h>
+#include <util/time.h>
 #include <util/translation.h>
 
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 
 using util::SplitString;
 using util::ToString;
@@ -203,7 +205,7 @@ static CAmount ExtractAndValidateValue(const std::string& strValue)
     }
 }
 
-static void MutateTxVersion(CMutableTransaction& tx, const std::string& cmdVal)
+static void MutateTxVersion(CMutableTransaction& tx, const std::string& cmdVal, std::optional<uint32_t>& explicit_time)
 {
     uint32_t newVersion;
     if (!ParseUInt32(cmdVal, &newVersion) || newVersion < 1 || newVersion > TX_MAX_STANDARD_VERSION) {
@@ -211,6 +213,19 @@ static void MutateTxVersion(CMutableTransaction& tx, const std::string& cmdVal)
     }
 
     tx.version = newVersion;
+    if (newVersion < 2) {
+        // Restore/preserve an explicit or decoded v1 timestamp (including 0)
+        // even across an intermediate nversion=2 toggle; only fill wall-clock
+        // time for a blank v1 transaction without an explicit time.
+        if (explicit_time) {
+            tx.nTime = *explicit_time;
+        } else {
+            tx.nTime = static_cast<uint32_t>(GetAdjustedTimeSeconds());
+            explicit_time = tx.nTime;
+        }
+    } else {
+        tx.nTime = 0;
+    }
 }
 
 static void MutateTxLocktime(CMutableTransaction& tx, const std::string& cmdVal)
@@ -686,16 +701,18 @@ static void MutateTxSign(CMutableTransaction& tx, const std::string& flagStr)
 }
 
 static void MutateTx(CMutableTransaction& tx, const std::string& command,
-                     const std::string& commandVal)
+                     const std::string& commandVal, std::optional<uint32_t>& explicit_time)
 {
     std::unique_ptr<ECC_Context> ecc;
 
     if (command == "nversion")
-        MutateTxVersion(tx, commandVal);
+        MutateTxVersion(tx, commandVal, explicit_time);
     else if (command == "locktime")
         MutateTxLocktime(tx, commandVal);
-    else if (command == "time")
+    else if (command == "time") {
         MutateTxTime(tx, commandVal);
+        explicit_time = tx.nTime;
+    }
     else if (command == "delin")
         MutateTxDelInput(tx, commandVal);
     else if (command == "in")
@@ -795,6 +812,7 @@ static int CommandLineRawTx(int argc, char* argv[])
         }
 
         CMutableTransaction tx;
+        std::optional<uint32_t> explicit_time;
         int startArg;
 
         if (!fCreateBlank) {
@@ -810,6 +828,7 @@ static int CommandLineRawTx(int argc, char* argv[])
             if (!DecodeHexTx(tx, strHexTx, true))
                 throw std::runtime_error("invalid transaction encoding");
 
+            explicit_time = tx.nTime;
             startArg = 2;
         } else
             startArg = 1;
@@ -825,7 +844,7 @@ static int CommandLineRawTx(int argc, char* argv[])
                 value = arg.substr(eqpos + 1);
             }
 
-            MutateTx(tx, key, value);
+            MutateTx(tx, key, value, explicit_time);
         }
 
         OutputTx(CTransaction(tx));

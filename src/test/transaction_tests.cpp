@@ -28,6 +28,7 @@
 #include <test/util/transaction_utils.h>
 #include <util/strencodings.h>
 #include <util/string.h>
+#include <util/time.h>
 #include <util/transaction_identifier.h>
 #include <validation.h>
 
@@ -1146,6 +1147,40 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     BOOST_CHECK(t.vout[0].scriptPubKey.IsPayToAnchor());
     t.vout[0].nValue = 240;
     CheckIsNotStandard(t, "scriptpubkey");
+}
+
+BOOST_AUTO_TEST_CASE(transaction_default_time)
+{
+    CMutableTransaction tx;
+    BOOST_CHECK_EQUAL(tx.version, uint32_t{CTransaction::CURRENT_VERSION});
+    BOOST_CHECK_EQUAL(tx.nTime, 0U);
+
+    SetMockTime(1610000000);
+    tx.version = 1;
+    SetLegacyTransactionTime(tx, GetAdjustedTimeSeconds());
+    BOOST_CHECK_EQUAL(tx.nTime, 1610000000U);
+
+    // v1 serialization round-trip preserves nTime
+    DataStream ss_v1{};
+    ss_v1 << TX_WITH_WITNESS(tx);
+    CMutableTransaction decoded_v1;
+    ss_v1 >> TX_WITH_WITNESS(decoded_v1);
+    BOOST_CHECK_EQUAL(decoded_v1.nTime, 1610000000U);
+
+    // Switching back to v2 clears nTime
+    tx.version = 2;
+    SetLegacyTransactionTime(tx, GetAdjustedTimeSeconds());
+    BOOST_CHECK_EQUAL(tx.nTime, 0U);
+
+    // v2 serialization round-trip keeps nTime at zero
+    CMutableTransaction v2;
+    DataStream ss_v2{};
+    ss_v2 << TX_WITH_WITNESS(v2);
+    CMutableTransaction decoded_v2;
+    ss_v2 >> TX_WITH_WITNESS(decoded_v2);
+    BOOST_CHECK_EQUAL(decoded_v2.nTime, 0U);
+
+    SetMockTime(0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

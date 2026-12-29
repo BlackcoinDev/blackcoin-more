@@ -19,6 +19,7 @@
 #include <tinyformat.h>
 #include <univalue.h>
 #include <util/strencodings.h>
+#include <util/time.h>
 #include <util/translation.h>
 
 void AddInputs(CMutableTransaction& rawTx, const UniValue& inputs_in)
@@ -144,6 +145,9 @@ CMutableTransaction ConstructTransaction(const UniValue& inputs_in, const UniVal
 {
     CMutableTransaction rawTx;
     rawTx.version = static_cast<uint32_t>(gArgs.GetIntArg("-txversion", CTransaction::CURRENT_VERSION));
+    if (static_cast<int32_t>(rawTx.version) < 2) {
+        SetLegacyTransactionTime(rawTx, GetAdjustedTimeSeconds());
+    }
 
     if (!locktime.isNull()) {
         int64_t nLockTime = locktime.getInt<int64_t>();

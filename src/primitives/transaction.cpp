@@ -10,7 +10,6 @@
 #include <hash.h>
 #include <script/script.h>
 #include <serialize.h>
-#include <util/time.h>
 #include <tinyformat.h>
 #include <uint256.h>
 #include <util/transaction_identifier.h>
@@ -65,7 +64,7 @@ std::string CTxOut::ToString() const
     return strprintf("CTxOut(nValue=%d.%08d, scriptPubKey=%s)", nValue / COIN, nValue % COIN, HexStr(scriptPubKey).substr(0, 30));
 }
 
-CMutableTransaction::CMutableTransaction() : version(CTransaction::CURRENT_VERSION), nTime(GetAdjustedTimeSeconds()), nLockTime(0) {}
+CMutableTransaction::CMutableTransaction() : version(CTransaction::CURRENT_VERSION), nTime(0), nLockTime(0) {}
 CMutableTransaction::CMutableTransaction(const CTransaction& tx) : vin(tx.vin), vout(tx.vout), version(tx.version), nTime(tx.nTime), nLockTime(tx.nLockTime) {}
 
 Txid CMutableTransaction::GetHash() const

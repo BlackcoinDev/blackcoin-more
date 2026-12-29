@@ -690,6 +690,44 @@ class PSBTTest(BitcoinTestFramework):
                 break
         assert shuffled
 
+        # Join two v1 PSBTs and verify the max non-zero v1 nTime is preserved
+        # on the shuffled output transaction.
+        v1_tx_a = CTransaction()
+        v1_tx_a.version = 1
+        v1_tx_a.nTime = 1600000100
+        v1_tx_a.vin = [CTxIn(COutPoint(1, 0))]
+        v1_tx_a.vout = [CTxOut(100000, CScript([OP_TRUE]))]
+        psbt_v1_a = PSBT()
+        psbt_v1_a.g = PSBTMap({PSBT_GLOBAL_UNSIGNED_TX: v1_tx_a.serialize_without_witness()})
+        psbt_v1_a.i = [PSBTMap()]
+        psbt_v1_a.o = [PSBTMap()]
+
+        v1_tx_b = CTransaction()
+        v1_tx_b.version = 1
+        v1_tx_b.nTime = 1600000200
+        v1_tx_b.vin = [CTxIn(COutPoint(2, 0))]
+        v1_tx_b.vout = [CTxOut(100000, CScript([OP_TRUE]))]
+        psbt_v1_b = PSBT()
+        psbt_v1_b.g = PSBTMap({PSBT_GLOBAL_UNSIGNED_TX: v1_tx_b.serialize_without_witness()})
+        psbt_v1_b.i = [PSBTMap()]
+        psbt_v1_b.o = [PSBTMap()]
+
+        joined_v1 = self.nodes[0].joinpsbts([psbt_v1_a.to_base64(), psbt_v1_b.to_base64()])
+        joined_v1_decoded = self.nodes[0].decodepsbt(joined_v1)
+        assert_equal(joined_v1_decoded['tx']['version'], 1)
+        assert_equal(joined_v1_decoded['tx']['time'], 1600000200)
+
+        # All-zero v1 input PSBTs must preserve nTime == 0 rather than
+        # substituting wall-clock time.
+        v1_tx_a.nTime = 0
+        v1_tx_b.nTime = 0
+        psbt_v1_a.g = PSBTMap({PSBT_GLOBAL_UNSIGNED_TX: v1_tx_a.serialize_without_witness()})
+        psbt_v1_b.g = PSBTMap({PSBT_GLOBAL_UNSIGNED_TX: v1_tx_b.serialize_without_witness()})
+        joined_v1_zero = self.nodes[0].joinpsbts([psbt_v1_a.to_base64(), psbt_v1_b.to_base64()])
+        joined_v1_zero_decoded = self.nodes[0].decodepsbt(joined_v1_zero)
+        assert_equal(joined_v1_zero_decoded['tx']['version'], 1)
+        assert_equal(joined_v1_zero_decoded['tx']['time'], 0)
+
         # Newly created PSBT needs UTXOs and updating
         addr = self.nodes[1].getnewaddress("", "p2sh-segwit")
         utxo = self.create_outpoints(self.nodes[0], outputs=[{addr: 7}])[0]

@@ -37,6 +37,7 @@
 #include <util/check.h>
 #include <util/strencodings.h>
 #include <util/string.h>
+#include <util/time.h>
 #include <util/vector.h>
 #include <validation.h>
 #include <validationinterface.h>
@@ -1733,6 +1734,8 @@ static RPCHelpMan joinpsbts()
 
     uint32_t best_version = 1;
     uint32_t best_locktime = 0xffffffff;
+    uint32_t best_v1_time = 0;
+    bool has_legacy_input = false;
     for (unsigned int i = 0; i < txs.size(); ++i) {
         PartiallySignedTransaction psbtx;
         std::string error;
@@ -1748,12 +1751,19 @@ static RPCHelpMan joinpsbts()
         if (psbtx.tx->nLockTime < best_locktime) {
             best_locktime = psbtx.tx->nLockTime;
         }
+        if (static_cast<int32_t>(psbtx.tx->version) < 2) {
+            has_legacy_input = true;
+            best_v1_time = std::max(best_v1_time, psbtx.tx->nTime);
+        }
     }
 
     // Create a blank psbt where everything will be added
     PartiallySignedTransaction merged_psbt;
     merged_psbt.tx = CMutableTransaction();
     merged_psbt.tx->version = best_version;
+    if (static_cast<int32_t>(best_version) < 2) {
+        SetLegacyTransactionTime(*merged_psbt.tx, has_legacy_input ? best_v1_time : GetAdjustedTimeSeconds());
+    }
     merged_psbt.tx->nLockTime = best_locktime;
 
     // Merge
@@ -1789,6 +1799,7 @@ static RPCHelpMan joinpsbts()
     PartiallySignedTransaction shuffled_psbt;
     shuffled_psbt.tx = CMutableTransaction();
     shuffled_psbt.tx->version = merged_psbt.tx->version;
+    shuffled_psbt.tx->nTime = merged_psbt.tx->nTime;
     shuffled_psbt.tx->nLockTime = merged_psbt.tx->nLockTime;
     for (int i : input_indices) {
         shuffled_psbt.AddInput(merged_psbt.tx->vin[i], merged_psbt.inputs[i]);

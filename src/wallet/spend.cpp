@@ -18,6 +18,7 @@
 #include <script/solver.h>
 #include <util/check.h>
 #include <util/moneystr.h>
+#include <util/time.h>
 #include <util/trace.h>
 #include <wallet/coincontrol.h>
 #include <wallet/fees.h>
@@ -1000,6 +1001,10 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
 
     if (coin_control.m_version) {
         txNew.version = coin_control.m_version.value();
+    }
+
+    if (static_cast<int32_t>(txNew.version) < 2) {
+        SetLegacyTransactionTime(txNew, GetAdjustedTimeSeconds());
     }
 
     CoinSelectionParams coin_selection_params{rng_fast}; // Parameters for coin selection, init with dummy

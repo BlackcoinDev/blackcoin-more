@@ -8,9 +8,10 @@
 
 #include <consensus/amount.h>
 #include <serialize.h>
-
+#include <util/overflow.h>
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -75,12 +76,34 @@ public:
     friend bool operator<=(const CFeeRate& a, const CFeeRate& b) { return a.nSatoshisPerK <= b.nSatoshisPerK; }
     friend bool operator>=(const CFeeRate& a, const CFeeRate& b) { return a.nSatoshisPerK >= b.nSatoshisPerK; }
     friend bool operator!=(const CFeeRate& a, const CFeeRate& b) { return a.nSatoshisPerK != b.nSatoshisPerK; }
-    CFeeRate& operator+=(const CFeeRate& a) { nSatoshisPerK += a.nSatoshisPerK; return *this; }
+    CFeeRate& operator+=(const CFeeRate& a) { nSatoshisPerK = SaturatingAdd(nSatoshisPerK, a.nSatoshisPerK); return *this; }
     std::string ToString(const FeeEstimateMode& fee_estimate_mode = FeeEstimateMode::BTC_KVB) const;
-    friend CFeeRate operator*(const CFeeRate& f, int a) { return CFeeRate(a * f.nSatoshisPerK); }
-    friend CFeeRate operator*(int a, const CFeeRate& f) { return CFeeRate(a * f.nSatoshisPerK); }
+    friend CFeeRate operator*(const CFeeRate& f, int a) { return CFeeRate(SaturatingMul(f.nSatoshisPerK, a)); }
+    friend CFeeRate operator*(int a, const CFeeRate& f) { return CFeeRate(SaturatingMul(f.nSatoshisPerK, a)); }
 
     SERIALIZE_METHODS(CFeeRate, obj) { READWRITE(obj.nSatoshisPerK); }
+
+private:
+    static CAmount SaturatingMul(const CAmount fee, const int a) noexcept
+    {
+        if (fee == 0 || a == 0) return 0;
+        const int64_t mult{a};
+        constexpr CAmount max_amt{std::numeric_limits<CAmount>::max()};
+        constexpr CAmount min_amt{std::numeric_limits<CAmount>::min()};
+        if (fee > 0) {
+            if (mult > 0) {
+                return fee > max_amt / mult ? max_amt : fee * mult;
+            }
+            return mult < min_amt / fee ? min_amt : fee * mult;
+        }
+        if (mult > 0) {
+            return fee < min_amt / mult ? min_amt : fee * mult;
+        }
+        if (fee == min_amt || mult < max_amt / fee) {
+            return max_amt;
+        }
+        return fee * mult;
+    }
 };
 
 #endif // BITCOIN_POLICY_FEERATE_H

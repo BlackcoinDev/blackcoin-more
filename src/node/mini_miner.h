@@ -100,8 +100,8 @@ class MiniMiner
     // The constructed block template
     std::set<uint256> m_in_block;
 
-    // Information on the current status of the block
-    CAmount m_total_fees{0};
+    // Information on the current status of the block (nullopt if fee sum overflows CAmount)
+    std::optional<CAmount> m_total_fees{0};
     int32_t m_total_vsize{0};
 
     /** Main data structure holding the entries, can be indexed by txid */

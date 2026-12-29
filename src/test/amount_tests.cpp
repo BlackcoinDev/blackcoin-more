@@ -181,6 +181,22 @@ BOOST_AUTO_TEST_CASE(BinaryOperatorTest)
     // a should be 0.00000002 BTC/kvB now
     a += a;
     BOOST_CHECK(a == b);
+
+    // CFeeRate operator+= and operator* saturate instead of signed-overflow UB.
+    CFeeRate max_rate{MAX_MONEY};
+    max_rate += CFeeRate{1};
+    BOOST_CHECK_EQUAL(max_rate.GetFeePerK(), MAX_MONEY);
+
+    CFeeRate min_rate{std::numeric_limits<CAmount>::min()};
+    min_rate += CFeeRate{-1};
+    BOOST_CHECK_EQUAL(min_rate.GetFeePerK(), std::numeric_limits<CAmount>::min());
+
+    BOOST_CHECK_EQUAL((CFeeRate{MAX_MONEY} * 2).GetFeePerK(), MAX_MONEY);
+    BOOST_CHECK_EQUAL((2 * CFeeRate{MAX_MONEY}).GetFeePerK(), MAX_MONEY);
+    BOOST_CHECK_EQUAL((CFeeRate{MAX_MONEY} * -1).GetFeePerK(), -MAX_MONEY);
+    BOOST_CHECK_EQUAL((CFeeRate{std::numeric_limits<CAmount>::min()} * -1).GetFeePerK(), MAX_MONEY);
+    BOOST_CHECK_EQUAL((CFeeRate{std::numeric_limits<CAmount>::min()} * 2).GetFeePerK(), std::numeric_limits<CAmount>::min());
+    BOOST_CHECK_EQUAL((CFeeRate{MAX_MONEY} * 0).GetFeePerK(), 0);
 }
 
 BOOST_AUTO_TEST_CASE(ToStringTest)

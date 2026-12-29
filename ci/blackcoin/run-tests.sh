@@ -2,7 +2,7 @@
 # Shared Blackcoin More CI test runner (used by GitHub Actions and local Docker runs).
 #
 # Usage:
-#   ./ci/blackcoin/run-tests.sh <native|depends-bdb|fuzz|no-wallet>
+#   ./ci/blackcoin/run-tests.sh <native|no-wallet|gui|depends-bdb|fuzz>
 #
 # Optional environment variables:
 #   JOBS          Parallelism (default: nproc)
@@ -15,7 +15,7 @@ set -euo pipefail
 
 MODE="${1:-}"
 if [ -z "$MODE" ]; then
-  echo "Usage: $0 <native|depends-bdb|fuzz|no-wallet>" >&2
+  echo "Usage: $0 <native|no-wallet|gui|depends-bdb|fuzz>" >&2
   exit 2
 fi
 
@@ -296,8 +296,32 @@ case "$MODE" in
     cmake --build "$BUILD_DIR" -j "$JOBS"
     ;;
 
+  gui)
+    echo "==> [gui] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
+    cmake -S . -B "$BUILD_DIR" -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=ON \
+      -DWITH_ZMQ=OFF \
+      -DWITH_DBUS=OFF \
+      -DWITH_QRENCODE=ON \
+      -DBUILD_GUI=ON \
+      -DBUILD_GUI_TESTS=ON \
+      -DBUILD_TESTS=ON \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DENABLE_HARDENING=ON \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+
+    cmake --build "$BUILD_DIR" -j "$JOBS" --target blackmore-qt test_blackmore-qt
+    echo "==> Running Qt GUI unit tests (test_blackmore-qt)"
+    QT_QPA_PLATFORM=offscreen "${BUILD_DIR}/bin/test_blackmore-qt"
+    ;;
+
   *)
-    echo "ERROR: Unknown mode '${MODE}'. Expected: native | depends-bdb | fuzz | no-wallet" >&2
+    echo "ERROR: Unknown mode '${MODE}'. Expected: native | no-wallet | gui | depends-bdb | fuzz" >&2
     exit 2
     ;;
 esac

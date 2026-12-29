@@ -33,6 +33,33 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Lint (Shell, Python, YAML, Branding)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Check shell scripts
+        run: |
+          bash -n ci/blackcoin/run-tests.sh contrib/devtools/gen-blackmore-conf.sh
+          shellcheck ci/blackcoin/run-tests.sh contrib/devtools/gen-blackmore-conf.sh
+
+      - name: Check Python syntax
+        run: |
+          python3 -m py_compile test/functional/*.py test/functional/test_framework/*.py contrib/utxo-tools/utxo_to_sqlite.py
+
+      - name: Validate workflow YAML
+        run: |
+          ruby -ryaml -e 'Dir[".github/workflows/*.yml"].sort.each { |f| YAML.load_file(f); puts "OK #{f}" }'
+
+      - name: Check for regressions in cleaned-up leftovers
+        run: |
+          ! git grep -n 'CheckProofOfWork.*GetHash' -- src/
+          ! git grep -n 'bitcoin-cli' -- src/rpc/blockchain.cpp
+          ! git grep -n 'bip94' -- src/common/args.cpp test/functional/mining_basic.py
+          ! git grep -nE '\[testnet4\]|\[signet\]' -- contrib/devtools/gen-blackmore-conf.sh
+          ! git grep -n 'hasAssumedValidChain' -- src/wallet/rpc/transactions.cpp src/wallet/rpc/backup.cpp
+
   native-sqlite:
     name: Native SQLite + Unit/Functional + Security
     runs-on: ubuntu-24.04
@@ -118,6 +145,49 @@ jobs:
             -w /src \
             blackmore-ci:local \
             ./ci/blackcoin/run-tests.sh no-wallet
+
+  gui:
+    name: Qt GUI Build & Unit Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build Blackcoin CI image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ci/blackcoin
+          file: ci/blackcoin/Dockerfile
+          tags: blackmore-ci:local
+          load: true
+          cache-from: type=gha,scope=blackmore-ci-image
+          cache-to: type=gha,mode=max,scope=blackmore-ci-image
+
+      - name: ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: ci-ccache-gui-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            ci-ccache-gui-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-
+            ci-ccache-gui-
+
+      - name: Build blackmore-qt & run test_blackmore-qt in Docker
+        run: |
+          mkdir -p .ccache
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e CCACHE_DIR=/ccache \
+            -e CCACHE_MAXSIZE=1G \
+            -e JOBS="$(nproc)" \
+            -v "$PWD:/src" \
+            -v "$PWD/.ccache:/ccache" \
+            -w /src \
+            blackmore-ci:local \
+            ./ci/blackcoin/run-tests.sh gui
 
   depends-bdb62:
     name: Depends BDB 6.2 + Full Functional + Security

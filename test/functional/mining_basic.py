@@ -327,6 +327,7 @@ class MiningTest(BitcoinTestFramework):
         self.log.info("getblocktemplate: Test default witness commitment")
         txid = int(self.wallet.send_self_transfer(from_node=node)['wtxid'], 16)
         tmpl = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
+        assert_equal(tmpl['rules'], ['csv', '!segwit', 'taproot'])
 
         # Check that default_witness_commitment is present.
         assert 'default_witness_commitment' in tmpl

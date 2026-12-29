@@ -42,7 +42,7 @@ if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
   SSE2_OPT="-DENABLE_SSE2=ON"
 fi
 
-# 29 verified Blackcoin core C++ unit-test suites.
+# 30 verified Blackcoin core C++ unit-test suites.
 UNIT_SUITES=(
   amount_tests
   minfee_tests
@@ -73,19 +73,21 @@ UNIT_SUITES=(
   blockmanager_tests
   bloom_tests
   peerman_tests
+  versionbits_tests
 )
 UNIT_SUITES_BDB=(
   db_tests
   walletdb_tests
 )
 
-# 21 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
+# 22 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
 FUNCTIONAL_TESTS_SQLITE=(
   "feature_block.py"
   "feature_coinstatsindex.py"
   "feature_segwit.py --descriptors --v1transport"
   "feature_segwit.py --descriptors --v2transport"
   "feature_taproot.py"
+  "feature_taproot_activation.py"
   "feature_utxo_set_hash.py"
   "mining_basic.py"
   "p2p_feefilter.py"
@@ -104,7 +106,7 @@ FUNCTIONAL_TESTS_SQLITE=(
   "p2p_seednode.py"
 )
 
-# 6 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (27 total with WITH_BDB=ON).
+# 6 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (28 total with WITH_BDB=ON).
 FUNCTIONAL_TESTS_BDB=(
   "feature_segwit.py --legacy-wallet"
   "rpc_psbt.py --legacy-wallet"
@@ -114,11 +116,12 @@ FUNCTIONAL_TESTS_BDB=(
   "wallet_sendmany.py --legacy-wallet"
 )
 
-# 10 representative functional tests for ASan/LSan/UBSan runs.
+# 11 representative functional tests for ASan/LSan/UBSan runs.
 FUNCTIONAL_TESTS_ASAN=(
   "feature_utxo_set_hash.py"
   "feature_block.py"
   "feature_coinstatsindex.py"
+  "feature_taproot_activation.py"
   "mining_basic.py"
   "p2p_feefilter.py"
   "wallet_create_tx.py --descriptors"

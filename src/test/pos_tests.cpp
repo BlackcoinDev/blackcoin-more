@@ -43,15 +43,69 @@ public:
     std::unique_ptr<CCoinsViewCursor> Cursor() const override { return {}; }
 };
 
+struct TaprootInactiveRegTestingSetup : public TestingSetup {
+    TaprootInactiveRegTestingSetup()
+        : TestingSetup{ChainType::REGTEST, TestOpts{.extra_args = {"-vbparams=taproot:1800000000:1900000000"}}} {}
+};
+
+void RunCheckProofOfStakeTaprootGate(const ChainstateManager& chainman, bool expect_active)
+{
+    const int chain_len = 12;
+    std::vector<uint256> vHash(chain_len);
+    std::vector<CBlockIndex> vBlocks(chain_len);
+    for (int i = 0; i < chain_len; i++) {
+        vHash[i] = ArithToUint256(arith_uint256(i + 100));
+        vBlocks[i].nHeight = i;
+        vBlocks[i].nTime = 1700000000 + i * 64;
+        vBlocks[i].pprev = i ? &vBlocks[i - 1] : nullptr;
+        vBlocks[i].phashBlock = &vHash[i];
+        vBlocks[i].BuildSkip();
+    }
+
+    CBlockIndex* pindexPrev = &vBlocks[chain_len - 1];
+
+    // P2TR output (32-byte witness v1 program) confirmed at height 1.
+    const CScript p2tr_spk = CScript() << OP_1 << std::vector<unsigned char>(32, 0x01);
+    CMutableTransaction prev_tx;
+    prev_tx.version = 2;
+    prev_tx.nTime = 0;
+    prev_tx.vout.emplace_back(100 * COIN, p2tr_spk);
+    const COutPoint prevout(prev_tx.GetHash(), 0);
+
+    CoinsViewTest backend;
+    CCoinsViewCache cache(&backend);
+    cache.AddCoin(prevout, Coin(prev_tx.vout[0], 1, false, false, 0), false);
+    cache.Flush();
+
+    // Coinstake transaction spending the P2TR output with an empty witness.
+    CMutableTransaction coinstake;
+    coinstake.version = 2;
+    coinstake.nTime = 0;
+    coinstake.vin.emplace_back(prevout);
+    coinstake.vout.emplace_back(0, CScript());
+    coinstake.vout.emplace_back(100 * COIN, CScript() << OP_TRUE);
+
+    BlockValidationState state;
+    const unsigned int nBits = 0x207fffff;
+    const unsigned int nTimeTx = pindexPrev->nTime + 64;
+    const bool ok = CheckProofOfStake(pindexPrev, CTransaction(coinstake), nBits, state, cache, nTimeTx, chainman);
+    if (expect_active) {
+        BOOST_CHECK(!ok);
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), "stake-verify-signature-failed");
+    } else {
+        BOOST_CHECK(ok || state.GetRejectReason() == "stake-check-kernel-failed");
+    }
+}
+
 } // namespace
 
-BOOST_FIXTURE_TEST_SUITE(pos_tests, RegTestingSetup)
+BOOST_AUTO_TEST_SUITE(pos_tests)
 
 // CheckKernel with stakecache must return the same result as without cache.
 // The cache stores (blockFromTime, amount) per prevout. On a cache hit,
 // CheckKernel double-checks by recursing without the cache to guard against
 // stale entries on reorg.
-BOOST_AUTO_TEST_CASE(checkkernel_cache_matches_no_cache)
+BOOST_FIXTURE_TEST_CASE(checkkernel_cache_matches_no_cache, RegTestingSetup)
 {
     // Build a minimal chain: 12 blocks (maturity on regtest is 10).
     // Block 0 is genesis-like (height 0), blocks 1-11 follow.
@@ -102,7 +156,7 @@ BOOST_AUTO_TEST_CASE(checkkernel_cache_matches_no_cache)
 }
 
 // CacheKernel must use blockFrom->nTime when coin.nTime is 0 (v2 tx case).
-BOOST_AUTO_TEST_CASE(cachekernel_uses_block_time_when_coin_ntime_zero)
+BOOST_FIXTURE_TEST_CASE(cachekernel_uses_block_time_when_coin_ntime_zero, RegTestingSetup)
 {
     const int chain_len = 12;
     std::vector<uint256> vHash(chain_len);
@@ -143,7 +197,7 @@ BOOST_AUTO_TEST_CASE(cachekernel_uses_block_time_when_coin_ntime_zero)
 // The modulo 16000 strip preserves the true offset to the next 16-second boundary.
 // This tests the arithmetic in isolation — the same logic appears in
 // miner.cpp CreateNewBlock() and wallet.cpp updatedBlockTip().
-BOOST_AUTO_TEST_CASE(safety_bump_modulo_strip_math)
+BOOST_FIXTURE_TEST_CASE(safety_bump_modulo_strip_math, RegTestingSetup)
 {
     const int64_t WINDOW_MS = 16000; // (nStakeTimestampMask + 1) * 1000 = 16 * 1000
 
@@ -193,7 +247,7 @@ BOOST_AUTO_TEST_CASE(safety_bump_modulo_strip_math)
 // CreateCoinStake timestamp abort: when a kernel is found but txNew.nTime
 // <= MTP, the function must return false. This tests the condition in
 // isolation — the actual function requires a full wallet setup.
-BOOST_AUTO_TEST_CASE(timestamp_abort_condition)
+BOOST_FIXTURE_TEST_CASE(timestamp_abort_condition, RegTestingSetup)
 {
     // The abort condition is: txNew.nTime < pindexPrev->GetMedianTimePast() + 1
     // i.e. the coinstake timestamp must be strictly greater than MTP.
@@ -223,7 +277,7 @@ BOOST_AUTO_TEST_CASE(timestamp_abort_condition)
 // blackcoin: verify stakeCache does not produce false negatives after a reorg:
 // (a) stale cached blockFromHash or height > tip falls back to live CheckKernel(),
 // (b) CacheKernel() refreshes stale entries to the replacement block and erases missing/immature ones.
-BOOST_AUTO_TEST_CASE(stakecache_reorg_fallback_and_refresh)
+BOOST_FIXTURE_TEST_CASE(stakecache_reorg_fallback_and_refresh, RegTestingSetup)
 {
     const int chain_len = 13;
     std::vector<uint256> vHashA(chain_len), vHashB(chain_len), vHashC(chain_len);
@@ -309,6 +363,16 @@ BOOST_AUTO_TEST_CASE(stakecache_reorg_fallback_and_refresh)
     // (b2) On a further reorg where the coin is missing from the UTXO set, CacheKernel() must erase the stale entry.
     CacheKernel(stakeCache, prevout, pindexPrevC, cacheEmpty);
     BOOST_CHECK(stakeCache.empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(checkproofofstake_taproot_gate_active, RegTestingSetup)
+{
+    RunCheckProofOfStakeTaprootGate(*m_node.chainman, /*expect_active=*/true);
+}
+
+BOOST_FIXTURE_TEST_CASE(checkproofofstake_taproot_gate_inactive, TaprootInactiveRegTestingSetup)
+{
+    RunCheckProofOfStakeTaprootGate(*m_node.chainman, /*expect_active=*/false);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

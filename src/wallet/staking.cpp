@@ -10,6 +10,7 @@
 #include <wallet/receive.h>
 #include <wallet/staking.h>
 #include <node/miner.h>
+#include <util/overflow.h>
 
 #include <mutex>
 
@@ -154,7 +155,7 @@ uint64_t GetStakeWeight(const CWallet& wallet)
     const auto bal = GetBalance(wallet, /*min_depth=*/0, /*avoid_reuse=*/false);
     CAmount nBalance = bal.m_mine_trusted;
     if (wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS))
-        nBalance += bal.m_watchonly_trusted;
+        nBalance = SaturatingAdd(nBalance, bal.m_watchonly_trusted);
 
     if (nBalance <= wallet.m_reserve_balance)
         return 0;
@@ -175,7 +176,10 @@ uint64_t GetStakeWeight(const CWallet& wallet)
     {
         if (wallet.GetTxDepthInMainChain(*pcoin.first) >= Params().GetConsensus().nCoinbaseMaturity)
         {
-            nWeight += pcoin.first->tx->vout[pcoin.second].nValue;
+            const CAmount val{pcoin.first->tx->vout[pcoin.second].nValue};
+            if (val > 0) {
+                nWeight = SaturatingAdd(nWeight, static_cast<uint64_t>(val));
+            }
         }
     }
 
@@ -271,7 +275,7 @@ void AvailableCoinsForStaking(const CWallet& wallet,
                 vCoins.push_back(std::make_pair(&wtx, i));
 
             // Cache total amount as we go
-            nTotal += output.nValue;
+            nTotal = SaturatingAdd(nTotal, output.nValue);
             // Checks the sum amount of all UTXO's.
             if (params.min_sum_amount != MAX_MONEY) {
                 if (nTotal >= params.min_sum_amount) {
@@ -316,14 +320,20 @@ bool SelectCoinsForStaking(const CWallet& wallet, CAmount& nTargetValue, std::se
         {
             // If input value is greater or equal to target then simply insert
             // it into the current subset and exit
+            const auto next_val{CheckedAdd(nValueRet, coin.first)};
+            if (!next_val || !MoneyRange(*next_val))
+                break;
             setCoinsRet.insert(coin.second);
-            nValueRet += coin.first;
+            nValueRet = *next_val;
             break;
         }
-        else if (n < nTargetValue + CENT)
+        else if (n < SaturatingAdd(nTargetValue, CENT))
         {
+            const auto next_val{CheckedAdd(nValueRet, coin.first)};
+            if (!next_val || !MoneyRange(*next_val))
+                break;
             setCoinsRet.insert(coin.second);
-            nValueRet += coin.first;
+            nValueRet = *next_val;
         }
     }
 
@@ -355,7 +365,7 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
     const auto bal = GetBalance(wallet, /*min_depth=*/0, /*avoid_reuse=*/false);
     CAmount nBalance = bal.m_mine_trusted;
     if (fAllowWatchOnly)
-        nBalance += bal.m_watchonly_trusted;
+        nBalance = SaturatingAdd(nBalance, bal.m_watchonly_trusted);
 
     if (nBalance <= wallet.m_reserve_balance)
         return false;
@@ -449,7 +459,11 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
 
                 txNew.nTime -= n;
                 txNew.vin.push_back(CTxIn(pcoin.first->GetHash(), pcoin.second));
-                nCredit += pcoin.first->tx->vout[pcoin.second].nValue;
+                const auto next_credit{CheckedAdd(nCredit, pcoin.first->tx->vout[pcoin.second].nValue)};
+                if (!next_credit || !MoneyRange(*next_credit)) {
+                    return false;
+                }
+                nCredit = *next_credit;
                 vwtxPrev.push_back(pcoin.first->tx);
 
                 // Append timestamp to OP_RETURN carrier
@@ -519,8 +533,9 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
             // Stop adding more inputs if value is already pretty significant
             if (nCredit >= GetStakeCombineThreshold())
                 break;
-            // Stop adding inputs if reached reserve limit
-            if (nCredit + pcoin.first->tx->vout[pcoin.second].nValue > nBalance - wallet.m_reserve_balance)
+            // Stop adding inputs if reached reserve limit or credit would overflow
+            const auto next_credit{CheckedAdd(nCredit, pcoin.first->tx->vout[pcoin.second].nValue)};
+            if (!next_credit || !MoneyRange(*next_credit) || *next_credit > nBalance - wallet.m_reserve_balance)
                 break;
             // Do not add additional significant input
             if (pcoin.first->tx->vout[pcoin.second].nValue >= GetStakeCombineThreshold())
@@ -532,15 +547,16 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                 continue;
 
             txNew.vin.push_back(CTxIn(pcoin.first->GetHash(), pcoin.second));
-            nCredit += pcoin.first->tx->vout[pcoin.second].nValue;
+            nCredit = *next_credit;
             vwtxPrev.push_back(pcoin.first->tx);
         }
     }
 
     // Calculate reward
-    CAmount nReward = nFees + GetProofOfStakeSubsidy();
-    if (nReward < 0)
+    const auto maybe_reward{CheckedAdd(nFees, GetProofOfStakeSubsidy())};
+    if (!maybe_reward || !MoneyRange(*maybe_reward))
         return false;
+    CAmount nReward = *maybe_reward;
 
     bool isDevFundEnabled = (wallet.m_donation_percentage > 0 && !Params().GetDevFundAddress().empty()) ? true : false;
     CAmount nDevCredit = 0;
@@ -550,11 +566,17 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
     {
         nDevCredit = (GetProofOfStakeSubsidy() * wallet.m_donation_percentage) / 100;
         nMinerCredit = nReward - nDevCredit;
-        nCredit += nMinerCredit;
+        const auto next_credit{CheckedAdd(nCredit, nMinerCredit)};
+        if (!next_credit || !MoneyRange(*next_credit))
+            return false;
+        nCredit = *next_credit;
     }
     else
     {
-        nCredit += nReward;
+        const auto next_credit{CheckedAdd(nCredit, nReward)};
+        if (!next_credit || !MoneyRange(*next_credit))
+            return false;
+        nCredit = *next_credit;
     }
 
     // Split stake

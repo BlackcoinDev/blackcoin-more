@@ -8,6 +8,7 @@
 #include <rpc/util.h>
 #include <script/script.h>
 #include <util/moneystr.h>
+#include <util/overflow.h>
 #include <wallet/coincontrol.h>
 #include <wallet/receive.h>
 #include <wallet/rpc/util.h>
@@ -69,7 +70,11 @@ static CAmount GetReceived(const CWallet& wallet, const UniValue& params, bool b
 
         for (const CTxOut& txout : wtx.tx->vout) {
             if (output_scripts.count(txout.scriptPubKey) > 0) {
-                amount += txout.nValue;
+                const auto next_amount{CheckedAdd(amount, txout.nValue)};
+                if (!next_amount) {
+                    throw JSONRPCError(RPC_WALLET_ERROR, "Received amount overflow");
+                }
+                amount = *next_amount;
             }
         }
     }

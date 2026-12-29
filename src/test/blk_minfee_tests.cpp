@@ -7,6 +7,9 @@
 #include <chainparams.h>
 #include <consensus/tx_verify.h>
 
+#include <cstdint>
+#include <limits>
+
 BOOST_AUTO_TEST_SUITE(minfee_tests)
 
 BOOST_AUTO_TEST_CASE(minfee_test)
@@ -20,7 +23,11 @@ BOOST_AUTO_TEST_CASE(minfee_test)
     BOOST_CHECK_EQUAL(GetMinFee(101, 0), 10100);
     BOOST_CHECK_EQUAL(GetMinFee(10000, 0), 1000000);
 
-    BOOST_CHECK(GetMinFee(std::numeric_limits<size_t>::max(), 0) <= MAX_MONEY);
+    BOOST_CHECK_EQUAL(GetMinFee(std::numeric_limits<uint32_t>::max(), 0), CAmount{429496729500});
+    if constexpr (sizeof(size_t) > sizeof(uint32_t)) {
+        BOOST_CHECK_EQUAL(GetMinFee(size_t{std::numeric_limits<uint32_t>::max()} + 1, 0), MAX_MONEY);
+        BOOST_CHECK_EQUAL(GetMinFee(std::numeric_limits<size_t>::max(), 0), MAX_MONEY);
+    }
 
     // Check minimum fees after V3_1 fork
     BOOST_CHECK_EQUAL(GetMinFee(0, Params().GetConsensus().nProtocolV3_1Time + 1), 10000);
@@ -29,7 +36,11 @@ BOOST_AUTO_TEST_CASE(minfee_test)
     BOOST_CHECK_EQUAL(GetMinFee(101, Params().GetConsensus().nProtocolV3_1Time + 1), 10100);
     BOOST_CHECK_EQUAL(GetMinFee(10000, Params().GetConsensus().nProtocolV3_1Time + 1), 1000000);
 
-    BOOST_CHECK(GetMinFee(std::numeric_limits<size_t>::max(), Params().GetConsensus().nProtocolV3_1Time + 1) <= MAX_MONEY);
+    BOOST_CHECK_EQUAL(GetMinFee(std::numeric_limits<uint32_t>::max(), Params().GetConsensus().nProtocolV3_1Time + 1), CAmount{429496729500});
+    if constexpr (sizeof(size_t) > sizeof(uint32_t)) {
+        BOOST_CHECK_EQUAL(GetMinFee(size_t{std::numeric_limits<uint32_t>::max()} + 1, Params().GetConsensus().nProtocolV3_1Time + 1), MAX_MONEY);
+        BOOST_CHECK_EQUAL(GetMinFee(std::numeric_limits<size_t>::max(), Params().GetConsensus().nProtocolV3_1Time + 1), MAX_MONEY);
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

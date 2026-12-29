@@ -129,8 +129,8 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
         consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].min_activation_height = 0; // No activation delay
 
-        consensus.nMinimumChainWork = uint256{"000000000000000000000000000000000000000000000542112c5c54c4dfb718"}; // block 6132000
-        consensus.defaultAssumeValid = uint256{"ee039f515464a3bc12fc539a2591a72dbb48807656fdb4a53a86526bcb3cff70"}; // block 6132000
+        consensus.nMinimumChainWork = uint256{"000000000000000000000000000000000000000000000543cb75031e9637f1d0"}; // block 6165000
+        consensus.defaultAssumeValid = uint256{"a196405909924e47f8bd0f0dd29da2dbce3975673a3bd2b12965857152874b84"}; // block 6165000
 
         consensus.nProtocolV1RetargetingFixedTime = 1395631999;
         consensus.nProtocolV2Time = 1407053625;
@@ -194,6 +194,7 @@ public:
                 {5805000, uint256{"d46da886008c871fa10f6a793b9c62df949a915cecf01e34b3d6467e59e37459"}}, // SegWit activated
                 {5930110, uint256{"544cc4c650dc758ce20626101533f0476f3f987add3aae0d68e791e01bad013f"}}, // OP_RETURN staking
                 {6132000, uint256{"ee039f515464a3bc12fc539a2591a72dbb48807656fdb4a53a86526bcb3cff70"}}, // Protocol V3.2
+                {6165000, uint256{"a196405909924e47f8bd0f0dd29da2dbce3975673a3bd2b12965857152874b84"}}, // Taproot activated
             }
         };
 
@@ -202,10 +203,10 @@ public:
         };
 
         chainTxData = ChainTxData{
-            // Data from RPC: getchaintxstats 40500 ee039f515464a3bc12fc539a2591a72dbb48807656fdb4a53a86526bcb3cff70
-            .nTime    = 1796105184,
-            .tx_count = 20149697,
-            .dTxRate  = 0.4286745917528195,
+            // Data from RPC: getchaintxstats 40500 a196405909924e47f8bd0f0dd29da2dbce3975673a3bd2b12965857152874b84
+            .nTime    = 1798323824,
+            .tx_count = 20931089,
+            .dTxRate  = 0.3725563600702335,
         };
 
         // A vector of p2sh addresses

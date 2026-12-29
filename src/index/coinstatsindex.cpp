@@ -9,6 +9,43 @@
 #include <index/coinstatsindex.h>
 #include <kernel/coinstats.h>
 #include <logging.h>
+#include <util/overflow.h>
+
+#include <limits>
+
+namespace {
+// Guard coinstatsindex running CAmount totals without changing the persisted DBVal format.
+bool AddCheckedAmount(CAmount& acc, CAmount delta, const char* name)
+{
+    const auto next{CheckedAdd(acc, delta)};
+    if (!next) {
+        LogError("CoinStatsIndex overflow adding to %s\n", name);
+        return false;
+    }
+    acc = *next;
+    return true;
+}
+
+std::optional<CAmount> CheckedSubAmount(CAmount a, CAmount b)
+{
+    if ((b > 0 && a < std::numeric_limits<CAmount>::min() + b) ||
+        (b < 0 && a > std::numeric_limits<CAmount>::max() + b)) {
+        return std::nullopt;
+    }
+    return a - b;
+}
+
+bool SubCheckedAmount(CAmount& acc, CAmount delta, const char* name)
+{
+    const auto next{CheckedSubAmount(acc, delta)};
+    if (!next) {
+        LogError("CoinStatsIndex overflow subtracting from %s\n", name);
+        return false;
+    }
+    acc = *next;
+    return true;
+}
+} // namespace
 #include <node/blockstorage.h>
 #include <serialize.h>
 #include <txdb.h>
@@ -168,26 +205,28 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
 
                 // Skip unspendable coins
                 if (coin.out.scriptPubKey.IsUnspendable()) {
-                    m_total_unspendable_amount += coin.out.nValue;
-                    m_total_unspendables_scripts += coin.out.nValue;
+                    if (!AddCheckedAmount(m_total_unspendable_amount, coin.out.nValue, "m_total_unspendable_amount") ||
+                        !AddCheckedAmount(m_total_unspendables_scripts, coin.out.nValue, "m_total_unspendables_scripts")) {
+                        return false;
+                    }
                     continue;
                 }
 
                 ApplyCoinHash(m_muhash, outpoint, coin);
 
                 if (tx->IsCoinBase()) {
-                    m_total_coinbase_amount += coin.out.nValue;
+                    if (!AddCheckedAmount(m_total_coinbase_amount, coin.out.nValue, "m_total_coinbase_amount")) return false;
                 } else if (tx->IsCoinStake()) {
                     // Blackcoin: coinstake outputs are the PoS staking reward
                     // paid to the staker. Track them separately so the RPC can
                     // report PoW coinbase and PoS coinstake amounts.
-                    m_total_coinstake_amount += coin.out.nValue;
+                    if (!AddCheckedAmount(m_total_coinstake_amount, coin.out.nValue, "m_total_coinstake_amount")) return false;
                 } else {
-                    m_total_new_outputs_ex_coinbase_amount += coin.out.nValue;
+                    if (!AddCheckedAmount(m_total_new_outputs_ex_coinbase_amount, coin.out.nValue, "m_total_new_outputs_ex_coinbase_amount")) return false;
                 }
 
                 ++m_transaction_output_count;
-                m_total_amount += coin.out.nValue;
+                if (!AddCheckedAmount(m_total_amount, coin.out.nValue, "m_total_amount")) return false;
                 m_bogo_size += GetBogoSize(coin.out.scriptPubKey);
             }
 
@@ -202,15 +241,15 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
 
                     RemoveCoinHash(m_muhash, outpoint, coin);
 
-                    m_total_prevout_spent_amount += coin.out.nValue;
+                    if (!AddCheckedAmount(m_total_prevout_spent_amount, coin.out.nValue, "m_total_prevout_spent_amount")) return false;
                     // Blackcoin: track coinstake inputs separately so the RPC
                     // can report the staking reward (output - input).
                     if (tx->IsCoinStake()) {
-                        m_total_coinstake_input_amount += coin.out.nValue;
+                        if (!AddCheckedAmount(m_total_coinstake_input_amount, coin.out.nValue, "m_total_coinstake_input_amount")) return false;
                     }
 
                     --m_transaction_output_count;
-                    m_total_amount -= coin.out.nValue;
+                    if (!SubCheckedAmount(m_total_amount, coin.out.nValue, "m_total_amount")) return false;
                     m_bogo_size -= GetBogoSize(coin.out.scriptPubKey);
                 }
             }
@@ -226,21 +265,37 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
         // as unclaimed_rewards.
         CAmount effective_subsidy;
         if (block.is_pos && !Params().GetConsensus().IsProtocolV3(block.data->nTime)) {
-            const CAmount block_net_created = (m_total_amount - total_amount_before) +
-                                              (m_total_unspendables_scripts - unspendables_scripts_before);
-            effective_subsidy = std::max<CAmount>(0, block_net_created);
+            const auto d_amt{CheckedSubAmount(m_total_amount, total_amount_before)};
+            const auto d_unsp{CheckedSubAmount(m_total_unspendables_scripts, unspendables_scripts_before)};
+            const auto net{d_amt && d_unsp ? CheckedAdd(*d_amt, *d_unsp) : std::nullopt};
+            if (!net) {
+                LogError("CoinStatsIndex overflow computing block_net_created\n");
+                return false;
+            }
+            effective_subsidy = std::max<CAmount>(0, *net);
         } else {
             effective_subsidy = block_subsidy;
         }
-        m_total_subsidy += effective_subsidy;
+        if (!AddCheckedAmount(m_total_subsidy, effective_subsidy, "m_total_subsidy")) return false;
 
         // If spent prevouts + block subsidy are still a higher amount than
         // new outputs + coinbase + coinstake + current unspendable amount this means
         // the miner did not claim the full block reward. Unclaimed block
         // rewards are also unspendable.
-        const CAmount unclaimed_rewards{(m_total_prevout_spent_amount + m_total_subsidy) - (m_total_new_outputs_ex_coinbase_amount + m_total_coinbase_amount + m_total_coinstake_amount + m_total_unspendable_amount)};
-        m_total_unspendable_amount += unclaimed_rewards;
-        m_total_unspendables_unclaimed_rewards += unclaimed_rewards;
+        const auto lhs{CheckedAdd(m_total_prevout_spent_amount, m_total_subsidy)};
+        auto rhs{CheckedAdd(m_total_new_outputs_ex_coinbase_amount, m_total_coinbase_amount)};
+        if (rhs) rhs = CheckedAdd(*rhs, m_total_coinstake_amount);
+        if (rhs) rhs = CheckedAdd(*rhs, m_total_unspendable_amount);
+        const auto unclaimed{lhs && rhs ? CheckedSubAmount(*lhs, *rhs) : std::nullopt};
+        if (!unclaimed) {
+            LogError("CoinStatsIndex overflow computing unclaimed_rewards\n");
+            return false;
+        }
+        const CAmount unclaimed_rewards{*unclaimed};
+        if (!AddCheckedAmount(m_total_unspendable_amount, unclaimed_rewards, "m_total_unspendable_amount") ||
+            !AddCheckedAmount(m_total_unspendables_unclaimed_rewards, unclaimed_rewards, "m_total_unspendables_unclaimed_rewards")) {
+            return false;
+        }
     } else {
         // genesis block (height == 0)
         // Blackcoin: Do NOT add GetBlockSubsidy() to m_total_subsidy here.
@@ -252,8 +307,10 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
         for (const auto& tx : block.data->vtx) {
             for (const auto& out : tx->vout) {
                 if (out.scriptPubKey.IsUnspendable()) {
-                    m_total_unspendable_amount += out.nValue;
-                    m_total_unspendables_genesis_block += out.nValue;
+                    if (!AddCheckedAmount(m_total_unspendable_amount, out.nValue, "m_total_unspendable_amount") ||
+                        !AddCheckedAmount(m_total_unspendables_genesis_block, out.nValue, "m_total_unspendables_genesis_block")) {
+                        return false;
+                    }
                 }
             }
         }
@@ -499,24 +556,26 @@ bool CoinStatsIndex::ReverseBlock(const CBlock& block, const CBlockIndex* pindex
 
             // Skip unspendable coins
             if (coin.out.scriptPubKey.IsUnspendable()) {
-                m_total_unspendable_amount -= coin.out.nValue;
-                m_total_unspendables_scripts -= coin.out.nValue;
+                if (!SubCheckedAmount(m_total_unspendable_amount, coin.out.nValue, "m_total_unspendable_amount") ||
+                    !SubCheckedAmount(m_total_unspendables_scripts, coin.out.nValue, "m_total_unspendables_scripts")) {
+                    return false;
+                }
                 continue;
             }
 
             RemoveCoinHash(m_muhash, outpoint, coin);
 
             if (tx->IsCoinBase()) {
-                m_total_coinbase_amount -= coin.out.nValue;
+                if (!SubCheckedAmount(m_total_coinbase_amount, coin.out.nValue, "m_total_coinbase_amount")) return false;
             } else if (tx->IsCoinStake()) {
                 // Blackcoin: mirror of CustomAppend for coinstake outputs.
-                m_total_coinstake_amount -= coin.out.nValue;
+                if (!SubCheckedAmount(m_total_coinstake_amount, coin.out.nValue, "m_total_coinstake_amount")) return false;
             } else {
-                m_total_new_outputs_ex_coinbase_amount -= coin.out.nValue;
+                if (!SubCheckedAmount(m_total_new_outputs_ex_coinbase_amount, coin.out.nValue, "m_total_new_outputs_ex_coinbase_amount")) return false;
             }
 
             --m_transaction_output_count;
-            m_total_amount -= coin.out.nValue;
+            if (!SubCheckedAmount(m_total_amount, coin.out.nValue, "m_total_amount")) return false;
             m_bogo_size -= GetBogoSize(coin.out.scriptPubKey);
         }
 
@@ -531,14 +590,14 @@ bool CoinStatsIndex::ReverseBlock(const CBlock& block, const CBlockIndex* pindex
 
                 ApplyCoinHash(m_muhash, outpoint, coin);
 
-                m_total_prevout_spent_amount -= coin.out.nValue;
+                if (!SubCheckedAmount(m_total_prevout_spent_amount, coin.out.nValue, "m_total_prevout_spent_amount")) return false;
                 // Blackcoin: mirror of CustomAppend coinstake input tracking.
                 if (tx->IsCoinStake()) {
-                    m_total_coinstake_input_amount -= coin.out.nValue;
+                    if (!SubCheckedAmount(m_total_coinstake_input_amount, coin.out.nValue, "m_total_coinstake_input_amount")) return false;
                 }
 
                 m_transaction_output_count++;
-                m_total_amount += coin.out.nValue;
+                if (!AddCheckedAmount(m_total_amount, coin.out.nValue, "m_total_amount")) return false;
                 m_bogo_size += GetBogoSize(coin.out.scriptPubKey);
             }
         }
@@ -548,20 +607,36 @@ bool CoinStatsIndex::ReverseBlock(const CBlock& block, const CBlockIndex* pindex
         // Mirror CustomAppend: spendable outputs were subtracted from m_total_amount
         // (and spent prevouts added back), and unspendable outputs were subtracted
         // from m_total_unspendables_scripts.
-        const CAmount block_net_created = (total_amount_before - m_total_amount) +
-                                          (unspendables_scripts_before - m_total_unspendables_scripts);
+        const auto d_amt{CheckedSubAmount(total_amount_before, m_total_amount)};
+        const auto d_unsp{CheckedSubAmount(unspendables_scripts_before, m_total_unspendables_scripts)};
+        const auto net{d_amt && d_unsp ? CheckedAdd(*d_amt, *d_unsp) : std::nullopt};
+        if (!net) {
+            LogError("CoinStatsIndex overflow computing rewind block_net_created\n");
+            return false;
+        }
 
         CAmount effective_subsidy;
         if (block.IsProofOfStake() && !Params().GetConsensus().IsProtocolV3(block.nTime)) {
-            effective_subsidy = std::max<CAmount>(0, block_net_created);
+            effective_subsidy = std::max<CAmount>(0, *net);
         } else {
             effective_subsidy = GetBlockSubsidy(pindex->nHeight, Params().GetConsensus(), block.IsProofOfStake());
         }
-        m_total_subsidy -= effective_subsidy;
+        if (!SubCheckedAmount(m_total_subsidy, effective_subsidy, "m_total_subsidy")) return false;
 
-        const CAmount unclaimed_rewards{(m_total_new_outputs_ex_coinbase_amount + m_total_coinbase_amount + m_total_coinstake_amount + m_total_unspendable_amount) - (m_total_prevout_spent_amount + m_total_subsidy)};
-        m_total_unspendable_amount -= unclaimed_rewards;
-        m_total_unspendables_unclaimed_rewards -= unclaimed_rewards;
+        auto lhs{CheckedAdd(m_total_new_outputs_ex_coinbase_amount, m_total_coinbase_amount)};
+        if (lhs) lhs = CheckedAdd(*lhs, m_total_coinstake_amount);
+        if (lhs) lhs = CheckedAdd(*lhs, m_total_unspendable_amount);
+        const auto rhs{CheckedAdd(m_total_prevout_spent_amount, m_total_subsidy)};
+        const auto unclaimed{lhs && rhs ? CheckedSubAmount(*lhs, *rhs) : std::nullopt};
+        if (!unclaimed) {
+            LogError("CoinStatsIndex overflow computing rewind unclaimed_rewards\n");
+            return false;
+        }
+        const CAmount unclaimed_rewards{*unclaimed};
+        if (!SubCheckedAmount(m_total_unspendable_amount, unclaimed_rewards, "m_total_unspendable_amount") ||
+            !SubCheckedAmount(m_total_unspendables_unclaimed_rewards, unclaimed_rewards, "m_total_unspendables_unclaimed_rewards")) {
+            return false;
+        }
     }
 
     // Check that the rolled back internal values are consistent with the DB read out

@@ -44,7 +44,9 @@
 #include <txmempool.h>
 #include <undo.h>
 #include <univalue.h>
+#include <arith_uint256.h>
 #include <util/check.h>
+#include <util/overflow.h>
 #include <util/fs.h>
 #include <util/strencodings.h>
 #include <util/translation.h>
@@ -1918,7 +1920,11 @@ static RPCHelpMan getblockstats()
         CAmount tx_total_out = 0;
         if (loop_outputs) {
             for (const CTxOut& out : tx->vout) {
-                tx_total_out += out.nValue;
+                const auto next_tx_out{CheckedAdd(tx_total_out, out.nValue)};
+                if (!next_tx_out) {
+                    throw JSONRPCError(RPC_MISC_ERROR, "Transaction output total overflow");
+                }
+                tx_total_out = *next_tx_out;
 
                 size_t out_size = GetSerializeSize(out) + PER_UTXO_OVERHEAD;
                 utxo_size_inc += out_size;
@@ -1951,7 +1957,11 @@ static RPCHelpMan getblockstats()
         }
 
         inputs += tx->vin.size(); // Don't count coinbase's fake input
-        total_out += tx_total_out; // Don't count coinbase reward
+        const auto next_total_out{CheckedAdd(total_out, tx_total_out)};
+        if (!next_total_out) {
+            throw JSONRPCError(RPC_MISC_ERROR, "Block output total overflow");
+        }
+        total_out = *next_total_out; // Don't count coinbase reward
 
         int64_t tx_size = 0;
         if (do_calculate_size) {
@@ -1983,7 +1993,11 @@ static RPCHelpMan getblockstats()
             for (const Coin& coin: txundo.vprevout) {
                 const CTxOut& prevoutput = coin.out;
 
-                tx_total_in += prevoutput.nValue;
+                const auto next_tx_in{CheckedAdd(tx_total_in, prevoutput.nValue)};
+                if (!next_tx_in) {
+                    throw JSONRPCError(RPC_MISC_ERROR, "Transaction input total overflow");
+                }
+                tx_total_in = *next_tx_in;
                 size_t prevout_size = GetSerializeSize(prevoutput) + PER_UTXO_OVERHEAD;
                 utxo_size_inc -= prevout_size;
                 utxo_size_inc_actual -= prevout_size;
@@ -1996,10 +2010,17 @@ static RPCHelpMan getblockstats()
             }
             maxfee = std::max(maxfee, txfee);
             minfee = std::min(minfee, txfee);
-            totalfee += txfee;
+            const auto next_total_fee{CheckedAdd(totalfee, txfee)};
+            if (!next_total_fee) {
+                throw JSONRPCError(RPC_MISC_ERROR, "Block total fee overflow");
+            }
+            totalfee = *next_total_fee;
 
-            // New feerate uses satoshis per virtual byte instead of per serialized byte
-            CAmount feerate = weight ? (txfee * WITNESS_SCALE_FACTOR) / weight : 0;
+            // New feerate uses satoshis per virtual byte instead of per serialized byte.
+            // Use arith_uint256 so txfee * WITNESS_SCALE_FACTOR cannot overflow int64_t.
+            CAmount feerate = weight
+                ? static_cast<CAmount>((arith_uint256{static_cast<uint64_t>(txfee)} * WITNESS_SCALE_FACTOR / static_cast<uint64_t>(weight)).GetLow64())
+                : 0;
             maxfeerate = std::max(maxfeerate, feerate);
             minfeerate = std::min(minfeerate, feerate);
         }
@@ -2011,7 +2032,9 @@ static RPCHelpMan getblockstats()
 
     UniValue ret_all(UniValue::VOBJ);
     ret_all.pushKV("avgfee", non_reward_txs ? totalfee / non_reward_txs : 0);
-    ret_all.pushKV("avgfeerate", total_weight ? (totalfee * WITNESS_SCALE_FACTOR) / total_weight : 0); // Unit: sat/vbyte
+    ret_all.pushKV("avgfeerate", total_weight
+        ? static_cast<CAmount>((arith_uint256{static_cast<uint64_t>(totalfee)} * WITNESS_SCALE_FACTOR / static_cast<uint64_t>(total_weight)).GetLow64())
+        : 0); // Unit: sat/vbyte
     ret_all.pushKV("avgtxsize", non_reward_txs ? total_size / non_reward_txs : 0);
     ret_all.pushKV("blockhash", pindex.GetBlockHash().GetHex());
     ret_all.pushKV("height", (int64_t)pindex.nHeight);
@@ -2289,7 +2312,11 @@ static RPCHelpMan scantxoutset()
             const CTxOut& txo = coin.out;
             const CBlockIndex& coinb_block{*CHECK_NONFATAL(tip->GetAncestor(coin.nHeight))};
             input_txos.push_back(txo);
-            total_in += txo.nValue;
+            const auto next_total_in{CheckedAdd(total_in, txo.nValue)};
+            if (!next_total_in || !MoneyRange(*next_total_in)) {
+                throw JSONRPCError(RPC_MISC_ERROR, "Total UTXO amount overflow");
+            }
+            total_in = *next_total_in;
 
             UniValue unspent(UniValue::VOBJ);
             unspent.pushKV("txid", outpoint.hash.GetHex());

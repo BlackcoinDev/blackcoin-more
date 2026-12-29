@@ -17,7 +17,9 @@
 #include <script/signingprovider.h>
 #include <script/solver.h>
 #include <util/check.h>
+#include <arith_uint256.h>
 #include <util/moneystr.h>
+#include <util/overflow.h>
 #include <util/time.h>
 #include <util/trace.h>
 #include <wallet/coincontrol.h>
@@ -213,21 +215,102 @@ std::vector<COutput> CoinsResult::All() const
 
 void CoinsResult::Clear() {
     coins.clear();
+    total_amount = 0;
+    total_amount_saturated = false;
+    total_effective_amount = CAmount{0};
+    total_effective_saturated = false;
+}
+
+static void RecomputeEffectiveTotal(const std::map<OutputType, std::vector<COutput>>& coins,
+                                    std::optional<CAmount>& total_effective_amount,
+                                    bool& total_effective_saturated)
+{
+    arith_uint256 pos{0};
+    arith_uint256 neg{0};
+    for (const auto& [type, vec] : coins) {
+        for (const COutput& coin : vec) {
+            if (!coin.HasEffectiveValue()) continue;
+            const CAmount eff{coin.GetEffectiveValue()};
+            if (eff >= 0) {
+                pos += arith_uint256{static_cast<uint64_t>(eff)};
+            } else {
+                neg += arith_uint256{~static_cast<uint64_t>(eff) + uint64_t{1}};
+            }
+        }
+    }
+    const arith_uint256 max_amt{static_cast<uint64_t>(std::numeric_limits<CAmount>::max())};
+    const arith_uint256 min_mag{arith_uint256{static_cast<uint64_t>(std::numeric_limits<CAmount>::max())} + 1};
+    if (pos >= neg) {
+        const arith_uint256 diff{pos - neg};
+        if (diff > max_amt) {
+            total_effective_amount = std::numeric_limits<CAmount>::max();
+            total_effective_saturated = true;
+        } else {
+            total_effective_amount = static_cast<CAmount>(diff.GetLow64());
+            total_effective_saturated = false;
+        }
+    } else {
+        const arith_uint256 diff{neg - pos};
+        if (diff > min_mag) {
+            total_effective_amount = std::numeric_limits<CAmount>::min();
+            total_effective_saturated = true;
+        } else if (diff == min_mag) {
+            total_effective_amount = std::numeric_limits<CAmount>::min();
+            total_effective_saturated = false;
+        } else {
+            total_effective_amount = -static_cast<CAmount>(diff.GetLow64());
+            total_effective_saturated = false;
+        }
+    }
 }
 
 void CoinsResult::Erase(const std::unordered_set<COutPoint, SaltedOutpointHasher>& coins_to_remove)
 {
+    bool erased_any{false};
+    bool need_recompute_raw{total_amount_saturated};
+    bool need_recompute_eff{total_effective_saturated};
     for (auto& [type, vec] : coins) {
         auto remove_it = std::remove_if(vec.begin(), vec.end(), [&](const COutput& coin) {
             // remove it if it's on the set
             if (coins_to_remove.count(coin.outpoint) == 0) return false;
+            erased_any = true;
 
-            // update cached amounts
-            total_amount -= coin.txout.nValue;
-            if (coin.HasEffectiveValue()) total_effective_amount = *total_effective_amount - coin.GetEffectiveValue();
+            // update cached amounts when not saturated; otherwise recompute after erasure
+            if (!need_recompute_raw) {
+                total_amount -= coin.txout.nValue;
+            }
+            if (!need_recompute_eff && coin.HasEffectiveValue() && total_effective_amount.has_value()) {
+                const CAmount eff{coin.GetEffectiveValue()};
+                if ((eff > 0 && *total_effective_amount < std::numeric_limits<CAmount>::min() + eff) ||
+                    (eff < 0 && *total_effective_amount > std::numeric_limits<CAmount>::max() + eff)) {
+                    need_recompute_eff = true;
+                } else {
+                    total_effective_amount = *total_effective_amount - eff;
+                }
+            }
             return true;
         });
         vec.erase(remove_it, vec.end());
+    }
+    if (!erased_any) return;
+
+    if (need_recompute_raw) {
+        arith_uint256 sum{0};
+        for (const auto& [type, vec] : coins) {
+            for (const COutput& coin : vec) {
+                sum += arith_uint256{static_cast<uint64_t>(coin.txout.nValue)};
+            }
+        }
+        if (sum > arith_uint256{static_cast<uint64_t>(std::numeric_limits<CAmount>::max())}) {
+            total_amount = std::numeric_limits<CAmount>::max();
+            total_amount_saturated = true;
+        } else {
+            total_amount = static_cast<CAmount>(sum.GetLow64());
+            total_amount_saturated = false;
+        }
+    }
+    if (need_recompute_eff) {
+        RecomputeEffectiveTotal(coins, total_effective_amount, total_effective_saturated);
     }
 }
 
@@ -241,10 +324,32 @@ void CoinsResult::Shuffle(FastRandomContext& rng_fast)
 void CoinsResult::Add(OutputType type, const COutput& out)
 {
     coins[type].emplace_back(out);
-    total_amount += out.txout.nValue;
+    if (!total_amount_saturated) {
+        if (const auto next_raw{CheckedAdd(total_amount, out.txout.nValue)}) {
+            total_amount = *next_raw;
+        } else {
+            total_amount = std::numeric_limits<CAmount>::max();
+            total_amount_saturated = true;
+        }
+    }
     if (out.HasEffectiveValue()) {
-        total_effective_amount = total_effective_amount.has_value() ?
-                *total_effective_amount + out.GetEffectiveValue() : out.GetEffectiveValue();
+        const CAmount eff{out.GetEffectiveValue()};
+        if (total_effective_saturated) {
+            // Reconcile if an opposite-sign effective value could bring the sum back in range.
+            if (total_effective_amount.has_value() &&
+                ((*total_effective_amount == std::numeric_limits<CAmount>::max() && eff < 0) ||
+                 (*total_effective_amount == std::numeric_limits<CAmount>::min() && eff > 0))) {
+                RecomputeEffectiveTotal(coins, total_effective_amount, total_effective_saturated);
+            }
+        } else if (!total_effective_amount.has_value()) {
+            total_effective_amount = eff;
+        } else if (const auto next_eff{CheckedAdd(*total_effective_amount, eff)}) {
+            total_effective_amount = *next_eff;
+        } else {
+            total_effective_amount = eff > 0 ? std::numeric_limits<CAmount>::max()
+                                             : std::numeric_limits<CAmount>::min();
+            total_effective_saturated = true;
+        }
     }
 }
 

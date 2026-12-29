@@ -6,6 +6,9 @@
 #ifndef BITCOIN_COMPRESSOR_H
 #define BITCOIN_COMPRESSOR_H
 
+#include <cstdint>
+#include <limits>
+#include <optional>
 #include <prevector.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
@@ -28,17 +31,47 @@ unsigned int GetSpecialScriptSize(unsigned int nSize);
 bool DecompressScript(CScript& script, unsigned int nSize, const CompressedScript& in);
 
 /**
+ * Try to compress amount using the legacy base-10 compression formula without
+ * uint64_t overflow.
+ *
+ * Returns std::nullopt when the legacy formula would overflow uint64_t
+ * (for example, n >= 2,049,638,230,412,172,403 on the e = 0 path; higher
+ * powers of ten overflow at correspondingly larger values).
+ */
+std::optional<uint64_t> TryCompressAmount(uint64_t nAmount);
+
+/**
  * Compress amount.
  *
  * nAmount is of type uint64_t and thus cannot be negative. If you're passing in
  * a CAmount (int64_t), make sure to properly handle the case where the amount
  * is negative before calling CompressAmount(...).
  *
- * @pre Function defined only for 0 <= nAmount <= MAX_MONEY.
+ * Returns AMOUNT_COMPRESSION_ESCAPE when the legacy formula overflows uint64_t.
  */
 uint64_t CompressAmount(uint64_t nAmount);
 
 uint64_t DecompressAmount(uint64_t nAmount);
+
+/**
+ * Reserved VARINT sentinel for AmountCompression local UTXO/undo storage.
+ *
+ * In unbounded integer arithmetic, the unique legacy inverse of UINT64_MAX is
+ * 20,496,382,304,121,724,020,000 > INT64_MAX (e = 9 outputs are always 0 mod 10,
+ * whereas UINT64_MAX is 5 mod 10), so no valid Blackcoin amount (0 <= n <= MAX_MONEY)
+ * can encode to UINT64_MAX via TryCompressAmount(). (Do not pass this sentinel to
+ * C++ uint64_t DecompressAmount(), which wraps mod 2^64 to 2,049,638,230,412,174,624;
+ * AmountCompression::Unser() intercepts the sentinel before calling DecompressAmount().)
+ *
+ * When TryCompressAmount() overflows uint64_t (or equals this sentinel),
+ * AmountCompression emits VARINT(AMOUNT_COMPRESSION_ESCAPE) followed by
+ * VARINT(raw_amount).
+ *
+ * NOTE: This is a local UTXO/undo storage format extension (NOT a P2P wire
+ * format change). New decoders read all legacy records identically, while old
+ * binaries cannot read escaped records.
+ */
+static constexpr uint64_t AMOUNT_COMPRESSION_ESCAPE{std::numeric_limits<uint64_t>::max()};
 
 /** Compact serializer for scripts.
  *
@@ -99,13 +132,26 @@ struct AmountCompression
 {
     template<typename Stream, typename I> void Ser(Stream& s, I val)
     {
-        s << VARINT(CompressAmount(val));
+        const uint64_t raw{static_cast<uint64_t>(val)};
+        const std::optional<uint64_t> compressed{TryCompressAmount(raw)};
+        if (compressed && *compressed != AMOUNT_COMPRESSION_ESCAPE) {
+            s << VARINT(*compressed);
+        } else {
+            s << VARINT(AMOUNT_COMPRESSION_ESCAPE);
+            s << VARINT(raw);
+        }
     }
     template<typename Stream, typename I> void Unser(Stream& s, I& val)
     {
         uint64_t v;
         s >> VARINT(v);
-        val = DecompressAmount(v);
+        if (v == AMOUNT_COMPRESSION_ESCAPE) {
+            uint64_t raw;
+            s >> VARINT(raw);
+            val = static_cast<I>(raw);
+        } else {
+            val = static_cast<I>(DecompressAmount(v));
+        }
     }
 };
 

@@ -3,11 +3,16 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <compressor.h>
+#include <consensus/amount.h>
 #include <script/script.h>
+#include <serialize.h>
+#include <streams.h>
 #include <test/util/random.h>
 #include <test/util/setup_common.h>
+#include <util/strencodings.h>
 
-#include <stdint.h>
+#include <cstdint>
+#include <limits>
 
 #include <boost/test/unit_test.hpp>
 
@@ -61,6 +66,94 @@ BOOST_AUTO_TEST_CASE(compress_amounts)
 
     for (uint64_t i = 0; i < 100000; i++)
         BOOST_CHECK(TestDecode(i));
+}
+
+BOOST_AUTO_TEST_CASE(compress_amounts_escape_and_bounds)
+{
+    // Exact e = 0 overflow boundary for uint64_t legacy CompressAmount().
+    constexpr uint64_t last_legacy_e0{2'049'638'230'412'172'402ULL};
+    constexpr uint64_t first_escaped_e0{2'049'638'230'412'172'403ULL};
+    // Multiple of 10 at e = 1 still fits in legacy uint64_t encoding.
+    constexpr uint64_t legacy_e1{2'049'638'230'412'172'410ULL};
+    // Arbitrary uint64_t max (ends in 5, so takes the e = 0 overflow path).
+    constexpr uint64_t max_u64{std::numeric_limits<uint64_t>::max()};
+
+    // Verify TryCompressAmount() boundaries across e = 0 and e = 1.
+    const auto enc_last_legacy = TryCompressAmount(last_legacy_e0);
+    BOOST_REQUIRE(enc_last_legacy.has_value());
+    BOOST_CHECK(*enc_last_legacy != AMOUNT_COMPRESSION_ESCAPE);
+    BOOST_CHECK_EQUAL(DecompressAmount(*enc_last_legacy), last_legacy_e0);
+    BOOST_CHECK_EQUAL(CompressAmount(last_legacy_e0), *enc_last_legacy);
+
+    BOOST_CHECK(!TryCompressAmount(first_escaped_e0).has_value());
+    BOOST_CHECK_EQUAL(CompressAmount(first_escaped_e0), AMOUNT_COMPRESSION_ESCAPE);
+
+    const auto enc_legacy_e1 = TryCompressAmount(legacy_e1);
+    BOOST_REQUIRE(enc_legacy_e1.has_value());
+    BOOST_CHECK(*enc_legacy_e1 != AMOUNT_COMPRESSION_ESCAPE);
+    BOOST_CHECK_EQUAL(DecompressAmount(*enc_legacy_e1), legacy_e1);
+
+    // Exercise the e = 9 legacy branch (for any uint64_t input, n / 10^9 cannot overflow
+    // 1 + (n - 1)*10 + 9 = 10*n in uint64_t, and e = 9 outputs are always 0 mod 10 != 5).
+    for (const uint64_t val_e9 : {1'000'000'000ULL,
+                                  1'000'000'000'000'000'000ULL,
+                                  9'000'000'000'000'000'000ULL,
+                                  18'000'000'000'000'000'000ULL}) {
+        const auto enc_e9 = TryCompressAmount(val_e9);
+        BOOST_REQUIRE(enc_e9.has_value());
+        BOOST_CHECK(*enc_e9 != AMOUNT_COMPRESSION_ESCAPE);
+        BOOST_CHECK_EQUAL(*enc_e9 % 10, 0U);
+        BOOST_CHECK_EQUAL(DecompressAmount(*enc_e9), val_e9);
+        BOOST_CHECK_EQUAL(CompressAmount(val_e9), *enc_e9);
+    }
+
+    BOOST_CHECK(!TryCompressAmount(static_cast<uint64_t>(MAX_MONEY) - 1).has_value());
+    BOOST_CHECK(!TryCompressAmount(static_cast<uint64_t>(MAX_MONEY)).has_value());
+    BOOST_CHECK(!TryCompressAmount(max_u64).has_value());
+
+    // In C++ uint64_t, DecompressAmount(UINT64_MAX) wraps mod 2^64 (to 2,049,638,230,412,174,624);
+    // verify the real invariant that no valid uint64_t amount round-trips to AMOUNT_COMPRESSION_ESCAPE.
+    const auto wrapped_escape_roundtrip = TryCompressAmount(DecompressAmount(AMOUNT_COMPRESSION_ESCAPE));
+    BOOST_CHECK(!wrapped_escape_roundtrip.has_value() || *wrapped_escape_roundtrip != AMOUNT_COMPRESSION_ESCAPE);
+
+    // Legacy amounts must serialize byte-identically to raw VARINT(CompressAmount(val)).
+    for (const CAmount val : {CAmount{0}, CAmount{1}, CENT, COIN, 50 * COIN, 21'000'000 * COIN,
+                              static_cast<CAmount>(last_legacy_e0), static_cast<CAmount>(legacy_e1)}) {
+        DataStream actual{};
+        DataStream expected{};
+        actual << Using<AmountCompression>(val);
+        expected << VARINT(CompressAmount(static_cast<uint64_t>(val)));
+        BOOST_CHECK_EQUAL(HexStr(actual), HexStr(expected));
+
+        CAmount decoded{-1};
+        actual >> Using<AmountCompression>(decoded);
+        BOOST_CHECK_EQUAL(decoded, val);
+        BOOST_CHECK(actual.empty());
+    }
+
+    // Overflowing amounts use VARINT(AMOUNT_COMPRESSION_ESCAPE) + VARINT(raw) and round-trip losslessly.
+    for (const CAmount val : {static_cast<CAmount>(first_escaped_e0),
+                              MAX_MONEY - 1,
+                              MAX_MONEY}) {
+        DataStream actual{};
+        DataStream expected{};
+        actual << Using<AmountCompression>(val);
+        expected << VARINT(AMOUNT_COMPRESSION_ESCAPE) << VARINT(static_cast<uint64_t>(val));
+        BOOST_CHECK_EQUAL(HexStr(actual), HexStr(expected));
+
+        CAmount decoded{-1};
+        actual >> Using<AmountCompression>(decoded);
+        BOOST_CHECK_EQUAL(decoded, val);
+        BOOST_CHECK(actual.empty());
+    }
+
+    // Verify arbitrary uint64_t escaped round-trip (above MAX_MONEY).
+    DataStream ds_u64{};
+    ds_u64 << Using<AmountCompression>(max_u64);
+    uint64_t decoded_u64{0};
+    ds_u64 >> Using<AmountCompression>(decoded_u64);
+    BOOST_CHECK_EQUAL(decoded_u64, max_u64);
+    BOOST_CHECK(ds_u64.empty());
 }
 
 BOOST_AUTO_TEST_CASE(compress_script_to_ckey_id)

@@ -182,7 +182,8 @@ void SimulationTest(CCoinsView* base, bool fake_best_block)
 
             if (InsecureRandRange(5) == 0 || coin.IsSpent()) {
                 Coin newcoin;
-                newcoin.out.nValue = InsecureRandMoneyAmount();
+                // Exercise both legacy and escaped AmountCompression records across [0, MAX_MONEY].
+                newcoin.out.nValue = static_cast<CAmount>(InsecureRandRange(static_cast<uint64_t>(MAX_MONEY) + 1));
                 newcoin.nHeight = 1;
 
                 // Infrequently test adding unspendable coins.

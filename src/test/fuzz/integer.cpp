@@ -70,13 +70,20 @@ FUZZ_TARGET(integer, .init = initialize_integer)
 
     const Consensus::Params& consensus_params = Params().GetConsensus();
     (void)CheckProofOfWork(u256, u32, consensus_params);
-    if (u64 <= MAX_MONEY) {
-        const uint64_t compressed_money_amount = CompressAmount(u64);
-        assert(u64 == DecompressAmount(compressed_money_amount));
-        static const uint64_t compressed_money_amount_max = CompressAmount(MAX_MONEY - 1);
-        assert(compressed_money_amount <= compressed_money_amount_max);
+    if (u64 <= static_cast<uint64_t>(MAX_MONEY)) {
+        const CAmount amount{static_cast<CAmount>(u64)};
+        DataStream ds{};
+        ds << Using<AmountCompression>(amount);
+        CAmount decoded{-1};
+        ds >> Using<AmountCompression>(decoded);
+        assert(decoded == amount);
+        assert(ds.empty());
+    }
+    if (const std::optional<uint64_t> compressed = TryCompressAmount(u64)) {
+        assert(u64 == DecompressAmount(*compressed));
+        assert(CompressAmount(u64) == *compressed);
     } else {
-        (void)CompressAmount(u64);
+        assert(CompressAmount(u64) == AMOUNT_COMPRESSION_ESCAPE);
     }
     constexpr uint256 u256_min{"0000000000000000000000000000000000000000000000000000000000000000"};
     constexpr uint256 u256_max{"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};

@@ -124,8 +124,8 @@ class SignRawTransactionWithWalletTest(BitcoinTestFramework):
         assert_equal(rawTxSigned['errors'][1]['vout'], inputs[2]['vout'])
         assert not rawTxSigned['errors'][0]['witness']
 
-        # Now test signing failure for transaction with input witnesses
-        p2wpkh_raw_tx = "01000000000102fff7f7881a8099afa6940d42d1e7f6362bec38171ea3edf433541db4e4ad969f00000000494830450221008b9d1dc26ba6a9cb62127b02742fa9d754cd3bebf337f7a55d114c8e5cdd30be022040529b194ba3f9281a99f2b1c0a19c0489bc22ede944ccf4ecbab4cc618ef3ed01eeffffffef51e1b804cc89d182d279655c3aa89e815b1b309fe287d9b2b55d57b90ec68a0100000000ffffffff02202cb206000000001976a9148280b37df378db99f66f85c95a783a76ac7a6d5988ac9093510d000000001976a9143bde42dbee7e4dbe6a21b2d50ce2f0167faa815988ac000247304402203609e17b84f6a7d30c80bfa610b5b4542f32a8a0d5447a12fb1366d7f01cc44a0220573a954c4518331561406f90300e8f3358f51928d43c212a8caed02de67eebee0121025476c2e83188368da1ff3e292e7acafcdb3566bb0ad253f62fc70f07aeee635711000000"
+        # Now test signing failure for transaction with input witnesses (Blackcoin v1 format includes 4-byte nTime=0)
+        p2wpkh_raw_tx = "0100000000000000000102fff7f7881a8099afa6940d42d1e7f6362bec38171ea3edf433541db4e4ad969f00000000494830450221008b9d1dc26ba6a9cb62127b02742fa9d754cd3bebf337f7a55d114c8e5cdd30be022040529b194ba3f9281a99f2b1c0a19c0489bc22ede944ccf4ecbab4cc618ef3ed01eeffffffef51e1b804cc89d182d279655c3aa89e815b1b309fe287d9b2b55d57b90ec68a0100000000ffffffff02202cb206000000001976a9148280b37df378db99f66f85c95a783a76ac7a6d5988ac9093510d000000001976a9143bde42dbee7e4dbe6a21b2d50ce2f0167faa815988ac000247304402203609e17b84f6a7d30c80bfa610b5b4542f32a8a0d5447a12fb1366d7f01cc44a0220573a954c4518331561406f90300e8f3358f51928d43c212a8caed02de67eebee0121025476c2e83188368da1ff3e292e7acafcdb3566bb0ad253f62fc70f07aeee635711000000"
 
         rawTxSigned = self.nodes[0].signrawtransactionwithwallet(p2wpkh_raw_tx)
 
@@ -196,7 +196,7 @@ class SignRawTransactionWithWalletTest(BitcoinTestFramework):
         utxo1 = self.create_outpoints(self.nodes[0], outputs=[{address: 1}])[0]
         self.generate(self.nodes[0], 1)
         utxo2 = self.nodes[0].listunspent()[0]
-        amt = Decimal(1) + utxo2["amount"] - Decimal(0.00001)
+        amt = Decimal(1) + utxo2["amount"] - Decimal("0.001")
         tx = self.nodes[0].createrawtransaction(
             [{**utxo1, "sequence": 1},{"txid": utxo2["txid"], "vout": utxo2["vout"]}],
             [{self.nodes[0].getnewaddress(): amt}],
@@ -219,18 +219,32 @@ class SignRawTransactionWithWalletTest(BitcoinTestFramework):
         self.nodes[0].walletpassphrase("password", 9999)
         getcontext().prec = 8
 
-        # Make sure CLTV is active
-        assert self.nodes[0].getdeploymentinfo()['deployments']['bip65']['active']
-
-        # Create a P2WSH script with CLTV
-        script = CScript([100, OP_CHECKLOCKTIMEVERIFY, OP_DROP])
+        # Create a P2WSH script with CLTV (Blackcoin COINBASE_MATURITY is 10, so chain height is < 100)
+        script = CScript([COINBASE_MATURITY, OP_CHECKLOCKTIMEVERIFY, OP_DROP])
         address = script_to_p2wsh(script)
 
-        # Fund that address and make the spend
+        # Fund that address and prepare spending inputs
         utxo1 = self.create_outpoints(self.nodes[0], outputs=[{address: 1}])[0]
         self.generate(self.nodes[0], 1)
         utxo2 = self.nodes[0].listunspent()[0]
-        amt = Decimal(1) + utxo2["amount"] - Decimal(0.00001)
+        amt = Decimal(1) + utxo2["amount"] - Decimal("0.001")
+
+        # Verify CLTV is enforced: a spend with locktime below COINBASE_MATURITY must fail
+        # both script verification during signing and mempool acceptance.
+        tx_bad = self.nodes[0].createrawtransaction(
+            [utxo1, {"txid": utxo2["txid"], "vout": utxo2["vout"]}],
+            [{self.nodes[0].getnewaddress(): amt}],
+            COINBASE_MATURITY - 1
+        )
+        ctx_bad = tx_from_hex(tx_bad)
+        ctx_bad.wit.vtxinwit.append(CTxInWitness())
+        ctx_bad.wit.vtxinwit[0].scriptWitness.stack = [CScript([OP_TRUE]), script]
+        signed_bad = self.nodes[0].signrawtransactionwithwallet(ctx_bad.serialize_with_witness().hex())
+        assert_equal(signed_bad["complete"], False)
+        assert any("Locktime requirement not satisfied" in e["error"] for e in signed_bad["errors"])
+        assert_raises_rpc_error(-26, "Locktime requirement not satisfied", self.nodes[0].sendrawtransaction, signed_bad["hex"], 0)
+
+        # Valid spend with locktime at/above COINBASE_MATURITY
         tx = self.nodes[0].createrawtransaction(
             [utxo1, {"txid": utxo2["txid"], "vout": utxo2["vout"]}],
             [{self.nodes[0].getnewaddress(): amt}],

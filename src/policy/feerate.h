@@ -11,6 +11,7 @@
 
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -49,9 +50,18 @@ public:
     CFeeRate(const CAmount& nFeePaid, uint32_t num_bytes);
 
     /**
+     * Return the fee in satoshis for the given vsize in vbytes, or std::nullopt
+     * if the result cannot be represented in [-MAX_MONEY, MAX_MONEY].
+     * If the calculated fee would have fractional satoshis, then the
+     * returned fee will always be rounded up to the nearest satoshi.
+     */
+    std::optional<CAmount> GetFeeChecked(uint32_t num_bytes) const;
+
+    /**
      * Return the fee in satoshis for the given vsize in vbytes.
      * If the calculated fee would have fractional satoshis, then the
      * returned fee will always be rounded up to the nearest satoshi.
+     * Out-of-range results saturate to [-MAX_MONEY, MAX_MONEY].
      */
     CAmount GetFee(uint32_t num_bytes) const;
 

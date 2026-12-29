@@ -24,8 +24,6 @@
 
 #include <boost/test/unit_test.hpp>
 
-#include <consensus/tx_verify.h>
-
 using namespace util::hex_literals;
 
 int ApplyTxInUndo(Coin&& undo, CCoinsViewCache& view, const COutPoint& out);

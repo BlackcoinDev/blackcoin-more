@@ -73,7 +73,6 @@
 #ifdef ENABLE_WALLET
 #include <wallet/rpc/staking.h>
 #include <wallet/staking.h>
-#include <node/miner.h>
 #endif
 
 using interfaces::BlockRef;

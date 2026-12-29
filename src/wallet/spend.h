@@ -57,10 +57,12 @@ struct CoinsResult {
     std::optional<CAmount> GetEffectiveTotalAmount() {return total_effective_amount; }
 
 private:
-    /** Sum of all available coins raw value */
+    /** Sum of all available coins raw value (clamped when total_amount_saturated is true) */
     CAmount total_amount{0};
+    bool total_amount_saturated{false};
     /** Sum of all available coins effective value (each output value minus fees required to spend it) */
     std::optional<CAmount> total_effective_amount{0};
+    bool total_effective_saturated{false};
 };
 
 struct CoinFilterParams {

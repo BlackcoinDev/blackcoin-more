@@ -175,7 +175,7 @@ FUZZ_TARGETS=(
 
 run_unit_tests() {
   local extra_suites=("$@")
-  local suites=("${UNIT_SUITES[@]}" "${extra_suites[@]}")
+  local suites=("${UNIT_SUITES[@]}" ${extra_suites[@]+"${extra_suites[@]}"})
   local suites_csv
   suites_csv="$(IFS=,; echo "${suites[*]}")"
   echo "==> Running ${#suites[@]} core C++ unit test suites"
@@ -266,7 +266,7 @@ case "$MODE" in
       -DWITH_CCACHE=ON \
       -DPython3_EXECUTABLE="$CI_PYTHON" \
       -DENABLE_SSE2=OFF \
-      "${CMAKE_EXTRA[@]}"
+      ${CMAKE_EXTRA[@]+"${CMAKE_EXTRA[@]}"}
 
     cmake --build "$BUILD_DIR" -j "$JOBS"
     run_unit_tests
@@ -358,7 +358,7 @@ case "$MODE" in
         "UBSAN_OPTIONS=${UBSAN_OPTS}" \
         "ASAN_OPTIONS=${ASAN_OPTS}" \
         "LSAN_OPTIONS=${LSAN_OPTS}" \
-        "${SYMBOLIZER_ENV[@]}" \
+        ${SYMBOLIZER_ENV[@]+"${SYMBOLIZER_ENV[@]}"} \
         "${BUILD_DIR}/bin/fuzz" -max_total_time="$FUZZ_SECONDS" -print_final_stats=1 "$corpus_dir"
     done
     ;;

@@ -6,7 +6,6 @@
 #include <test/fuzz/FuzzedDataProvider.h>
 #include <test/fuzz/fuzz.h>
 #include <test/fuzz/util.h>
-#include <util/time.h>
 
 #include <cstdint>
 #include <optional>
@@ -15,8 +14,6 @@
 
 FUZZ_TARGET(primitives_transaction)
 {
-    // CMutableTransaction() initializes nTime via GetAdjustedTimeSeconds().
-    SetMockTime(1610000000);
     FuzzedDataProvider fuzzed_data_provider(buffer.data(), buffer.size());
     const CScript script = ConsumeScript(fuzzed_data_provider);
     const std::optional<COutPoint> out_point = ConsumeDeserializable<COutPoint>(fuzzed_data_provider);

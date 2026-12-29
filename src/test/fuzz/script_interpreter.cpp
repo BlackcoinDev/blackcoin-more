@@ -8,7 +8,6 @@
 #include <test/fuzz/fuzz.h>
 #include <test/fuzz/util.h>
 #include <util/check.h>
-#include <util/time.h>
 
 #include <cstdint>
 #include <optional>
@@ -19,8 +18,6 @@ bool CastToBool(const std::vector<unsigned char>& vch);
 
 FUZZ_TARGET(script_interpreter)
 {
-    // CMutableTransaction() initializes nTime via GetAdjustedTimeSeconds().
-    SetMockTime(1610000000);
     FuzzedDataProvider fuzzed_data_provider(buffer.data(), buffer.size());
     {
         const CScript script_code = ConsumeScript(fuzzed_data_provider);
@@ -53,8 +50,6 @@ FUZZ_TARGET(script_interpreter)
 /** Differential fuzzing for SignatureHash with and without cache. */
 FUZZ_TARGET(sighash_cache)
 {
-    // ConsumeTransaction() constructs CMutableTransaction(), which calls GetAdjustedTimeSeconds().
-    SetMockTime(1610000000);
     FuzzedDataProvider provider(buffer.data(), buffer.size());
 
     // Get inputs to the sighash function that won't change across types.

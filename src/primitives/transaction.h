@@ -457,6 +457,13 @@ struct CMutableTransaction
     }
 };
 
+inline void SetLegacyTransactionTime(CMutableTransaction& tx, int64_t now)
+{
+    tx.nTime = static_cast<int32_t>(tx.version) < 2
+        ? static_cast<uint32_t>(now)
+        : 0;
+}
+
 typedef std::shared_ptr<const CTransaction> CTransactionRef;
 template <typename Tx> static inline CTransactionRef MakeTransactionRef(Tx&& txIn) { return std::make_shared<const CTransaction>(std::forward<Tx>(txIn)); }
 

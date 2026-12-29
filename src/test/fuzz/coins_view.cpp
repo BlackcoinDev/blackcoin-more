@@ -44,7 +44,7 @@ void initialize_coins_view()
 
 FUZZ_TARGET(coins_view, .init = initialize_coins_view)
 {
-    // CMutableTransaction() initializes nTime via GetAdjustedTimeSeconds().
+    // Consensus::CheckTxInputs() falls back to GetAdjustedTimeSeconds() when nTime == 0 for v2 txs.
     SetMockTime(1610000000);
     FuzzedDataProvider fuzzed_data_provider{buffer.data(), buffer.size()};
     bool good_data{true};

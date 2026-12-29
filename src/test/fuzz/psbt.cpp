@@ -11,7 +11,6 @@
 #include <test/fuzz/fuzz.h>
 #include <test/util/random.h>
 #include <util/check.h>
-#include <util/time.h>
 
 #include <cstdint>
 #include <optional>
@@ -25,8 +24,6 @@ using node::PSBTInputAnalysis;
 FUZZ_TARGET(psbt)
 {
     SeedRandomStateForTest(SeedRand::ZEROS);
-    // CMutableTransaction() initializes nTime via GetAdjustedTimeSeconds().
-    SetMockTime(1610000000);
     FuzzedDataProvider fuzzed_data_provider{buffer.data(), buffer.size()};
     PartiallySignedTransaction psbt_mut;
     std::string error;

@@ -189,12 +189,8 @@ void SimulationTest(CCoinsView* base, bool fake_best_block)
 
             if (m_rng.randrange(5) == 0 || coin.IsSpent()) {
                 Coin newcoin;
-                // Blackcoin's MAX_MONEY is INT64_MAX (~9.22e18), but CompressAmount() in
-                // src/compressor.cpp computes 1 + (n*9 + d - 1)*10 + e in uint64_t, which
-                // overflows above ~2.0496e18 satoshis (~20.5B BLK, far above real supply).
-                // Bound the LevelDB simulation amount so round-trip serialization is lossless.
-                constexpr uint64_t MAX_COMPRESSIBLE_AMOUNT{2'000'000'000'000'000'000ULL};
-                newcoin.out.nValue = static_cast<CAmount>(m_rng.randrange(MAX_COMPRESSIBLE_AMOUNT + 1));
+                // Exercise both legacy and escaped AmountCompression records across [0, MAX_MONEY].
+                newcoin.out.nValue = static_cast<CAmount>(m_rng.randrange(static_cast<uint64_t>(MAX_MONEY) + 1));
                 newcoin.nHeight = 1;
 
                 // Infrequently test adding unspendable coins.

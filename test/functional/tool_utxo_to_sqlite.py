@@ -15,6 +15,7 @@ from test_framework.key import ECKey
 from test_framework.messages import (
     COutPoint,
     CTxOut,
+    ser_compact_size,
 )
 from test_framework.crypto.muhash import MuHash3072
 from test_framework.script import (
@@ -36,6 +37,44 @@ from test_framework.util import (
     assert_equal,
 )
 from test_framework.wallet import MiniWallet
+
+
+def write_varint(n):
+    """Equivalent of `WriteVarInt()` (see serialize.h)."""
+    tmp = bytearray()
+    i = 0
+    while True:
+        tmp.append((n & 0x7f) | (0x80 if i > 0 else 0x00))
+        if n <= 0x7f:
+            break
+        n = (n >> 7) - 1
+        i += 1
+    tmp.reverse()
+    return bytes(tmp)
+
+
+def compress_amount_legacy(n):
+    """Equivalent of legacy `CompressAmount()` for non-overflowing values."""
+    if n == 0:
+        return 0
+    e = 0
+    while (n % 10 == 0) and e < 9:
+        n //= 10
+        e += 1
+    if e < 9:
+        d = n % 10
+        n //= 10
+        return 1 + (n * 9 + d - 1) * 10 + e
+    return 1 + (n - 1) * 10 + 9
+
+
+def serialize_amount_compression(n):
+    """Equivalent of `AmountCompression::Ser()` (see compressor.h)."""
+    escape = (1 << 64) - 1
+    compressed = compress_amount_legacy(n)
+    if compressed < escape:
+        return write_varint(compressed)
+    return write_varint(escape) + write_varint(n)
 
 
 def calculate_muhash_from_sqlite_utxos(filename):
@@ -112,6 +151,42 @@ class UtxoToSqliteTest(BitcoinTestFramework):
         muhash_sqlite = calculate_muhash_from_sqlite_utxos(output_filename)
         muhash_compact_serialized = node.gettxoutsetinfo('muhash')['muhash']
         assert_equal(muhash_sqlite, muhash_compact_serialized)
+
+        self.log.info('Verify utxo_to_sqlite.py decodes legacy and escaped AmountCompression records')
+        escaped_values = [
+            0,
+            21_000_000 * 100_000_000,
+            2_049_638_230_412_172_402,  # last legacy e = 0 value
+            2_049_638_230_412_172_403,  # first escaped e = 0 value
+            2_049_638_230_412_172_410,  # legacy e >= 1 value
+            (1 << 63) - 2,              # MAX_MONEY - 1 (escaped)
+            (1 << 63) - 1,              # MAX_MONEY (escaped)
+        ]
+        # Verify legacy vector encoding matches existing CompressAmount() output byte-for-byte.
+        assert_equal(serialize_amount_compression(21_000_000 * 100_000_000), write_varint(0x1406f40))
+        escaped_dump = os.path.join(self.options.tmpdir, "utxos_escaped.dat")
+        escaped_sqlite = os.path.join(self.options.tmpdir, "utxos_escaped.sqlite")
+        with open(escaped_dump, "wb") as f:
+            f.write(b"utxo\xff")
+            f.write((2).to_bytes(2, "little"))
+            f.write(b"\x70\x35\x22\x06")  # regtest magic
+            f.write(b"\x01" * 32)         # block hash
+            f.write(len(escaped_values).to_bytes(8, "little"))
+            f.write(b"\x02" * 32)         # prevout txid
+            f.write(ser_compact_size(len(escaped_values)))
+            for vout, val in enumerate(escaped_values):
+                f.write(ser_compact_size(vout))
+                f.write(write_varint(1 << 2))  # height 1, not coinbase/coinstake
+                f.write(write_varint(0))       # nTime = 0
+                f.write(serialize_amount_compression(val))
+                f.write(write_varint(6 + 1))   # uncompressed script of length 1
+                f.write(b"\x51")               # OP_1
+        subprocess.run([sys.executable, utxo_to_sqlite_path, escaped_dump, escaped_sqlite],
+                       check=True, stderr=subprocess.STDOUT)
+        con = sqlite3.connect(escaped_sqlite)
+        rows = con.execute("SELECT vout, value FROM utxos ORDER BY vout").fetchall()
+        con.close()
+        assert_equal(rows, list(enumerate(escaped_values)))
 
 
 if __name__ == "__main__":

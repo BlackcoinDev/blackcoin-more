@@ -50,6 +50,9 @@ def read_compactsize(f):
     return n
 
 
+AMOUNT_COMPRESSION_ESCAPE = (1 << 64) - 1
+
+
 def decompress_amount(x):
     """Equivalent of `DecompressAmount()` (see compressor module)."""
     if x == 0:
@@ -68,6 +71,14 @@ def decompress_amount(x):
         n *= 10
         e -= 1
     return n
+
+
+def read_compressed_amount(f):
+    """Equivalent of `AmountCompression::Unser()` (see compressor module)."""
+    v = read_varint(f)
+    if v == AMOUNT_COMPRESSION_ESCAPE:
+        return read_varint(f)
+    return decompress_amount(v)
 
 
 def decompress_script(f):
@@ -160,7 +171,7 @@ def main():
         is_coinbase = code & 1
         is_coinstake = (code >> 1) & 1
         coin_time = read_varint(f)
-        amount = decompress_amount(read_varint(f))
+        amount = read_compressed_amount(f)
         scriptpubkey = decompress_script(f).hex()
         write_batch.append((prevout_hash, prevout_index, amount, is_coinbase, is_coinstake, coin_time, height, scriptpubkey))
         if height > max_height:

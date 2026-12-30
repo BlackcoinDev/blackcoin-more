@@ -528,21 +528,28 @@ public:
     {
         return m_wallet->m_staker_active.load();
     }
+    bool canStake(std::string& reason) override
+    {
+        return CanWalletStake(*m_wallet, &reason);
+    }
     bool getWalletUnlockStakingOnly() override
     {
         return m_wallet->m_wallet_unlock_staking_only;
     }
-    void setWalletUnlockStakingOnly(bool unlock) override
+    bool setWalletUnlockStakingOnly(bool unlock) override
     {
         if (unlock) {
             std::string reason;
             if (!CanWalletStake(*m_wallet, &reason)) {
-                m_wallet->WalletLogPrintf("Unlock for staking only disabled: %s\n", reason);
+                m_wallet->WalletLogPrintf("Unlock for staking only rejected: %s\n", reason);
                 m_wallet->m_wallet_unlock_staking_only = false;
-                return;
+                // Fail closed so a rejected staking-only request never leaves the wallet unlocked for spending.
+                m_wallet->Lock();
+                return false;
             }
         }
         m_wallet->m_wallet_unlock_staking_only = unlock;
+        return true;
     }
     void setEnabledStaking(bool enabled) override
     {

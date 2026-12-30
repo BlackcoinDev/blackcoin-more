@@ -624,9 +624,9 @@ bool WalletModel::getWalletUnlockStakingOnly()
     return m_wallet->getWalletUnlockStakingOnly();
 }
 
-void WalletModel::setWalletUnlockStakingOnly(bool unlock)
+bool WalletModel::setWalletUnlockStakingOnly(bool unlock)
 {
-    m_wallet->setWalletUnlockStakingOnly(unlock);
+    return m_wallet->setWalletUnlockStakingOnly(unlock);
 }
 
 void WalletModel::checkStakeWeightChanged()

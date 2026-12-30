@@ -4,6 +4,7 @@
 
 #include <rpc/util.h>
 #include <wallet/rpc/util.h>
+#include <wallet/staking.h>
 #include <wallet/wallet.h>
 
 
@@ -72,6 +73,12 @@ RPCHelpMan walletpassphrase()
         // Apply staking_only inside Unlock() only after passphrase verification succeeds
         // so failed attempts cannot transiently clear m_wallet_unlock_staking_only.
         const bool staking_only = !request.params[2].isNull() && request.params[2].get_bool();
+        if (staking_only) {
+            std::string reason;
+            if (!CanWalletStake(*pwallet, &reason)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, reason);
+            }
+        }
 
         if (!pwallet->Unlock(strWalletPass, staking_only)) {
             // Check if the passphrase has a null character (see #27067 for details)

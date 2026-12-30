@@ -477,6 +477,12 @@ class AvoidReuseTest(BitcoinTestFramework):
         w.setwalletflag("avoid_reuse", True)
         assert_equal(w.getstakinginfo()["error"], expected_err)
         assert_equal(w.staking(True)["staking"], False)
+
+        # Encrypting the avoid_reuse wallet: staking-only unlock must fail, full unlock still works.
+        w.encryptwallet("testpass")
+        assert_raises_rpc_error(-4, expected_err, w.walletpassphrase, "testpass", 60, True)
+        w.walletpassphrase("testpass", 60, False)
+        w.walletlock()
         w.unloadwallet()
 
 

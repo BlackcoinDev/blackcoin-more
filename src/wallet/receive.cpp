@@ -304,7 +304,10 @@ bool CachedTxIsTrusted(const CWallet& wallet, const CWalletTx& wtx)
 Balance GetBalance(const CWallet& wallet, const int min_depth, bool avoid_reuse)
 {
     Balance ret;
-    isminefilter reuse_filter = avoid_reuse ? ISMINE_NO : ISMINE_USED;
+    // The cached credit filter depends on WALLET_FLAG_AVOID_REUSE: only exclude
+    // reused outputs while the flag is enabled, otherwise outputs previously
+    // marked spent stay hidden after running `setwalletflag avoid_reuse false`.
+    isminefilter reuse_filter = (avoid_reuse && wallet.IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE)) ? ISMINE_NO : ISMINE_USED;
     {
         LOCK(wallet.cs_wallet);
         std::set<uint256> trusted_parents;

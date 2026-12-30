@@ -100,6 +100,7 @@ class AvoidReuseTest(BitcoinTestFramework):
         self.test_all_destination_groups_are_used()
         reset_balance(self.nodes[1], self.nodes[0].getnewaddress())
         self.test_rpc_avoid_reuse_wiring()
+        self.test_staking_incompatibility()
 
     def test_persistence(self):
         '''Test that wallet files persist the avoid_reuse flag.'''
@@ -434,6 +435,49 @@ class AvoidReuseTest(BitcoinTestFramework):
         # sendmany with avoid_reuse=False should actually spend the dirty output
         node.sendmany(dummy="", amounts={retaddr: 10}, avoid_reuse=False)
         assert_balances(node, mine={"used": 0, "trusted": 5})
+
+    def test_staking_incompatibility(self):
+        '''Verify avoid_reuse hard-disables staking across auto-start, RPC, and setwalletflag.'''
+        self.log.info("Test avoid_reuse staking incompatibility and recovery")
+        expected_err = "avoid_reuse is incompatible with Proof-of-Stake staking; disable avoid_reuse with setwalletflag before staking"
+
+        # Restart node 1 with -staking=1 so automatic staking startup is exercised.
+        self.restart_node(1, extra_args=['-staking=1'])
+        self.connect_nodes(0, 1)
+
+        # createwallet(avoid_reuse=True) must return the incompatibility warning.
+        cw = self.nodes[1].createwallet(wallet_name="ar_stake", avoid_reuse=True)
+        assert "warnings" in cw and any(expected_err in w for w in cw["warnings"]), f"missing warning in {cw}"
+        w = self.nodes[1].get_wallet_rpc("ar_stake")
+
+        # Automatic startup with -staking=1 must not enable staking on an avoid_reuse wallet.
+        info = w.getstakinginfo()
+        assert_equal(info["enabled"], False)
+        assert_equal(info["staking"], False)
+        assert_equal(info["weight"], 0)
+        assert_equal(info["error"], expected_err)
+
+        # staking(True) must fail cleanly with the incompatibility message.
+        res = w.staking(True)
+        assert_equal(res["staking"], False)
+        assert_equal(res["error"], expected_err)
+
+        # Disabling avoid_reuse restores staking eligibility.
+        w.setwalletflag("avoid_reuse", False)
+        res = w.staking(True)
+        assert_equal(res["staking"], True)
+        assert "error" not in res
+        assert "error" not in w.getstakinginfo()
+
+        # Re-enabling avoid_reuse while staking is active must be rejected.
+        assert_raises_rpc_error(-4, "Cannot enable avoid_reuse while staking is active", w.setwalletflag, "avoid_reuse", True)
+
+        # Stopping staking allows re-enabling avoid_reuse, which again reports the conflict.
+        assert_equal(w.staking(False)["staking"], False)
+        w.setwalletflag("avoid_reuse", True)
+        assert_equal(w.getstakinginfo()["error"], expected_err)
+        assert_equal(w.staking(True)["staking"], False)
+        w.unloadwallet()
 
 
 if __name__ == '__main__':

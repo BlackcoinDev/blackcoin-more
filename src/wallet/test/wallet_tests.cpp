@@ -1448,5 +1448,83 @@ BOOST_FIXTURE_TEST_CASE(migrate_legacy_watchonly_unknown_witness_script, Testing
     }
 }
 
+// blackcoin: verify avoid_reuse hard-disables staking via CanWalletStake(),
+// GetStakingDisabledReason(), GetStakeWeight(), CreateCoinStake(), and StartStake().
+BOOST_FIXTURE_TEST_CASE(avoid_reuse_disables_staking, TestChain100Setup)
+{
+    const std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(m_node.chain.get(), "", CreateMockableWalletDatabase());
+    CTxDestination dest_p2wpkh;
+    {
+        LOCK(wallet->cs_wallet);
+        wallet->SetWalletFlag(WALLET_FLAG_DESCRIPTORS);
+        wallet->SetupDescriptorScriptPubKeyMans();
+        dest_p2wpkh = *Assert(wallet->GetNewDestination(OutputType::BECH32, ""));
+    }
+
+    // Fund wallet with a mature stakeable P2WPKH output.
+    CMutableTransaction mtx;
+    mtx.vin.push_back(CTxIn{m_coinbase_txns[0]->GetHash(), 0});
+    mtx.vout.emplace_back(1000 * COIN, GetScriptForDestination(dest_p2wpkh));
+    {
+        FillableSigningProvider keystore;
+        keystore.AddKey(coinbaseKey);
+        std::map<COutPoint, Coin> coins;
+        coins[mtx.vin[0].prevout].out = m_coinbase_txns[0]->vout[0];
+        std::map<int, bilingual_str> input_errors;
+        BOOST_REQUIRE(SignTransaction(mtx, &keystore, coins, SIGHASH_ALL, input_errors));
+    }
+    const CScript cb_script = GetScriptForRawPubKey(coinbaseKey.GetPubKey());
+    CreateAndProcessBlock({mtx}, cb_script);
+    const int maturity = Assert(m_node.chainman)->GetConsensus().nCoinbaseMaturity;
+    for (int i = 0; i < maturity; ++i) {
+        CreateAndProcessBlock({}, cb_script);
+    }
+    {
+        LOCK2(wallet->cs_wallet, Assert(m_node.chainman)->GetMutex());
+        const auto& active = m_node.chainman->ActiveChain();
+        wallet->SetLastBlockProcessed(active.Height(), active.Tip()->GetBlockHash());
+    }
+    {
+        WalletRescanReserver reserver(*wallet);
+        BOOST_REQUIRE(reserver.reserve());
+        const uint256 genesis_hash = WITH_LOCK(Assert(m_node.chainman)->GetMutex(), return m_node.chainman->ActiveChain().Genesis()->GetBlockHash());
+        BOOST_REQUIRE_EQUAL(wallet->ScanForWalletTransactions(genesis_hash, /*start_height=*/0, /*max_height=*/{}, reserver, /*fUpdate=*/false, /*save_progress=*/false).status, CWallet::ScanResult::SUCCESS);
+    }
+
+    // Eligible wallet reports stake weight and CanWalletStake() == true.
+    std::string reason;
+    BOOST_CHECK(CanWalletStake(*wallet, &reason));
+    BOOST_CHECK_EQUAL(GetStakeWeight(*wallet), static_cast<uint64_t>(1000 * COIN));
+
+    // Enabling WALLET_FLAG_AVOID_REUSE disables staking and zeroes weight defensively.
+    wallet->SetWalletFlag(WALLET_FLAG_AVOID_REUSE);
+    reason.clear();
+    BOOST_CHECK(!CanWalletStake(*wallet, &reason));
+    BOOST_CHECK_EQUAL(reason, STAKING_AVOID_REUSE_ERROR);
+    BOOST_CHECK_EQUAL(GetStakeWeight(*wallet), 0U);
+    {
+        CMutableTransaction coinstake;
+        CAmount fees = 0;
+        BOOST_CHECK(!CreateCoinStake(*wallet, 0x207fffff, 16, coinstake, fees, dest_p2wpkh));
+    }
+
+    // Clearing WALLET_FLAG_AVOID_REUSE restores eligibility and stake weight.
+    wallet->UnsetWalletFlag(WALLET_FLAG_AVOID_REUSE);
+    reason.clear();
+    BOOST_CHECK(CanWalletStake(*wallet, &reason));
+    BOOST_CHECK_EQUAL(GetStakeWeight(*wallet), static_cast<uint64_t>(1000 * COIN));
+
+    // DISABLE_PRIVATE_KEYS and BLANK_WALLET are also rejected by GetStakingDisabledReason().
+    const std::shared_ptr<CWallet> wo_wallet = std::make_shared<CWallet>(m_node.chain.get(), "", CreateMockableWalletDatabase());
+    wo_wallet->SetWalletFlag(WALLET_FLAG_DISABLE_PRIVATE_KEYS);
+    BOOST_CHECK(!CanWalletStake(*wo_wallet, &reason));
+    BOOST_CHECK_EQUAL(reason, "The wallet can't contain any private keys");
+
+    const std::shared_ptr<CWallet> blank_wallet = std::make_shared<CWallet>(m_node.chain.get(), "", CreateMockableWalletDatabase());
+    blank_wallet->SetWalletFlag(WALLET_FLAG_BLANK_WALLET);
+    BOOST_CHECK(!CanWalletStake(*blank_wallet, &reason));
+    BOOST_CHECK_EQUAL(reason, "The wallet is blank");
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 } // namespace wallet

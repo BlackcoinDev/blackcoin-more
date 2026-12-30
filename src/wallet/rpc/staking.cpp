@@ -37,6 +37,7 @@ static RPCHelpMan getstakinginfo()
                     {
                         {RPCResult::Type::BOOL, "enabled", "'true' if staking is enabled"},
                         {RPCResult::Type::BOOL, "staking", "'true' if wallet is currently staking"},
+                        {RPCResult::Type::STR, "error", /*optional=*/true, "Reason staking is disabled or incompatible with wallet configuration"},
                         {RPCResult::Type::NUM, "blocks", "The current block"},
                         {RPCResult::Type::NUM, "currentblockweight", /*optional=*/true, "The block weight of the last assembled block (only present if a block was ever assembled)"},
                         {RPCResult::Type::NUM, "currentblocktx", /*optional=*/true, "The number of block transactions of the last assembled block (only present if a block was ever assembled)"},
@@ -94,6 +95,9 @@ static RPCHelpMan getstakinginfo()
 
     obj.pushKV("enabled", pwallet->m_enabled_staking.load());
     obj.pushKV("staking", staking);
+    if (pwallet->IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE)) {
+        obj.pushKV("error", STAKING_AVOID_REUSE_ERROR);
+    }
 
     obj.pushKV("blocks", active_chain.Height());
     if (BlockAssembler::m_last_block_weight) obj.pushKV("currentblockweight", *BlockAssembler::m_last_block_weight);
@@ -152,10 +156,8 @@ static RPCHelpMan staking()
         {
             if (!node::CanStake()) {
                 error = "Staking is disabled for this node";
-            } else if (pwallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
-                error = "The wallet can't contain any private keys";
-            } else if (pwallet->IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
-                error = "The wallet is blank";
+            } else if (!CanWalletStake(*pwallet, &error)) {
+                // Leave staking disabled and report the incompatibility/eligibility reason.
             } else if (!pwallet->m_enabled_staking) {
                 StartStake(*pwallet);
             }

@@ -22,27 +22,47 @@ void StakeCoins(CWallet& wallet, bool fStake) {
     node::StakeCoins(fStake, &wallet, wallet.threadStakeMinerGroup);
 }
 
+std::optional<std::string> GetStakingDisabledReason(const CWallet& wallet)
+{
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+        return "The wallet can't contain any private keys";
+    }
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
+        return "The wallet is blank";
+    }
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE)) {
+        return STAKING_AVOID_REUSE_ERROR;
+    }
+    if (!WITH_LOCK(wallet.cs_wallet, return wallet.GetKeyPoolSize())) {
+        return "Error: Keypool is empty, please make sure the wallet contains keys, call keypoolrefill and restart the staking thread";
+    }
+    return std::nullopt;
+}
+
+bool CanWalletStake(const CWallet& wallet, std::string* reason)
+{
+    if (auto disabled_reason = GetStakingDisabledReason(wallet)) {
+        if (reason) {
+            *reason = std::move(*disabled_reason);
+        }
+        return false;
+    }
+    return true;
+}
+
 void StartStake(CWallet& wallet) {
     LOCK(wallet.m_stake_thread_mutex);
     if (wallet.m_enabled_staking && wallet.threadStakeMinerGroup) {
         return;
     }
-    if (wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
-        wallet.WalletLogPrintf("Wallet can't contain any private keys - staking disabled\n");
+    std::string reason;
+    if (!CanWalletStake(wallet, &reason)) {
+        wallet.WalletLogPrintf("Staking disabled: %s\n", reason);
         wallet.m_enabled_staking = false;
+        return;
     }
-    else if (wallet.IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
-        wallet.WalletLogPrintf("Wallet is blank - staking disabled\n");
-        wallet.m_enabled_staking = false;
-    }
-    else if (!WITH_LOCK(wallet.cs_wallet, return wallet.GetKeyPoolSize())) {
-        wallet.WalletLogPrintf("Error: Keypool is empty, please make sure the wallet contains keys, call keypoolrefill and restart the staking thread\n");
-        wallet.m_enabled_staking = false;
-    }
-    else {
-        wallet.m_enabled_staking = true;
-    }
-    StakeCoins(wallet, wallet.m_enabled_staking);
+    wallet.m_enabled_staking = true;
+    StakeCoins(wallet, true);
 }
 
 void StopStake(CWallet& wallet) {
@@ -125,9 +145,13 @@ util::Result<CTxDestination> GetOrCreateSignKey(CWallet& wallet)
 
 uint64_t GetStakeWeight(const CWallet& wallet)
 {
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE)) {
+        return 0;
+    }
     LOCK(wallet.cs_wallet);
-    // Choose coins to use
-    const auto bal = GetBalance(wallet);
+    // Choose coins to use; explicitly pass avoid_reuse=false so staking never
+    // silently depends on GetBalance()'s default avoid_reuse=true parameter.
+    const auto bal = GetBalance(wallet, /*min_depth=*/0, /*avoid_reuse=*/false);
     CAmount nBalance = bal.m_mine_trusted;
     if (wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS))
         nBalance += bal.m_watchonly_trusted;
@@ -310,6 +334,9 @@ bool SelectCoinsForStaking(const CWallet& wallet, CAmount& nTargetValue, std::se
 typedef std::vector<unsigned char> valtype;
 bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterval, CMutableTransaction& txNew, CAmount& nFees, CTxDestination destination)
 {
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE)) {
+        return false;
+    }
     bool fAllowWatchOnly = wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS);
     arith_uint256 bnTargetPerCoinDay;
     bnTargetPerCoinDay.SetCompact(nBits);
@@ -323,8 +350,9 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
     // Mark coin stake transaction
     txNew.vout.push_back(CTxOut(0, CScript()));
 
-    // Choose coins to use
-    const auto bal = GetBalance(wallet);
+    // Choose coins to use; explicitly pass avoid_reuse=false so staking never
+    // silently depends on GetBalance()'s default avoid_reuse=true parameter.
+    const auto bal = GetBalance(wallet, /*min_depth=*/0, /*avoid_reuse=*/false);
     CAmount nBalance = bal.m_mine_trusted;
     if (fAllowWatchOnly)
         nBalance += bal.m_watchonly_trusted;

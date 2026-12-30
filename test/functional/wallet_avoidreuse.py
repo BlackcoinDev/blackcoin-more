@@ -100,6 +100,8 @@ class AvoidReuseTest(BitcoinTestFramework):
         self.test_all_destination_groups_are_used()
         reset_balance(self.nodes[1], self.nodes[0].getnewaddress())
         self.test_rpc_avoid_reuse_wiring()
+        reset_balance(self.nodes[1], self.nodes[0].getnewaddress())
+        self.test_toggle_balance_consistency()
         self.test_staking_incompatibility()
 
     def test_persistence(self):
@@ -435,6 +437,38 @@ class AvoidReuseTest(BitcoinTestFramework):
         # sendmany with avoid_reuse=False should actually spend the dirty output
         node.sendmany(dummy="", amounts={retaddr: 10}, avoid_reuse=False)
         assert_balances(node, mine={"used": 0, "trusted": 5})
+
+    def test_toggle_balance_consistency(self):
+        '''Verify getwalletinfo/getbalances match getbalance across avoid_reuse true -> false -> true.'''
+        self.log.info("Test balance consistency when toggling avoid_reuse off and back on")
+        node = self.nodes[1]
+        retaddr = self.nodes[0].getnewaddress()
+        dirtyaddr = node.getnewaddress()
+
+        # 1. avoid_reuse enabled: create ~5 clean + 10 reused
+        self.nodes[0].sendtoaddress(dirtyaddr, 10)
+        self.generate(self.nodes[0], 1)
+        node.sendtoaddress(retaddr, 5)
+        self.generate(self.nodes[0], 1)
+        self.nodes[0].sendtoaddress(dirtyaddr, 10)
+        self.generate(self.nodes[0], 1)
+        assert_balances(node, mine={"used": 10, "trusted": 5})
+        assert_approx(node.getwalletinfo()["balance"], 5, 0.001)
+        assert_equal(node.getwalletinfo()["balance"], node.getbalance())
+
+        # 2. Disable avoid_reuse: previously used coins must reappear in trusted and getwalletinfo
+        node.setwalletflag("avoid_reuse", False)
+        mine_off = node.getbalances()["mine"]
+        assert "used" not in mine_off
+        assert_approx(mine_off["trusted"], 15, 0.001)
+        assert_equal(node.getwalletinfo()["balance"], node.getbalance())
+        assert_equal(mine_off["trusted"], node.getbalance())
+
+        # 3. Re-enable avoid_reuse: split must be restored accurately (no stale cache)
+        node.setwalletflag("avoid_reuse", True)
+        assert_balances(node, mine={"used": 10, "trusted": 5})
+        assert_approx(node.getwalletinfo()["balance"], 5, 0.001)
+        assert_equal(node.getwalletinfo()["balance"], node.getbalance())
 
     def test_staking_incompatibility(self):
         '''Verify avoid_reuse hard-disables staking across auto-start, RPC, and setwalletflag.'''

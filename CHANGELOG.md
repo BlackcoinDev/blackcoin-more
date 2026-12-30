@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- **Wallet & staking:**
+  - Hard-disabled Proof-of-Stake staking for wallets with `avoid_reuse` enabled (fixes silent staking stall after the first coinstake caused by `GetStakeWeight()` and `CreateCoinStake()` calling `GetBalance()` with default `avoid_reuse=true`). Added centralized `CanWalletStake()` / `GetStakingDisabledReason()` checks in `src/wallet/staking.{h,cpp}` covering `DISABLE_PRIVATE_KEYS`, `BLANK_WALLET`, `AVOID_REUSE`, and empty keypools; guarded `StartStake()`, `GetStakeWeight()` (returns `0`), `CreateCoinStake()` (returns `false`), `interfaces.cpp` `setEnabledStaking(true)` / `setWalletUnlockStakingOnly(true)`, `staking true`, `getstakinginfo` (`error` field), `createwallet avoid_reuse=true` (`warnings`), and `setwalletflag avoid_reuse true` (rejected while staking is active). Existing `avoid_reuse` staking wallets must run `setwalletflag avoid_reuse false` before staking again.
+
 ## v29.5.0-pre_20261229 (2026-12-29)
 - **Upgrade & build system:**
   - Merged Bitcoin Core `v29.5` (`16ca532c82`, 1,679 upstream commits from `v28.4..v29.5`) into `v29.x-dev`, replacing Autotools with CMake (`>= 3.22`) and C++20 across all binaries (`blackmored`, `blackmore-qt`, `blackmore-cli`, `blackmore-tx`, `blackmore-util`, `blackmore-wallet`, `bench_blackmore`, `fuzz`, `test_blackmore`, `test_blackmore-qt`)

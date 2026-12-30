@@ -14,6 +14,7 @@
 #include <wallet/receive.h>
 #include <wallet/rpc/wallet.h>
 #include <wallet/rpc/util.h>
+#include <wallet/staking.h>
 #include <wallet/wallet.h>
 #include <wallet/walletutil.h>
 
@@ -28,7 +29,9 @@ static const std::map<uint64_t, std::string> WALLET_FLAG_CAVEATS{
     {WALLET_FLAG_AVOID_REUSE,
      "You need to rescan the blockchain in order to correctly mark used "
      "destinations in the past. Until this is done, some destinations may "
-     "be considered unused, even if the opposite is the case."},
+     "be considered unused, even if the opposite is the case. "
+     "Note: avoid_reuse is incompatible with Proof-of-Stake staking; disable "
+     "avoid_reuse with setwalletflag before staking."},
 };
 
 /** Checks if a CKey is in the given CWallet compressed or otherwise*/
@@ -331,6 +334,10 @@ static RPCHelpMan setwalletflag()
         throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Wallet flag is already set to %s: %s", value ? "true" : "false", flag_str));
     }
 
+    if (flag == WALLET_FLAG_AVOID_REUSE && value && pwallet->m_enabled_staking.load()) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "Cannot enable avoid_reuse while staking is active; disable staking first with staking false.");
+    }
+
     res.pushKV("flag_name", flag_str);
     res.pushKV("flag_state", value);
 
@@ -359,7 +366,7 @@ static RPCHelpMan createwallet()
             {"disable_private_keys", RPCArg::Type::BOOL, RPCArg::Default{false}, "Disable the possibility of private keys (only watchonlys are possible in this mode)."},
             {"blank", RPCArg::Type::BOOL, RPCArg::Default{false}, "Create a blank wallet. A blank wallet has no keys or HD seed. One can be set using sethdseed."},
             {"passphrase", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Encrypt the wallet with this passphrase."},
-            {"avoid_reuse", RPCArg::Type::BOOL, RPCArg::Default{false}, "Keep track of coin reuse, and treat dirty and clean coins differently with privacy considerations in mind."},
+            {"avoid_reuse", RPCArg::Type::BOOL, RPCArg::Default{false}, "Keep track of coin reuse, and treat dirty and clean coins differently with privacy considerations in mind. Incompatible with Proof-of-Stake staking."},
             {"descriptors", RPCArg::Type::BOOL, RPCArg::Default{true}, "Create a native descriptor wallet. The wallet will use descriptors internally to handle address creation."
                                                                        " Setting to \"false\" will create a legacy wallet; This is only possible with the -deprecatedrpc=create_bdb setting because, the legacy wallet type is being deprecated and"
                                                                        " support for creating and opening legacy wallets will be removed in the future."},
@@ -406,6 +413,7 @@ static RPCHelpMan createwallet()
 
     if (!request.params[4].isNull() && request.params[4].get_bool()) {
         flags |= WALLET_FLAG_AVOID_REUSE;
+        warnings.emplace_back(Untranslated(STAKING_AVOID_REUSE_ERROR));
     }
     if (self.Arg<bool>("descriptors")) {
 #ifndef USE_SQLITE

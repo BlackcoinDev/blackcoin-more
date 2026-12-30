@@ -12,9 +12,22 @@
 #include <wallet/spend.h>
 #include <wallet/wallet.h>
 
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace wallet {
+inline constexpr const char* STAKING_AVOID_REUSE_ERROR{
+    "avoid_reuse is incompatible with Proof-of-Stake staking; disable avoid_reuse with setwalletflag before staking"};
+
+/* Return a human-readable reason if the wallet cannot stake, or std::nullopt if eligible.
+ * Internally locks wallet.cs_wallet (a RecursiveMutex) to inspect keypool size. */
+std::optional<std::string> GetStakingDisabledReason(const CWallet& wallet);
+
+/* Return true if the wallet is eligible to stake; optionally populates reason when false.
+ * Internally locks wallet.cs_wallet (a RecursiveMutex) to inspect keypool size. */
+bool CanWalletStake(const CWallet& wallet, std::string* reason = nullptr);
+
 /* Start staking */
 void StartStake(CWallet& wallet);
 

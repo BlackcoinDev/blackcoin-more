@@ -28,6 +28,7 @@
 #include <wallet/rpc/staking.h>
 #include <wallet/rpc/wallet.h>
 #include <wallet/spend.h>
+#include <wallet/staking.h>
 #include <wallet/wallet.h>
 
 #include <memory>
@@ -535,10 +536,26 @@ public:
     }
     void setWalletUnlockStakingOnly(bool unlock) override
     {
+        if (unlock) {
+            std::string reason;
+            if (!CanWalletStake(*m_wallet, &reason)) {
+                m_wallet->WalletLogPrintf("Unlock for staking only disabled: %s\n", reason);
+                m_wallet->m_wallet_unlock_staking_only = false;
+                return;
+            }
+        }
         m_wallet->m_wallet_unlock_staking_only = unlock;
     }
     void setEnabledStaking(bool enabled) override
     {
+        if (enabled) {
+            std::string reason;
+            if (!CanWalletStake(*m_wallet, &reason)) {
+                m_wallet->WalletLogPrintf("Staking disabled: %s\n", reason);
+                m_wallet->m_enabled_staking = false;
+                return;
+            }
+        }
         m_wallet->m_enabled_staking = enabled;
     }
     bool getEnabledStaking() override

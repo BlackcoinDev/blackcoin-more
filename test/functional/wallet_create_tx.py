@@ -37,6 +37,7 @@ class CreateTxWalletTest(BitcoinTestFramework):
         self.test_tx_size_too_large()
         self.test_create_too_long_mempool_chain()
         self.test_version3()
+        self.test_bump_fee_cluster_limit()
 
     def test_anti_fee_sniping(self):
         self.log.info('Check that we have some (old) blocks and that anti-fee-sniping is disabled')
@@ -126,6 +127,46 @@ class CreateTxWalletTest(BitcoinTestFramework):
         # wallet handles TRUC rules properly.
         assert_equal(tx_current_version.version, 2)
         wallet_v3.unloadwallet()
+
+    def test_bump_fee_cluster_limit(self):
+        self.log.info('Check wallet returns a descriptive error (not map::at) when >500 unconfirmed txids hit GatherClusters limit')
+        df_wallet = self.nodes[0].get_wallet_rpc(self.default_wallet_name)
+        self.nodes[0].createwallet("cluster_limit")
+        w = self.nodes[0].get_wallet_rpc("cluster_limit")
+
+        # Fund 501 independent outputs in one block so we can create 501 unrelated unconfirmed txs
+        # without violating the 25-ancestor/descendant mempool chain limit.
+        outputs = {w.getnewaddress(): 1 for _ in range(501)}
+        df_wallet.sendmany("", outputs)
+        self.generate(self.nodes[0], 1)
+
+        dest = w.getnewaddress()
+        confirmed = w.listunspent(1)
+        assert_equal(len(confirmed), 501)
+        # Use raw tx APIs to populate the 501-tx mempool without calling AvailableCoins().
+        for utxo in confirmed:
+            raw = w.createrawtransaction([{"txid": utxo["txid"], "vout": utxo["vout"]}], [{dest: 0.99}])
+            signed = w.signrawtransactionwithwallet(raw)
+            assert_equal(signed["complete"], True)
+            self.nodes[0].sendrawtransaction(signed["hex"])
+
+        self.nodes[0].syncwithvalidationinterfacequeue()
+        unconfirmed = w.listunspent(0, 0)
+        assert_equal(len(unconfirmed), 501)
+        err_msg = "Unable to calculate bump fee for unconfirmed inputs"
+
+        # 1. Automatic input selection (AvailableCoins -> CreateTransactionInternal)
+        assert_raises_rpc_error(-6, err_msg, w.sendtoaddress, dest, 0.5)
+
+        # 2. Preselected inputs (FetchSelectedInputs)
+        preselected = [{"txid": u["txid"], "vout": u["vout"]} for u in unconfirmed]
+        assert_raises_rpc_error(-4, err_msg, w.send, outputs=[{dest: 10}], options={"inputs": preselected, "add_inputs": False})
+
+        # 3. sendall (AvailableCoins in wallet/rpc/spend.cpp)
+        assert_raises_rpc_error(-4, err_msg, w.sendall, [dest], {"minconf": 0})
+
+        self.generate(self.nodes[0], 1)
+        w.unloadwallet()
 
 
 if __name__ == '__main__':

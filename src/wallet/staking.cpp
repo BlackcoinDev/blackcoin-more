@@ -23,34 +23,6 @@ void StakeCoins(CWallet& wallet, bool fStake) {
     node::StakeCoins(fStake, &wallet, wallet.threadStakeMinerGroup);
 }
 
-std::optional<std::string> GetStakingDisabledReason(const CWallet& wallet)
-{
-    if (wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
-        return "The wallet can't contain any private keys";
-    }
-    if (wallet.IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
-        return "The wallet is blank";
-    }
-    if (wallet.IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE)) {
-        return STAKING_AVOID_REUSE_ERROR;
-    }
-    if (!WITH_LOCK(wallet.cs_wallet, return wallet.GetKeyPoolSize())) {
-        return "Error: Keypool is empty, please make sure the wallet contains keys, call keypoolrefill and restart the staking thread";
-    }
-    return std::nullopt;
-}
-
-bool CanWalletStake(const CWallet& wallet, std::string* reason)
-{
-    if (auto disabled_reason = GetStakingDisabledReason(wallet)) {
-        if (reason) {
-            *reason = std::move(*disabled_reason);
-        }
-        return false;
-    }
-    return true;
-}
-
 void StartStake(CWallet& wallet) {
     LOCK(wallet.m_stake_thread_mutex);
     if (wallet.m_enabled_staking && wallet.threadStakeMinerGroup) {

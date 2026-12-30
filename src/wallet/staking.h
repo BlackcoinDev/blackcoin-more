@@ -21,12 +21,38 @@ inline constexpr const char* STAKING_AVOID_REUSE_ERROR{
     "avoid_reuse is incompatible with Proof-of-Stake staking; disable avoid_reuse with setwalletflag before staking"};
 
 /* Return a human-readable reason if the wallet cannot stake, or std::nullopt if eligible.
- * Internally locks wallet.cs_wallet (a RecursiveMutex) to inspect keypool size. */
-std::optional<std::string> GetStakingDisabledReason(const CWallet& wallet);
+ * Internally locks wallet.cs_wallet (a RecursiveMutex) to inspect keypool size.
+ * Defined inline so libbitcoin_wallet callers (e.g. blackmore-wallet) do not depend on
+ * staking.cpp, which is linked into bitcoin_node. */
+inline std::optional<std::string> GetStakingDisabledReason(const CWallet& wallet)
+{
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+        return "The wallet can't contain any private keys";
+    }
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
+        return "The wallet is blank";
+    }
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE)) {
+        return STAKING_AVOID_REUSE_ERROR;
+    }
+    if (!WITH_LOCK(wallet.cs_wallet, return wallet.GetKeyPoolSize())) {
+        return "Error: Keypool is empty, please make sure the wallet contains keys, call keypoolrefill and restart the staking thread";
+    }
+    return std::nullopt;
+}
 
 /* Return true if the wallet is eligible to stake; optionally populates reason when false.
  * Internally locks wallet.cs_wallet (a RecursiveMutex) to inspect keypool size. */
-bool CanWalletStake(const CWallet& wallet, std::string* reason = nullptr);
+inline bool CanWalletStake(const CWallet& wallet, std::string* reason = nullptr)
+{
+    if (auto disabled_reason = GetStakingDisabledReason(wallet)) {
+        if (reason) {
+            *reason = std::move(*disabled_reason);
+        }
+        return false;
+    }
+    return true;
+}
 
 /* Start staking */
 void StartStake(CWallet& wallet);

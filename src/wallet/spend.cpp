@@ -413,13 +413,17 @@ util::Result<PreSelectedInputs> FetchSelectedInputs(const CWallet& wallet, const
 
         /* Set some defaults for depth, spendable, solvable, safe, time, and from_me as these don't matter for preset inputs since no selection is being done. */
         COutput output(outpoint, txout, /*depth=*/ 0, input_bytes, /*spendable=*/ true, /*solvable=*/ true, /*safe=*/ true, /*time=*/ 0, /*from_me=*/ false, coin_selection_params.m_effective_feerate);
-        output.ApplyBumpFee(map_of_bump_fees.at(output.outpoint));
+        const auto bump_fee_it = map_of_bump_fees.find(output.outpoint);
+        if (bump_fee_it == map_of_bump_fees.end()) {
+            return util::Error{_("Unable to calculate bump fee for unconfirmed inputs (mempool cluster limit exceeded or transaction missing)")};
+        }
+        output.ApplyBumpFee(bump_fee_it->second);
         result.Insert(output, coin_selection_params.m_subtract_fee_outputs);
     }
     return result;
 }
 
-CoinsResult AvailableCoins(const CWallet& wallet,
+util::Result<CoinsResult> AvailableCoins(const CWallet& wallet,
                            const CCoinControl* coinControl,
                            std::optional<CFeeRate> feerate,
                            const CoinFilterParams& params)
@@ -541,9 +545,13 @@ CoinsResult AvailableCoins(const CWallet& wallet,
     if (feerate.has_value()) {
         std::map<COutPoint, CAmount> map_of_bump_fees = wallet.chain().calculateIndividualBumpFees(outpoints, feerate.value());
 
-        for (auto& [_, outputs] : result.coins) {
+        for (auto& [output_type, outputs] : result.coins) {
             for (auto& output : outputs) {
-                output.ApplyBumpFee(map_of_bump_fees.at(output.outpoint));
+                const auto bump_fee_it = map_of_bump_fees.find(output.outpoint);
+                if (bump_fee_it == map_of_bump_fees.end()) {
+                    return util::Error{_("Unable to calculate bump fee for unconfirmed inputs (mempool cluster limit exceeded or transaction missing)")};
+                }
+                output.ApplyBumpFee(bump_fee_it->second);
             }
         }
     }
@@ -554,7 +562,9 @@ CoinsResult AvailableCoins(const CWallet& wallet,
 CoinsResult AvailableCoinsListUnspent(const CWallet& wallet, const CCoinControl* coinControl, CoinFilterParams params)
 {
     params.only_spendable = false;
-    return AvailableCoins(wallet, coinControl, /*feerate=*/ std::nullopt, params);
+    auto res = AvailableCoins(wallet, coinControl, /*feerate=*/ std::nullopt, params);
+    Assert(res);
+    return std::move(*res);
 }
 
 const CTxOut& FindNonChangeParentOutput(const CWallet& wallet, const COutPoint& outpoint)
@@ -589,7 +599,9 @@ std::map<CTxDestination, std::vector<COutput>> ListCoins(const CWallet& wallet)
     CoinFilterParams coins_params;
     coins_params.only_spendable = false;
     coins_params.skip_locked = false;
-    for (const COutput& coin : AvailableCoins(wallet, &coin_control, /*feerate=*/std::nullopt, coins_params).All()) {
+    auto res_available = AvailableCoins(wallet, &coin_control, /*feerate=*/std::nullopt, coins_params);
+    Assert(res_available);
+    for (const COutput& coin : res_available->All()) {
         CTxDestination address;
         if ((coin.spendable || (wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && coin.solvable))) {
             if (!ExtractDestination(FindNonChangeParentOutput(wallet, coin.outpoint).scriptPubKey, address)) {
@@ -1253,7 +1265,9 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     // allowed (coins automatically selected by the wallet)
     CoinsResult available_coins;
     if (coin_control.m_allow_other_inputs) {
-        available_coins = AvailableCoins(wallet, &coin_control, coin_selection_params.m_effective_feerate);
+        auto res_available_coins = AvailableCoins(wallet, &coin_control, coin_selection_params.m_effective_feerate);
+        if (!res_available_coins) return util::Error{util::ErrorString(res_available_coins)};
+        available_coins = std::move(*res_available_coins);
     }
 
     // Choose coins to use

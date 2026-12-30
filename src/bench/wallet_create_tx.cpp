@@ -128,7 +128,7 @@ static void WalletCreateTx(benchmark::Bench& bench, const OutputType output_type
     }
 
     // Check available balance
-    auto bal = WITH_LOCK(wallet.cs_wallet, return wallet::AvailableCoins(wallet).GetTotalAmount()); // Cache
+    auto bal = WITH_LOCK(wallet.cs_wallet, return wallet::AvailableCoins(wallet)->GetTotalAmount()); // Cache
     assert(bal == 50 * COIN * (chain_size - params.GetConsensus().nCoinbaseMaturity));
 
     wallet::CCoinControl coin_control;
@@ -139,10 +139,11 @@ static void WalletCreateTx(benchmark::Bench& bench, const OutputType output_type
         // Select inputs, each has 49 BTC
         wallet::CoinFilterParams filter_coins;
         filter_coins.max_count = preset_inputs->num_of_internal_inputs;
-        const auto& res = WITH_LOCK(wallet.cs_wallet,
-                                    return wallet::AvailableCoins(wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, filter_coins));
+        const auto res = WITH_LOCK(wallet.cs_wallet,
+                                   return wallet::AvailableCoins(wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, filter_coins));
+        assert(res);
         for (int i=0; i < preset_inputs->num_of_internal_inputs; i++) {
-            const auto& coin{res.coins.at(output_type)[i]};
+            const auto& coin{res->coins.at(output_type)[i]};
             target += coin.txout.nValue;
             coin_control.Select(coin.outpoint);
         }
@@ -188,13 +189,14 @@ static void AvailableCoins(benchmark::Bench& bench, const std::vector<OutputType
     }
 
     // Check available balance
-    auto bal = WITH_LOCK(wallet.cs_wallet, return wallet::AvailableCoins(wallet).GetTotalAmount()); // Cache
+    auto bal = WITH_LOCK(wallet.cs_wallet, return wallet::AvailableCoins(wallet)->GetTotalAmount()); // Cache
     assert(bal == 50 * COIN * (chain_size - params.GetConsensus().nCoinbaseMaturity));
 
     bench.epochIterations(2).run([&] {
         LOCK(wallet.cs_wallet);
-        const auto& res = wallet::AvailableCoins(wallet);
-        assert(res.All().size() == (chain_size - params.GetConsensus().nCoinbaseMaturity) * 2);
+        const auto res = wallet::AvailableCoins(wallet);
+        assert(res);
+        assert(res->All().size() == (chain_size - params.GetConsensus().nCoinbaseMaturity) * 2);
     });
 }
 

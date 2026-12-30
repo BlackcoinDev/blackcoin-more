@@ -644,7 +644,7 @@ BOOST_FIXTURE_TEST_CASE(ListCoinsTest, ListCoinsTestingSetup)
     BOOST_CHECK_EQUAL(list.begin()->second.size(), initial_mature);
 
     // Check initial balance from mature coinbase transactions.
-    BOOST_CHECK_EQUAL(static_cast<CAmount>(initial_mature) * 10000 * COIN, WITH_LOCK(wallet->cs_wallet, return AvailableCoins(*wallet).GetTotalAmount()));
+    BOOST_CHECK_EQUAL(static_cast<CAmount>(initial_mature) * 10000 * COIN, WITH_LOCK(wallet->cs_wallet, return AvailableCoins(*wallet)->GetTotalAmount()));
 
     // Add a transaction creating a change address, and confirm ListCoins still
     // returns the coin associated with the change address underneath the
@@ -693,7 +693,9 @@ void TestCoinsResult(ListCoinsTest& context, OutputType out_type, CAmount amount
     CWalletTx& wtx = context.AddTx(CRecipient{*dest, amount, /*fSubtractFeeFromAmount=*/true});
     CoinFilterParams filter;
     filter.skip_locked = false;
-    CoinsResult available_coins = AvailableCoins(*context.wallet, nullptr, std::nullopt, filter);
+    auto res_available = AvailableCoins(*context.wallet, nullptr, std::nullopt, filter);
+    BOOST_REQUIRE(res_available);
+    CoinsResult available_coins = std::move(*res_available);
     // Lock outputs so they are not spent in follow-up transactions
     for (uint32_t i = 0; i < wtx.tx->vout.size(); i++) context.wallet->LockCoin({wtx.GetHash(), i});
     for (const auto& [type, size] : expected_coins_sizes) BOOST_CHECK_EQUAL(size, available_coins.coins[type].size());
@@ -707,7 +709,9 @@ BOOST_FIXTURE_TEST_CASE(BasicOutputTypesTest, ListCoinsTest)
     // blackcoin: verify our wallet has the expected mature P2PK coinbase UTXOs before starting
     // (regtest nCoinbaseMaturity=10 on a 101-block chain yields 91 mature P2PK UTXOs in the Other bucket)
     expected_coins_sizes[OutputType::UNKNOWN] = 101 - Assert(m_node.chainman)->GetConsensus().nCoinbaseMaturity;
-    CoinsResult available_coins = WITH_LOCK(wallet->cs_wallet, return AvailableCoins(*wallet));
+    auto res_available = WITH_LOCK(wallet->cs_wallet, return AvailableCoins(*wallet));
+    BOOST_REQUIRE(res_available);
+    CoinsResult available_coins = std::move(*res_available);
     BOOST_CHECK_EQUAL(available_coins.Size(), expected_coins_sizes[OutputType::UNKNOWN]);
     BOOST_CHECK_EQUAL(available_coins.coins[OutputType::UNKNOWN].size(), expected_coins_sizes[OutputType::UNKNOWN]);
 
@@ -1509,20 +1513,24 @@ BOOST_FIXTURE_TEST_CASE(coin_filter_params_optional_sentinels, TestChain100Setup
     CoinFilterParams max_zero;
     max_zero.min_amount = 0;
     max_zero.max_amount = 0;
-    BOOST_CHECK_EQUAL(AvailableCoins(*wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, max_zero).Size(), 0U);
+    const auto max_zero_coins = AvailableCoins(*wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, max_zero);
+    BOOST_REQUIRE(max_zero_coins);
+    BOOST_CHECK_EQUAL(max_zero_coins->Size(), 0U);
 
     // Default (nullopt) max_amount and min_sum_amount must be unbounded and return wallet UTXOs.
     CoinFilterParams unbounded;
     BOOST_CHECK(!unbounded.max_amount.has_value());
     BOOST_CHECK(!unbounded.min_sum_amount.has_value());
     const auto all_coins = AvailableCoins(*wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, unbounded);
-    BOOST_CHECK_GT(all_coins.Size(), 0U);
+    BOOST_REQUIRE(all_coins);
+    BOOST_CHECK_GT(all_coins->Size(), 0U);
 
     // Explicit min_sum_amount = MAX_MONEY must remain engaged (not treated as unset) and scan all UTXOs.
     CoinFilterParams sum_max;
     sum_max.min_sum_amount = MAX_MONEY;
     const auto sum_max_coins = AvailableCoins(*wallet, /*coinControl=*/nullptr, /*feerate=*/std::nullopt, sum_max);
-    BOOST_CHECK_EQUAL(sum_max_coins.Size(), all_coins.Size());
+    BOOST_REQUIRE(sum_max_coins);
+    BOOST_CHECK_EQUAL(sum_max_coins->Size(), all_coins->Size());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

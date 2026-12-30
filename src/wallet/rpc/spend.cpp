@@ -393,7 +393,11 @@ RPCHelpMan optimizeutxoset()
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid Blackcoin address: ") + request.params[3].get_str());
         }
 
-        std::vector<COutput> vAvailableCoins = AvailableCoins(*pwallet, &coin_control).All();
+        auto res_available = AvailableCoins(*pwallet, &coin_control);
+        if (!res_available) {
+            throw JSONRPCError(RPC_WALLET_ERROR, util::ErrorString(res_available).original);
+        }
+        std::vector<COutput> vAvailableCoins = res_available->All();
         for (const COutput& out : vAvailableCoins) {
             const CScript& scriptPubKey = out.txout.scriptPubKey;
             bool fValidAddress = ExtractDestination(scriptPubKey, tmpAddress);
@@ -404,7 +408,11 @@ RPCHelpMan optimizeutxoset()
         }
         coin_control.m_allow_other_inputs = false;
     } else {
-        std::vector<COutput> vAvailableCoins = AvailableCoins(*pwallet, &coin_control).All();
+        auto res_available = AvailableCoins(*pwallet, &coin_control);
+        if (!res_available) {
+            throw JSONRPCError(RPC_WALLET_ERROR, util::ErrorString(res_available).original);
+        }
+        std::vector<COutput> vAvailableCoins = res_available->All();
         for (const COutput& out : vAvailableCoins) {
             coin_control.Select(out.outpoint);
             availableCoins += out.txout.nValue;
@@ -1437,7 +1445,11 @@ RPCHelpMan sendall()
             } else {
                 CoinFilterParams coins_params;
                 coins_params.min_amount = 0;
-                for (const COutput& output : AvailableCoins(*pwallet, &coin_control, fee_rate, coins_params).All()) {
+                auto res_available = AvailableCoins(*pwallet, &coin_control, fee_rate, coins_params);
+                if (!res_available) {
+                    throw JSONRPCError(RPC_WALLET_ERROR, util::ErrorString(res_available).original);
+                }
+                for (const COutput& output : res_available->All()) {
                     if (send_max && fee_rate.GetFee(output.input_bytes) > output.txout.nValue) {
                         continue;
                     }

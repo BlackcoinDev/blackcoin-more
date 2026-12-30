@@ -59,7 +59,7 @@ jobs:
           #   lint-circular-dependencies.py (PoS/staking cycles),
           #   check-doc.py (-incrementalrelayfee/-prune/-fastprune),
           #   lint-tests.py (blk_v2_transaction_tests suite name),
-          #   lint-files.py / lint-python-utf8-encoding.py (agent/ files & contrib perms),
+          #   lint-files.py / lint-python-utf8-encoding.py (contrib perms),
           #   lint-shell.py (SC2336 in contrib/guix & SC1091 in ci/test),
           #   lint-python.py / vulture / codespell / ruff (optional deps).
           python3 test/lint/lint-includes.py

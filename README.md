@@ -1,6 +1,6 @@
 Blackcoin More
 =====================================
-[![build and push docker images](https://github.com/BlackcoinDev/blackcoin-more/actions/workflows/build_push_docker_images.yml/badge.svg?branch=v28.x-dev)](https://github.com/BlackcoinDev/blackcoin-more/actions/workflows/build_push_docker_images.yml)
+[![build and push docker images](https://github.com/BlackcoinDev/blackcoin-more/actions/workflows/build_push_docker_images.yml/badge.svg?branch=29.x)](https://github.com/BlackcoinDev/blackcoin-more/actions/workflows/build_push_docker_images.yml)
 
 https://blackcoinmore.org
 
@@ -29,8 +29,8 @@ information or see https://opensource.org/licenses/MIT.
 Development Process
 -------------------
 
-The `master` branch is regularly built (see `doc/build-*.md` for instructions) and tested. [Tags](https://github.com/CoinBlack/blackcoin-more/tags) are created
-regularly to indicate new official, stable release versions of Blackcoin More.
+Active development takes place on `v29.x-dev` (see `doc/build-*.md` for build instructions), while release branches (`28.x`, `29.x`) are regularly built and tested. [Tags](https://github.com/BlackcoinDev/blackcoin-more/tags) are created
+regularly to indicate new official release versions of Blackcoin More.
 
 The contribution workflow is described in [CONTRIBUTING.md](CONTRIBUTING.md)
 and useful hints for developers can be found in [doc/developer-notes.md](doc/developer-notes.md).
@@ -77,16 +77,17 @@ Translations might be periodically pulled from Transifex and merged into the git
 Branches
 -------
 
-### develop
-The develop branch is typically used by developers as the main branch for integrating new features and changes into the codebase.
-Pull requests should always be made to this branch (except for critical fixes), and might possibly break the code.
-The develop branch is considered an unstable branch, as it is constantly updated with new code, and it may contain bugs or unfinished features. It is not guaranteed to work properly on any system.
+### v29.x-dev
+The default branch for active Blackcoin More 29.x development and upstream merges. Pull requests targeting new 29.x changes should be made here.
 
-### master
-The `master` branch tracks the latest stable release branch.
+### 29.x
+The release branch for Blackcoin More 29.x. Contains clean, tested release code (without `agent/` development notes or rolling pre-release automation).
 
-### 26.x
-The release branch for Blackcoin More 26.x. It is intended to contain stable and functional code that has been thoroughly tested and reviewed.
+### v28.x-dev
+The development branch for Blackcoin More 28.x maintenance and backports.
 
 ### 28.x
-The release branch for Blackcoin More 28.x. It is intended to contain stable and functional code that has been thoroughly tested and reviewed.
+The stable release branch for Blackcoin More 28.x. It contains stable and functional code that has been thoroughly tested and reviewed.
+
+### 26.x
+The legacy release branch for Blackcoin More 26.x (being phased out).

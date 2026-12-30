@@ -167,6 +167,15 @@ void AskPassphraseDialog::accept()
     case UnlockStaking:
     case Unlock:
         try {
+            const bool staking_only = ui->stakingCheckBox->isChecked();
+            if (staking_only) {
+                std::string reason;
+                if (!model->wallet().canStake(reason)) {
+                    QMessageBox::critical(this, tr("Wallet unlock failed"),
+                                          QString::fromStdString(reason));
+                    break;
+                }
+            }
             if (!model->setWalletLocked(false, oldpass)) {
                 // Check if the passphrase has a null character (see #27067 for details)
                 if (oldpass.find('\0') == std::string::npos) {
@@ -182,7 +191,14 @@ void AskPassphraseDialog::accept()
                                              "passphrase to avoid this issue in the future."));
                 }
             } else {
-                model->setWalletUnlockStakingOnly(ui->stakingCheckBox->isChecked());
+                if (!model->setWalletUnlockStakingOnly(staking_only)) {
+                    std::string reason;
+                    model->wallet().canStake(reason);
+                    QMessageBox::critical(this, tr("Wallet unlock failed"),
+                                          reason.empty() ? tr("The wallet is not eligible to unlock for staking only.")
+                                                         : QString::fromStdString(reason));
+                    break;
+                }
                 if (UnlockStaking == mode) {
                     // Start the staking if enabled on the machine
                     bool staking = node::CanStake();

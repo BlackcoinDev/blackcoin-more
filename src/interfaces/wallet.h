@@ -272,11 +272,14 @@ public:
 
     virtual bool getStakerActive() = 0;
 
+    //! Return whether the wallet is eligible to stake; populates reason when false
+    virtual bool canStake(std::string& reason) = 0;
+
     //! Get wallet unlock for staking only
     virtual bool getWalletUnlockStakingOnly() = 0;
 
-    //! Set wallet unlock for staking only
-    virtual void setWalletUnlockStakingOnly(bool unlock) = 0;
+    //! Set wallet unlock for staking only; returns false (and locks wallet) if staking is ineligible
+    virtual bool setWalletUnlockStakingOnly(bool unlock) = 0;
 
     //! Set wallet enabled for staking
     virtual void setEnabledStaking(bool enabled) = 0;

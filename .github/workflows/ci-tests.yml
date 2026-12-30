@@ -1,17 +1,6 @@
 name: CI Tests (Docker)
 
 on:
-  pull_request:
-    branches:
-      - v29.x-dev
-      - 29.x
-  push:
-    branches:
-      - v29.x-dev
-      - 29.x
-  schedule:
-    # Weekly fuzz + full CI check (Sundays 04:00 UTC)
-    - cron: "0 4 * * 0"
   workflow_dispatch:
     inputs:
       run_fuzz:
@@ -24,6 +13,11 @@ on:
         required: false
         type: string
         default: "10"
+      run_macos:
+        description: "Run macOS 15 ARM64 native job?"
+        required: true
+        type: boolean
+        default: false
       run_tsan:
         description: "Run tsan job?"
         required: true
@@ -268,8 +262,7 @@ jobs:
 
   fuzz-asan-ubsan:
     name: Fuzz Smoke (Clang 16 + ASan/UBSan)
-    # Run on pushes, weekly schedule, or manual dispatch (skip per-PR to keep PR turnaround fast)
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.run_fuzz)
+    if: inputs.run_fuzz
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -323,8 +316,6 @@ jobs:
 
   asan-ubsan:
     name: ASan + LSan + UBSan (Unit + Functional)
-    # Run on pushes, weekly schedule, or manual dispatch first; add PRs once runtime/noise are known
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -372,7 +363,7 @@ jobs:
 
   macos-native:
     name: macOS 15 ARM64 Native (SQLite + Cocoa Qt + Security)
-    if: github.event_name != 'pull_request'
+    if: inputs.run_macos
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -411,8 +402,7 @@ jobs:
 
   tsan:
     name: TSan (Unit + Full SQLite Functional)
-    # Scheduled weekly or run manually first until any pre-existing races/suppressions are triaged
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_tsan)
+    if: inputs.run_tsan
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

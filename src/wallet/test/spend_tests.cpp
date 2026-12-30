@@ -24,7 +24,9 @@ BOOST_FIXTURE_TEST_CASE(SubtractFee, TestChain100Setup)
     // coin selection exercises the single-coinbase leftover-change path this test targets.
     {
         LOCK(wallet->cs_wallet);
-        auto coins = AvailableCoins(*wallet).All();
+        auto res_coins = AvailableCoins(*wallet);
+        BOOST_REQUIRE(res_coins);
+        auto coins = res_coins->All();
         BOOST_REQUIRE(!coins.empty());
         for (size_t i = 1; i < coins.size(); ++i) {
             wallet->LockCoin(coins[i].outpoint);
@@ -82,14 +84,15 @@ BOOST_FIXTURE_TEST_CASE(wallet_duplicated_preset_inputs_test, TestChain100Setup)
 
     LOCK(wallet->cs_wallet);
     auto available_coins = AvailableCoins(*wallet);
-    std::vector<COutput> coins = available_coins.All();
+    BOOST_REQUIRE(available_coins);
+    std::vector<COutput> coins = available_coins->All();
     // Preselect the first 3 UTXO (30,000 BLK total)
     std::set<COutPoint> preset_inputs = {coins[0].outpoint, coins[1].outpoint, coins[2].outpoint};
 
     // blackcoin: derive target dynamically from actual wallet balance so it exceeds
     // total_balance (cannot be funded) while staying below total_balance + 3 * 10000 BLK
     // (would wrongly appear fundable if preset inputs were double-counted).
-    const CAmount total_balance = available_coins.GetTotalAmount();
+    const CAmount total_balance = available_coins->GetTotalAmount();
     const CAmount target_amount = total_balance + 1000 * COIN;
     std::vector<CRecipient> recipients{{*Assert(wallet->GetNewDestination(OutputType::BECH32, "dummy")),
                                            /*nAmount=*/target_amount, /*fSubtractFeeFromAmount=*/true}};

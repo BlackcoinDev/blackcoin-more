@@ -416,48 +416,32 @@ class SendallTest(BitcoinTestFramework):
         assert_equal(self.wallet.getbalance(), 0)
 
     @cleanup
-    def sendall_does_ancestor_aware_funding(self):
-        self.log.info("Test that sendall does ancestor aware funding for unconfirmed inputs")
+    def sendall_uses_size_based_fee_without_ancestor_bump(self):
+        self.log.info("Test that sendall uses size-based fee without ancestor bump adjustment")
 
-        # higher parent feerate (Blackcoin uses settxfee with 0.001 BLK/kvB floor)
+        # Create two unconfirmed outputs with different parent feerates (0.002 vs 0.001 BLK/kvB)
         self.def_wallet.settxfee(0.002)
-        self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17)
+        txid_high = self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17)
+        self.def_wallet.settxfee(0.001)
+        txid_low = self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17)
         self.wallet.syncwithvalidationinterfacequeue()
 
-        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 17)
-        unspent = self.wallet.listunspent(minconf=0)[0]
-
-        parent_txid = unspent["txid"]
-        assert_equal(self.wallet.gettransaction(parent_txid)["confirmations"], 0)
+        unspents = {u["txid"]: u for u in self.wallet.listunspent(minconf=0)}
+        u_high = unspents[txid_high]
+        u_low = unspents[txid_low]
 
         self.wallet.settxfee(0.003)
         try:
-            res_1 = self.wallet.sendall(recipients=[self.def_wallet.getnewaddress()], inputs=[unspent], add_to_wallet=False, lock_unspents=True)
-            child_hex = res_1["hex"]
-
-            child_tx = self.wallet.decoderawtransaction(child_hex)
-            higher_parent_feerate_amount = child_tx["vout"][0]["value"]
-
-            # lower parent feerate
-            self.def_wallet.settxfee(0.001)
-            self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17)
-            self.wallet.syncwithvalidationinterfacequeue()
-            assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 34)
-            unspent = self.wallet.listunspent(minconf=0)[0]
-
-            parent_txid = unspent["txid"]
-            assert_equal(self.wallet.gettransaction(parent_txid)["confirmations"], 0)
-
-            res_2 = self.wallet.sendall(recipients=[self.def_wallet.getnewaddress()], inputs=[unspent], add_to_wallet=False, lock_unspents=True)
-            child_hex = res_2["hex"]
-
-            child_tx = self.wallet.decoderawtransaction(child_hex)
-            lower_parent_feerate_amount = child_tx["vout"][0]["value"]
+            res_high = self.wallet.sendall(recipients=[self.def_wallet.getnewaddress()], inputs=[u_high], add_to_wallet=False)
+            res_low = self.wallet.sendall(recipients=[self.def_wallet.getnewaddress()], inputs=[u_low], add_to_wallet=False)
         finally:
             self.wallet.settxfee(0)
             self.def_wallet.settxfee(0)
 
-        assert_greater_than(higher_parent_feerate_amount, lower_parent_feerate_amount)
+        out_high = self.wallet.decoderawtransaction(res_high["hex"])["vout"][0]["value"]
+        out_low = self.wallet.decoderawtransaction(res_low["hex"])["vout"][0]["value"]
+        # Blackcoin's sendall uses max(GetMinFee(), fee_rate.GetFee(vsize)) without ancestor bump fees.
+        assert_equal(out_high, out_low)
 
     # This tests needs to be the last one otherwise @cleanup will fail with "Transaction too large" error
     def sendall_fails_with_transaction_too_large(self):
@@ -547,7 +531,7 @@ class SendallTest(BitcoinTestFramework):
         self.sendall_spends_unconfirmed_inputs_if_specified()
 
         # Blackcoin: sendall uses max(GetMinFee(), fee_rate.GetFee(vsize)) without ancestor bump-fee adjustment
-        # self.sendall_does_ancestor_aware_funding()
+        self.sendall_uses_size_based_fee_without_ancestor_bump()
 
         # Sendall fails when many inputs result to too large transaction
         self.sendall_fails_with_transaction_too_large()

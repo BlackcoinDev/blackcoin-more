@@ -45,7 +45,7 @@ if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
   SSE2_OPT="-DENABLE_SSE2=ON"
 fi
 
-# 32 verified Blackcoin core C++ unit-test suites.
+# 33 verified Blackcoin core C++ unit-test suites.
 UNIT_SUITES=(
   amount_tests
   minfee_tests
@@ -79,6 +79,7 @@ UNIT_SUITES=(
   versionbits_tests
   script_tests
   coinselector_tests
+  compress_tests
 )
 UNIT_SUITES_BDB=(
   db_tests
@@ -156,7 +157,7 @@ setup_sanitizer_env() {
   fi
 }
 
-# 17 high-value Blackcoin fuzz targets.
+# 19 high-value Blackcoin fuzz targets.
 FUZZ_TARGETS=(
   block
   block_header
@@ -174,6 +175,8 @@ FUZZ_TARGETS=(
   descriptor_parse
   key_io
   fees
+  fee_rate
+  integer
   coins_view
 )
 

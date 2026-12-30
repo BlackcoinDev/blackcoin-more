@@ -71,6 +71,7 @@ class AvoidReuseTest(BitcoinTestFramework):
         self.num_nodes = 2
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
+        self.extra_args = [['-staking=0'], ['-staking=0']]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -97,6 +98,8 @@ class AvoidReuseTest(BitcoinTestFramework):
         self.test_full_destination_group_is_preferred()
         reset_balance(self.nodes[1], self.nodes[0].getnewaddress())
         self.test_all_destination_groups_are_used()
+        reset_balance(self.nodes[1], self.nodes[0].getnewaddress())
+        self.test_rpc_avoid_reuse_wiring()
 
     def test_persistence(self):
         '''Test that wallet files persist the avoid_reuse flag.'''
@@ -378,6 +381,59 @@ class AvoidReuseTest(BitcoinTestFramework):
 
         # The transaction should use 202 inputs exactly
         assert_equal(len(inputs), 202)
+
+    def test_rpc_avoid_reuse_wiring(self):
+        '''Verify sendmany, send, sendall, fundrawtransaction, and walletcreatefundedpsbt respect avoid_reuse.'''
+        self.log.info("Test avoid_reuse wiring across send/fund RPCs")
+        node = self.nodes[1]
+        retaddr = self.nodes[0].getnewaddress()
+        dirtyaddr = node.getnewaddress()
+
+        # Fund dirtyaddr, spend half to mark it reused, then re-fund it
+        self.nodes[0].sendtoaddress(dirtyaddr, 10)
+        self.generate(self.nodes[0], 1)
+        node.sendtoaddress(retaddr, 5)
+        self.generate(self.nodes[0], 1)
+        self.nodes[0].sendtoaddress(dirtyaddr, 10)
+        self.generate(self.nodes[0], 1)
+        # Now node 1 has ~5 clean + 10 reused
+        assert_balances(node, mine={"used": 10, "trusted": 5})
+
+        # Each send/fund RPC should reject spending 10 when avoid_reuse is active (default)
+        assert_raises_rpc_error(-6, "Insufficient funds", node.sendmany, "", {retaddr: 10})
+        assert_raises_rpc_error(-4, "Insufficient funds", node.send, [{retaddr: 10}])
+        raw = node.createrawtransaction([], [{retaddr: 10}])
+        assert_raises_rpc_error(-4, "Insufficient funds", node.fundrawtransaction, raw)
+        assert_raises_rpc_error(-4, "Insufficient funds", node.walletcreatefundedpsbt, [], [{retaddr: 10}])
+
+        # sendall should only sweep the ~5 clean balance by default (leaving 10 reused untouched)
+        sa = node.sendall([retaddr], {"add_to_wallet": False})
+        sa_dec = node.decoderawtransaction(sa["hex"])
+        assert_approx(sa_dec["vout"][0]["value"], 5, 0.001)
+
+        # Explicitly passing avoid_reuse=False should allow spending the full ~15 balance
+        sa_all = node.sendall([retaddr], {"add_to_wallet": False, "avoid_reuse": False})
+        sa_all_dec = node.decoderawtransaction(sa_all["hex"])
+        assert_approx(sa_all_dec["vout"][0]["value"], 15, 0.001)
+
+        # Funded RPCs should succeed with avoid_reuse=False
+        assert "hex" in node.fundrawtransaction(raw, {"avoid_reuse": False})
+        assert "psbt" in node.walletcreatefundedpsbt([], [{retaddr: 10}], 0, {"avoid_reuse": False})
+        send_res = node.send([{retaddr: 10}], {"add_to_wallet": False, "avoid_reuse": False})
+        assert "hex" in send_res or "psbt" in send_res
+
+        # Node 0 does not have avoid_reuse enabled; requesting avoid_reuse=True must error
+        assert_raises_rpc_error(-4, 'wallet does not have the "avoid reuse" feature enabled', self.nodes[0].sendtoaddress, address=retaddr, amount=1, avoid_reuse=True)
+        assert_raises_rpc_error(-4, 'wallet does not have the "avoid reuse" feature enabled', self.nodes[0].sendmany, dummy="", amounts={retaddr: 1}, avoid_reuse=True)
+        assert_raises_rpc_error(-4, 'wallet does not have the "avoid reuse" feature enabled', self.nodes[0].sendall, [retaddr], {"add_to_wallet": False, "avoid_reuse": True})
+        assert_raises_rpc_error(-4, 'wallet does not have the "avoid reuse" feature enabled', self.nodes[0].send, [{retaddr: 1}], {"add_to_wallet": False, "avoid_reuse": True})
+        raw0 = self.nodes[0].createrawtransaction([], [{retaddr: 1}])
+        assert_raises_rpc_error(-4, 'wallet does not have the "avoid reuse" feature enabled', self.nodes[0].fundrawtransaction, raw0, {"avoid_reuse": True})
+        assert_raises_rpc_error(-4, 'wallet does not have the "avoid reuse" feature enabled', self.nodes[0].walletcreatefundedpsbt, [], [{retaddr: 1}], 0, {"avoid_reuse": True})
+
+        # sendmany with avoid_reuse=False should actually spend the dirty output
+        node.sendmany(dummy="", amounts={retaddr: 10}, avoid_reuse=False)
+        assert_balances(node, mine={"used": 0, "trusted": 5})
 
 
 if __name__ == '__main__':

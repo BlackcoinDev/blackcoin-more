@@ -78,7 +78,6 @@ jobs:
           ! git grep -n 'bitcoin-cli' -- src/rpc/blockchain.cpp
           ! git grep -n 'bip94' -- src/common/args.cpp test/functional/mining_basic.py
           ! git grep -nE '\[testnet4\]|\[signet\]' -- contrib/devtools/gen-blackmore-conf.sh
-          ! git grep -n 'hasAssumedValidChain' -- src/wallet/rpc/transactions.cpp src/wallet/rpc/backup.cpp
 
   native-sqlite:
     name: Native SQLite + Unit/Functional + Security

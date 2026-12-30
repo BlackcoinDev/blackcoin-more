@@ -491,6 +491,8 @@ RPCHelpMan sendtoaddress()
                     {"subtractfeefromamount", RPCArg::Type::BOOL, RPCArg::Default{false}, "The fee will be deducted from the amount being sent.\n"
                                          "The recipient will receive less blackcoins than you enter in the amount field."},
                     {"verbose", RPCArg::Type::BOOL, RPCArg::Default{false}, "If true, return extra information about the transaction."},
+                    {"avoid_reuse", RPCArg::Type::BOOL, RPCArg::DefaultHint{"true if avoid_reuse wallet flag is set, otherwise false"}, "(only available if avoid_reuse wallet flag is set) Avoid spending from dirty addresses; addresses are considered\n"
+                                         "dirty if they have previously been used in a transaction."},
                 },
                 {
                     RPCResult{"if verbose is not set or set to false",
@@ -533,6 +535,9 @@ RPCHelpMan sendtoaddress()
         mapValue["to"] = request.params[3].get_str();
 
     CCoinControl coin_control;
+    coin_control.m_avoid_address_reuse = GetAvoidReuseFlag(*pwallet, request.params[6]);
+    // We also enable avoid_partial_spends when avoid_reuse is active to spend whole destination groups together
+    coin_control.m_avoid_partial_spends |= coin_control.m_avoid_address_reuse;
 
     EnsureWalletIsUnlocked(*pwallet);
 
@@ -576,6 +581,8 @@ RPCHelpMan sendmany()
                         },
                     },
                     {"verbose", RPCArg::Type::BOOL, RPCArg::Default{false}, "If true, return extra information about the transaction."},
+                    {"avoid_reuse", RPCArg::Type::BOOL, RPCArg::DefaultHint{"true if avoid_reuse wallet flag is set, otherwise false"}, "(only available if avoid_reuse wallet flag is set) Avoid spending from dirty addresses; addresses are considered\n"
+                                         "dirty if they have previously been used in a transaction."},
                 },
                 {
                     RPCResult{"if verbose is not set or set to false",
@@ -622,6 +629,9 @@ RPCHelpMan sendmany()
         mapValue["comment"] = request.params[3].get_str();
 
     CCoinControl coin_control;
+    coin_control.m_avoid_address_reuse = GetAvoidReuseFlag(*pwallet, request.params[6]);
+    // We also enable avoid_partial_spends when avoid_reuse is active to spend whole destination groups together
+    coin_control.m_avoid_partial_spends |= coin_control.m_avoid_address_reuse;
 
     std::vector<CRecipient> recipients = CreateRecipients(
             ParseOutputs(sendTo),
@@ -678,6 +688,7 @@ RPCHelpMan settxfee()
 static std::vector<RPCArg> FundTxDoc(bool solving_data = true)
 {
     std::vector<RPCArg> args = {
+        {"avoid_reuse", RPCArg::Type::BOOL, RPCArg::DefaultHint{"true if avoid_reuse wallet flag is set, otherwise false"}, "(only available if avoid_reuse wallet flag is set) Avoid spending from dirty addresses; addresses are considered dirty if they have previously been used in a transaction."},
     };
     if (solving_data) {
         args.push_back({"solving_data", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "Keys and scripts needed for producing a final transaction with a dummy signature.\n"
@@ -727,6 +738,7 @@ CreatedTransactionResult FundTransaction(CWallet& wallet, const CMutableTransact
         RPCTypeCheckObj(options,
             {
                 {"add_inputs", UniValueType(UniValue::VBOOL)},
+                {"avoid_reuse", UniValueType(UniValue::VBOOL)},
                 {"include_unsafe", UniValueType(UniValue::VBOOL)},
                 {"minconf", UniValueType(UniValue::VNUM)},
                 {"maxconf", UniValueType(UniValue::VNUM)},
@@ -822,6 +834,10 @@ CreatedTransactionResult FundTransaction(CWallet& wallet, const CMutableTransact
         // if options is null and not a bool
         coinControl.fAllowWatchOnly = ParseIncludeWatchonly(NullUniValue, wallet);
     }
+
+    const UniValue avoid_reuse_param = (options.isObject() && options.exists("avoid_reuse")) ? options["avoid_reuse"] : NullUniValue;
+    coinControl.m_avoid_address_reuse = GetAvoidReuseFlag(wallet, avoid_reuse_param);
+    coinControl.m_avoid_partial_spends |= coinControl.m_avoid_address_reuse;
 
     if (options.exists("solving_data")) {
         const UniValue solving_data = options["solving_data"].get_obj();
@@ -1382,6 +1398,8 @@ RPCHelpMan sendall()
             CCoinControl coin_control;
 
             coin_control.fAllowWatchOnly = ParseIncludeWatchonly(options["include_watching"], *pwallet);
+            coin_control.m_avoid_address_reuse = GetAvoidReuseFlag(*pwallet, options.exists("avoid_reuse") ? options["avoid_reuse"] : NullUniValue);
+            coin_control.m_avoid_partial_spends |= coin_control.m_avoid_address_reuse;
 
             if (options.exists("minconf")) {
                 if (options["minconf"].getInt<int>() < 0)

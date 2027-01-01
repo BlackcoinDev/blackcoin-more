@@ -165,6 +165,49 @@ jobs:
             blackmore-ci:local \
             ./ci/blackcoin/run-tests.sh no-wallet
 
+  kernel-link:
+    name: Kernel Library Link Check (Shared + Static)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build Blackcoin CI image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ci/blackcoin
+          file: ci/blackcoin/Dockerfile
+          tags: blackmore-ci:local
+          load: true
+          cache-from: type=gha,scope=blackmore-ci-image
+          cache-to: type=gha,mode=max,scope=blackmore-ci-image
+
+      - name: ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: ci-ccache-kernel-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            ci-ccache-kernel-${{ hashFiles('CMakeLists.txt', 'ci/blackcoin/Dockerfile') }}-
+            ci-ccache-kernel-
+
+      - name: Link-check bitcoinkernel and blackmore-chainstate (shared + static)
+        run: |
+          mkdir -p .ccache
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e CCACHE_DIR=/ccache \
+            -e CCACHE_MAXSIZE=1G \
+            -e JOBS="$(nproc)" \
+            -v "$PWD:/src" \
+            -v "$PWD/.ccache:/ccache" \
+            -w /src \
+            blackmore-ci:local \
+            ./ci/blackcoin/run-tests.sh kernel
+
   gui:
     name: Qt GUI Build & Unit Tests
     runs-on: ubuntu-24.04

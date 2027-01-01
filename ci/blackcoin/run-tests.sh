@@ -2,7 +2,7 @@
 # Shared Blackcoin More CI test runner (used by GitHub Actions and local Docker runs).
 #
 # Usage:
-#   ./ci/blackcoin/run-tests.sh <native|macos-native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan|tsan>
+#   ./ci/blackcoin/run-tests.sh <native|macos-native|no-wallet|kernel|gui|depends-bdb|fuzz|asan-ubsan|tsan>
 #
 # Optional environment variables:
 #   JOBS              Parallelism (default: nproc / hw.ncpu)
@@ -18,7 +18,7 @@ set -euo pipefail
 
 MODE="${1:-}"
 if [ -z "$MODE" ]; then
-  echo "Usage: $0 <native|macos-native|no-wallet|gui|depends-bdb|fuzz|asan-ubsan|tsan>" >&2
+  echo "Usage: $0 <native|macos-native|no-wallet|kernel|gui|depends-bdb|fuzz|asan-ubsan|tsan>" >&2
   exit 2
 fi
 
@@ -392,6 +392,56 @@ case "$MODE" in
     cmake --build "$BUILD_DIR" -j "$JOBS"
     ;;
 
+  kernel)
+    echo "==> [kernel] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
+    cmake -S . -B "${BUILD_DIR}-shared" -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DBUILD_SHARED_LIBS=ON \
+      -DBUILD_KERNEL_LIB=ON \
+      -DBUILD_UTIL_CHAINSTATE=ON \
+      -DBUILD_DAEMON=OFF \
+      -DBUILD_CLI=OFF \
+      -DBUILD_TX=OFF \
+      -DBUILD_UTIL=OFF \
+      -DBUILD_WALLET_TOOL=OFF \
+      -DENABLE_WALLET=OFF \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=OFF \
+      -DWITH_ZMQ=OFF \
+      -DBUILD_GUI=OFF \
+      -DBUILD_TESTS=OFF \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DCMAKE_SHARED_LINKER_FLAGS="-Wl,--no-undefined" \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+    cmake --build "${BUILD_DIR}-shared" -j "$JOBS" --target bitcoinkernel blackmore-chainstate
+
+    cmake -S . -B "${BUILD_DIR}-static" -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DBUILD_KERNEL_LIB=ON \
+      -DBUILD_UTIL_CHAINSTATE=ON \
+      -DBUILD_DAEMON=OFF \
+      -DBUILD_CLI=OFF \
+      -DBUILD_TX=OFF \
+      -DBUILD_UTIL=OFF \
+      -DBUILD_WALLET_TOOL=OFF \
+      -DENABLE_WALLET=OFF \
+      -DWITH_BDB=OFF \
+      -DWITH_SQLITE=OFF \
+      -DWITH_ZMQ=OFF \
+      -DBUILD_GUI=OFF \
+      -DBUILD_TESTS=OFF \
+      -DBUILD_BENCH=OFF \
+      -DBUILD_FUZZ_BINARY=OFF \
+      -DWITH_CCACHE=ON \
+      -DPython3_EXECUTABLE="$CI_PYTHON" \
+      "$SSE2_OPT"
+    cmake --build "${BUILD_DIR}-static" -j "$JOBS" --target bitcoinkernel blackmore-chainstate
+    ;;
+
   gui)
     echo "==> [gui] arch=${ARCH} jobs=${JOBS} build_dir=${BUILD_DIR} ${SSE2_OPT}"
     cmake -S . -B "$BUILD_DIR" -G Ninja \
@@ -510,7 +560,7 @@ case "$MODE" in
     ;;
 
   *)
-    echo "ERROR: Unknown mode '${MODE}'. Expected: native | macos-native | no-wallet | gui | depends-bdb | fuzz | asan-ubsan | tsan" >&2
+    echo "ERROR: Unknown mode '${MODE}'. Expected: native | macos-native | no-wallet | kernel | gui | depends-bdb | fuzz | asan-ubsan | tsan" >&2
     exit 2
     ;;
 esac

@@ -12,15 +12,15 @@
 
 ## Executive Summary (`26.2.2` vs. `28.4.2`)
 
-| ID | Severity | Title | `26.2.2` | `28.4.2` | Protocol Change? |
-| :---: | :---: | :--- | :--- | :--- | :---: |
-| **POS-01** | **HIGH** | Fake PoS Block Disk/CPU Exhaustion (`BLOCK_HEADER_SYNC` in `CheckProofOfStake` + `CNodeHeaders` Single-Height Bypass) | **Completed** (`51631dbbf9`, `d08fee64d8`) | **Completed** (`11c167a0dc`, `1455d9575a`) | No (P2P / DoS) |
-| **POS-02** | **HIGH** | Fake-Difficulty Headers Presync & IBD Header-Flood DoS (`HasValidProofOfWork`, `PermittedDifficultyTransition`) | **Completed** (`5387035b47`, `9344efc8e9`, `2604223804`, `bcdaaadc80`) | **Completed** (`078dfc8fd1`, `37169bdf67`, `02a7cf559e`, `5f1b33d6cf`) | No (P2P / DoS) |
-| **POS-03** | **MEDIUM** | `CheckStakeKernelHash()` 256-Bit Overflow (`bnTarget *= bnWeight`) on Regtest & Low-Difficulty Chains | **Deferred** (future scheduled fork) | **Deferred** (future scheduled fork) | Protocol (fork-gated) |
-| **POS-04** | **MEDIUM** | `AutoSelectSyncCheckpoint()` Uses `nCoinbaseMaturity` (`10`) Instead of `nMaxReorganizationDepth` (`500` testnet/signet, `50` regtest) | **Completed** (`blockstorage.cpp:444`) | **Completed** (`blockstorage.cpp:460`) | Local finality policy |
-| **POS-05** | **MEDIUM** (Design) | PoS v3 Stake-Grinding Surface (`ComputeStakeModifier` uses `prevout.hash`, bounded by `+15s` `FutureDrift`) | Inherent PoS v3 | Inherent PoS v3 | Protocol property |
-| **POS-06** | **LOW** | `CheckCanonicalBlockSignature()` Enforced Only at P2P/RPC, Not in `CheckBlock()` | **Closed (won't fix)** — enforced at all live entry points | **Closed (won't fix)** — enforced at all live entry points | No |
-| **POS-07** | **LOW** | `pindex->nStakeModifier` Dirty-Flag Edge Case in `ConnectBlock()` & Dead `fInstantBan` in `ProcessNewBlockHeaders()` | **Completed** (`validation.cpp`) | **Completed** (`validation.cpp`) | No |
+|     ID     |      Severity       | Title                                                                                                                                  | `26.2.2`                                                               | `28.4.2`                                                               |   Protocol Change?    |
+| :--------: | :-----------------: | :------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- | :--------------------------------------------------------------------- | :-------------------: |
+| **POS-01** |      **HIGH**       | Fake PoS Block Disk/CPU Exhaustion (`BLOCK_HEADER_SYNC` in `CheckProofOfStake` + `CNodeHeaders` Single-Height Bypass)                  | **Completed** (`51631dbbf9`, `d08fee64d8`)                             | **Completed** (`11c167a0dc`, `1455d9575a`)                             |    No (P2P / DoS)     |
+| **POS-02** |      **HIGH**       | Fake-Difficulty Headers Presync & IBD Header-Flood DoS (`HasValidProofOfWork`, `PermittedDifficultyTransition`)                        | **Completed** (`5387035b47`, `9344efc8e9`, `2604223804`, `bcdaaadc80`) | **Completed** (`078dfc8fd1`, `37169bdf67`, `02a7cf559e`, `5f1b33d6cf`) |    No (P2P / DoS)     |
+| **POS-03** |     **MEDIUM**      | `CheckStakeKernelHash()` 256-Bit Overflow (`bnTarget *= bnWeight`) on Regtest & Low-Difficulty Chains                                  | **Deferred** (future scheduled fork)                                   | **Deferred** (future scheduled fork)                                   | Protocol (fork-gated) |
+| **POS-04** |     **MEDIUM**      | `AutoSelectSyncCheckpoint()` Uses `nCoinbaseMaturity` (`10`) Instead of `nMaxReorganizationDepth` (`500` testnet/signet, `50` regtest) | **Completed** (`blockstorage.cpp:444`)                                 | **Completed** (`blockstorage.cpp:460`)                                 | Local finality policy |
+| **POS-05** | **MEDIUM** (Design) | PoS v3 Stake-Grinding Surface (`ComputeStakeModifier` uses `prevout.hash`, bounded by `+15s` `FutureDrift`)                            | Inherent PoS v3                                                        | Inherent PoS v3                                                        |   Protocol property   |
+| **POS-06** |       **LOW**       | `CheckCanonicalBlockSignature()` Enforced Only at P2P/RPC, Not in `CheckBlock()`                                                       | **Closed (won't fix)** — enforced at all live entry points             | **Closed (won't fix)** — enforced at all live entry points             |          No           |
+| **POS-07** |       **LOW**       | `pindex->nStakeModifier` Dirty-Flag Edge Case in `ConnectBlock()` & Dead `fInstantBan` in `ProcessNewBlockHeaders()`                   | **Completed** (`validation.cpp`)                                       | **Completed** (`validation.cpp`)                                       |          No           |
 
 ---
 
@@ -31,11 +31,13 @@
 **Status:** **Completed** — fixed in `28.4.2` (`11c167a0dc`, `1455d9575a`) and `26.2.2` (`51631dbbf9`, `d08fee64d8`).
 
 **Original Vulnerability (Prior to Fixes):**
+
 1. When a PoS block failed `CheckStakeKernelHash()` inside `ConnectBlock()`, `CheckProofOfStake()` previously returned `BlockValidationResult::BLOCK_HEADER_SYNC`, which in `28.4` `MaybePunishNodeForBlock()` was an explicit no-op (`break;`), giving zero `Misbehaving` penalty while full fake PoS blocks (up to 4 MB) were written to `blocks/blk*.dat` before `ConnectBlock()`.
 2. `CNodeHeaders::updateState()` checked only multi-height averages and total counts (`size >= maxAvg` or `nHeaders >= maxSize`), allowing 1,999 duplicate-height fake PoS headers at `tip + 1` before triggering `header-spam`.
 3. `AcceptBlockHeader()` checked rolling `older-than-checkpoint` (`BLOCK_HEADER_SYNC`) and cached `BLOCK_FAILED_MASK` (`BLOCK_CACHED_INVALID`) before hardened `GetLastCheckpoint()`, allowing pre-checkpoint fork peers to linger without immediate checkpoint rejection.
 
 **Implemented Remediation (Verified in Current Source):**
+
 * **`CheckProofOfStake()` kernel penalty (`src/pos.cpp:191-192`; `26.2`: `src/pos.cpp:184-185`):** Changed `stake-check-kernel-failed` to return `BlockValidationResult::BLOCK_INVALID_HEADER`, triggering immediate peer discouragement and disconnection via `MaybePunishNodeForBlock()`.
 * **`MaybePunishNodeForBlock()` (`src/net_processing.cpp:2258-2270`; `26.2`: `src/net_processing.cpp:2041-2043`):** `28.4.2` calls `Misbehaving(*peer, message)` on `BLOCK_HEADER_SYNC` (`L2268-2270`, matching Qtum; Bitcoin Core 28 discourages at `100` in one step), while `26.2.2` keeps a `+1` DoS score (`Misbehaving(*peer, 1, message)`). *(Watch item in `v2842_network_audit_report.md`: monitor fresh `28.4` IBD logs to ensure benign `older-than-checkpoint` overlaps do not falsely discourage honest peers.)*
 * **`CNodeHeaders::updateState()` (`src/net_processing.cpp:544-579`, ban term at `L568`; `26.2`: `src/net_processing.cpp:525-550`):** Added `maxCount >= maxAvg * 2` (`20`) to block single-height header flooding regardless of `size`.
@@ -48,12 +50,14 @@
 **Status:** **Completed** — fixed in `28.4.2` (`078dfc8fd1`, `37169bdf67`, `02a7cf559e`, `5f1b33d6cf`) and `26.2.2` (`5387035b47`, `9344efc8e9`, `2604223804`, `bcdaaadc80`), and verified end-to-end against live mainnet IBD (`PRESYNC` and `REDOWNLOAD` across PoW, Protocol V1, V1→V2 transition block `319,002`, and tip `6,135,872+`).
 
 **Locations (Verified in Current Source):**
+
 * `src/validation.cpp:3944-3961` (`26.2`: `src/validation.cpp:3874-3891`) — `HasValidProofOfWork()`
 * `src/pow.cpp:90-120` (`26.2`: `src/pow.cpp:89-119`) — `PermittedDifficultyTransition()`
 * `src/headerssync.cpp:190, 238` — `HeadersSyncState` `PRESYNC` / `REDOWNLOAD` callers
 * `src/test/headers_sync_chainwork_tests.cpp:29-34` — updated `FindProofOfWork` to mine against `GetPoWHash()`
 
 **Implemented Remediation:**
+
 1. **`HasValidProofOfWork()` (`078dfc8fd1` / `5387035b47`, `37169bdf67` / `9344efc8e9`):**
    * Non-PoS (`PoW`) headers are checked with `CheckProofOfWork(header.GetPoWHash(), header.nBits, consensusParams)`, matching `CheckBlockHeader()`.
    * PoS headers (`header.nFlags & CBlockIndex::BLOCK_PROOF_OF_STAKE`) validate post-V2 stake timestamp masking (`!consensusParams.IsProtocolV2(header.GetBlockTime()) || (header.GetBlockTime() & consensusParams.nStakeTimestampMask) == 0`) and compact `nBits` decoding (`!fNegative && !fOverflow && bnTarget != 0 && bnTarget <= max(posLimit, powLimit)`).
@@ -73,10 +77,12 @@
 **Status:** **Deferred** in `28.4.2` and `26.2.2` for a future scheduled protocol upgrade (like Qtum's `nReduceBlocktimeHeight` gate in `qtum/src/pos.cpp:75`). Unreachable on mainnet under normal PoS difficulty; changing unconditionally on live networks risks a split against unpatched testnet nodes if a $\ge 2.8\text{M BLK}$ UTXO stakes at minimum difficulty.
 
 **Locations:**
+
 * `src/pos.cpp:78-97` (`28.4.2`: `nValueIn == 0` at `L91`, `bnTarget *= bnWeight` at `L96`)
 * `26.2.2`: `src/pos.cpp:78-93` (`nValueIn = 0` at `L89`, `bnTarget *= bnWeight` at `L92`)
 
 **Root Cause:**
+
 ```cpp
 arith_uint256 bnTarget;
 bnTarget.SetCompact(nBits);
@@ -89,13 +95,16 @@ if (nValueIn == 0) {
 arith_uint256 bnWeight = arith_uint256(nValueIn);
 bnTarget *= bnWeight;
 ```
+
 `arith_uint256::operator*=` wraps silently modulo $2^{256}$:
+
 * **Regtest:** `nBits = 0x207fffff` (`bnTarget` $\approx 2^{255}$). Every realistic regtest UTXO (`nValueIn >= 2` satoshis) overflows 256 bits and wraps modulo $2^{256}$ (multiples of $2^{24}$ satoshis wrap to `0`, always failing; other values wrap to a smaller pseudo-random target). *(Operational caveat: regtest functional tests cannot reliably exercise PoS staking while `fPoSNoRetargeting = true` and `0x207fffff` is hardcoded until `POS-03` is fixed.)*
 * **Testnet / Low-Difficulty Mainnet:** `posLimitV2 = 0x000000000000ffff...` ($2^{208} - 1$; compact-rounded `0x1b00ffff` $\approx 2^{208}$). Whenever PoS difficulty drops near minimum (common on testnet), any UTXO $\ge 2^{48}$ satoshis ($\approx 2.81\text{M BLK}$ at `posLimitV2`) wraps modulo $2^{256}$, slashing its effective staking weight.
 * Also `if (nValueIn <= 0)` is safer than `if (nValueIn == 0)` (note `static_cast<uint64_t>(nValueIn)` avoids negative-to-unsigned wrap).
 
 **Recommended Fix:**
 Saturate on 256-bit overflow before multiplying (gated on a future scheduled protocol activation height, safe for mainnet IBD since mainnet PoS difficulty has been $\gg 1000$ since V2):
+
 ```cpp
 if (nValueIn <= 0) {
     LogError("%s: invalid nValueIn = %d\n", __func__, nValueIn);
@@ -117,10 +126,12 @@ if (bnTarget > max_target / bnWeight) {
 **Status:** **Completed** in both `284` (`src/node/blockstorage.cpp:460`) and `26.2.2` (`src/node/blockstorage.cpp:444`) — both now use `nMaxReorganizationDepth`, keeping mixed-version testnet/signet/regtest nodes aligned.
 
 **Locations:**
+
 * `src/node/blockstorage.cpp:455-463` (`AutoSelectSyncCheckpoint`; `26.2.2` at `src/node/blockstorage.cpp:439-447`)
 * `src/validation.cpp:4056` (`ContextualCheckBlockHeader`: `CheckSyncCheckpoint`)
 
 **Root Cause:**
+
 ```cpp
 const CBlockIndex* BlockManager::AutoSelectSyncCheckpoint(const CBlockIndex *pindexBest)
 {
@@ -132,6 +143,7 @@ const CBlockIndex* BlockManager::AutoSelectSyncCheckpoint(const CBlockIndex *pin
     return pindex;
 }
 ```
+
 On mainnet, `nCoinbaseMaturity` and `nMaxReorganizationDepth` both happen to be `500` (`src/kernel/chainparams.cpp:105, 142`). On **testnet** (`L225, 262`) and **signet** (`L475, 509`), `nMaxReorganizationDepth = 500` while `nCoinbaseMaturity = 10`; on **regtest** (`L555, 588`), `nMaxReorganizationDepth = 50` while `nCoinbaseMaturity = 10`.
 Consequently, `CheckSyncCheckpoint()` rejects any fork deeper than **10 blocks** on testnet/signet/regtest with `bad-fork-prior-to-synch-checkpoint` — causing permanent network splits on testnet whenever a temporary >10-block partition occurs.
 
@@ -143,11 +155,13 @@ Use `Params().GetConsensus().nMaxReorganizationDepth` (not `nCoinbaseMaturity`) 
 ### POS-05 [MEDIUM — Protocol Design]: PoS v3 Stake-Grinding & Timestamp-Window Analysis
 
 **Locations:**
+
 * `src/pos.cpp:33-41` (`ComputeStakeModifier`)
 * `src/validation.cpp:144-151` (`FutureDrift` = `+15s` post-V2 on mainnet/testnet/signet; `+24h` on regtest since `nLastPOWBlock = 0x7fffffff`)
 * `src/validation.cpp:2508-2512` (`pindex->nStakeModifier = ComputeStakeModifier(pindex->pprev, block.IsProofOfStake() ? block.vtx[1]->vin[0].prevout.hash.ToUint256() : block.GetHash())`)
 
 **Analysis:**
+
 * **What is strong:**
   * `FutureDrift` bounds future timestamps to **`+15s`** post-V2 on mainnet/testnet/signet (`validation.cpp:150`, vs `+24h` / ~5,400 slots on regtest) and `nStakeTimestampMask` is **`0xf` (`16s`)** (`chainparams.cpp:141`).
   * Combined with `GetMedianTimePast() == GetBlockTime()` post-V2 (`src/chain.h:315-316`), the valid candidate timestamp set is every 16-second slot in **`(prevBlockTime, now + 15]`** — ~4 candidate slots at nominal 64s spacing (past slots after `prevBlockTime` plus at most 1 future slot).
@@ -165,6 +179,7 @@ Use `Params().GetConsensus().nMaxReorganizationDepth` (not `nCoinbaseMaturity`) 
 **Status:** **Closed (won't fix)** — every live P2P and RPC entry point (`ProcessNetBlock()`, `PartiallyDownloadedBlock::FillBlock()`, and `ProcessNewBlock()`) already enforces `CheckCanonicalBlockSignature()`, and Protocol V3.2 is already active on mainnet (`2026-11-30`), so retroactive `CheckBlock()` tightening is unnecessary and unwanted.
 
 **Locations:**
+
 * `28.4.2`: `src/net_processing.cpp:1940` (`ProcessNetBlock`), `src/validation.cpp:4528` (`ProcessNewBlock`), `src/validation.cpp:3871` (`CheckBlock` calls `CheckBlockSignature` without `CheckCanonicalBlockSignature`)
 * `26.2.2`: `src/net_processing.cpp:1749`, `src/validation.cpp:4450`
 
@@ -179,9 +194,11 @@ Use `Params().GetConsensus().nMaxReorganizationDepth` (not `nCoinbaseMaturity`) 
 **Status:** **Completed** in both `284` and `262` (`fInstantBan` removed from `ProcessNewBlockHeaders()`, and `pindex->nStakeModifier` in `ConnectBlock()` moved after `if (fJustCheck) return true;` with `m_dirty_blockindex.insert(pindex)` on change).
 
 **Locations (Verified in Current Source):**
+
 * `28.4.2`: `src/validation.cpp:2504-2512` (`ConnectBlock`: `pindex->nStakeModifier` now computed after `if (fJustCheck) return true;` with `m_dirty_blockindex.insert(pindex)` on change); dead `fInstantBan` variable already removed from `ProcessNewBlockHeaders()` in both `28.4.2` and `26.2.2`.
 
 **Recommended Fix:**
+
 1. In `ConnectBlock()`, compute `const uint256 new_modifier = ComputeStakeModifier(...);` and only mutate `pindex->nStakeModifier` when `!fJustCheck` (if `!fJustCheck && pindex->nStakeModifier != new_modifier`, update `pindex->nStakeModifier = new_modifier;` and insert `pindex` into `m_blockman.m_dirty_blockindex`).
 2. Remove the dead `fInstantBan` variable in `ProcessNewBlockHeaders()` (or implement actual duplicate-stake tracking if desired).
 
@@ -202,6 +219,6 @@ Use `Params().GetConsensus().nMaxReorganizationDepth` (not `nCoinbaseMaturity`) 
 
 All actionable items from this PoS audit are now resolved or explicitly closed:
 
-- **Completed:** **POS-01** (`284` & `262`), **POS-02** (`284` & `262`), **POS-04** (`284` & `262`), and **POS-07** (`284` & `262`).
-- **Closed / Deferred:** **POS-03** (deferred to a future scheduled fork; unreachable on mainnet), **POS-05** (inherent PoS v3 design), and **POS-06** (closed — already enforced at all live entry points).
-- See [`v2842_network_audit_report.md`](./v2842_network_audit_report.md) for networking follow-ups (**NET-4**, **NET-6**, **NET-9** fixed; **MEM-1** deferred).
+* **Completed:** **POS-01** (`284` & `262`), **POS-02** (`284` & `262`), **POS-04** (`284` & `262`), and **POS-07** (`284` & `262`).
+* **Closed / Deferred:** **POS-03** (deferred to a future scheduled fork; unreachable on mainnet), **POS-05** (inherent PoS v3 design), and **POS-06** (closed — already enforced at all live entry points).
+* See [`v2842_network_audit_report.md`](./v2842_network_audit_report.md) for networking follow-ups (**NET-4**, **NET-6**, **NET-9** fixed; **MEM-1** deferred).

@@ -95,11 +95,11 @@ This keeps coins viewed from the mempool consistent with coins read from disk or
 
 ### 3.3 What `Coin.nTime` means now
 
-| Coin source | v1 transaction | v2+ transaction |
-|---|---|---|
-| Confirmed UTXO (`AddCoins`) | `tx.nTime` | `0` |
-| Mempool UTXO view | `tx.nTime` | `0` |
-| Peer/wire/disk transaction | serialized `tx.nTime` | always deserializes as `0` |
+| Coin source                 | v1 transaction        | v2+ transaction            |
+| --------------------------- | --------------------- | -------------------------- |
+| Confirmed UTXO (`AddCoins`) | `tx.nTime`            | `0`                        |
+| Mempool UTXO view           | `tx.nTime`            | `0`                        |
+| Peer/wire/disk transaction  | serialized `tx.nTime` | always deserializes as `0` |
 
 For v2+ coins, consumers that need an effective transaction time fall back to the containing block time. For example, PoS kernel code uses:
 
@@ -328,27 +328,27 @@ Current tests cover `IsWitnessProgram_Valid`, `OP_16`/`WITNESS_UNKNOWN` solver b
 
 ## Appendix A: Historical Timeline
 
-| Date | Change / Event |
-|---|---|
-| Before v262 | v1 transactions carry `nTime`; no v2 transaction-time check existed. |
-| v262 era | v2 transactions omit `nTime` on wire; `Coin.nTime` is effectively zero for v2 outputs. |
-| July 1, 2026 | Intermediate change `002b58d84f` populates v2 `Coin.nTime` from block time during coinstatsindex work. |
-| July 8, 2026 | Block `5944947` fails with `bad-txns-time-earlier-than-input` because block time is slightly ahead of wall clock. |
-| July 17, 2026 | July fix reverts the intermediate coin-time change and restores v262 behavior. |
-| Nov–Dec 2026 | Protocol V3.2 revisions add deterministic `nBlockTime` handling in `CheckTxInputs()`, normalize v2+ coin time to zero, update mempool/time-check callers, and guard v1-only `tx.nTime` checks across both branches. |
-| Current | `26.2.2` and `28.4.2` share the core nTime/coin-time behavior described above, with branch-specific wallet/coinstatsindex history noted in this document. |
+| Date          | Change / Event                                                                                                                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Before v262   | v1 transactions carry `nTime`; no v2 transaction-time check existed.                                                                                                                                                |
+| v262 era      | v2 transactions omit `nTime` on wire; `Coin.nTime` is effectively zero for v2 outputs.                                                                                                                              |
+| July 1, 2026  | Intermediate change `002b58d84f` populates v2 `Coin.nTime` from block time during coinstatsindex work.                                                                                                              |
+| July 8, 2026  | Block `5944947` fails with `bad-txns-time-earlier-than-input` because block time is slightly ahead of wall clock.                                                                                                   |
+| July 17, 2026 | July fix reverts the intermediate coin-time change and restores v262 behavior.                                                                                                                                      |
+| Nov–Dec 2026  | Protocol V3.2 revisions add deterministic `nBlockTime` handling in `CheckTxInputs()`, normalize v2+ coin time to zero, update mempool/time-check callers, and guard v1-only `tx.nTime` checks across both branches. |
+| Current       | `26.2.2` and `28.4.2` share the core nTime/coin-time behavior described above, with branch-specific wallet/coinstatsindex history noted in this document.                                                           |
 
 ---
 
 ## Appendix B: Relevant Current Code Areas
 
-| Area | Files |
-|---|---|
-| Coin creation and normalization | `src/coins.cpp`, `src/coins.h` |
-| Mempool coin views and checks | `src/txmempool.cpp`, `src/validation.cpp` |
-| Transaction input validation | `src/consensus/tx_verify.cpp`, `src/consensus/tx_verify.h` |
-| Block and contextual validation | `src/validation.cpp` |
-| Mining timestamp handling | `src/node/miner.cpp`, `src/node/miner.h` |
-| Wallet time heuristics | `src/wallet/wallet.cpp`, `src/wallet/staking.cpp` |
-| Coinstats/muhash behavior | `src/kernel/coinstats.cpp`, `src/kernel/coinstats.h`, `src/index/coinstatsindex.cpp` |
-| Witness version handling | `src/script/script.cpp`, `src/script/solver.cpp`, `src/script/interpreter.cpp`, `src/policy/policy.cpp` |
+| Area                            | Files                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Coin creation and normalization | `src/coins.cpp`, `src/coins.h`                                                                          |
+| Mempool coin views and checks   | `src/txmempool.cpp`, `src/validation.cpp`                                                               |
+| Transaction input validation    | `src/consensus/tx_verify.cpp`, `src/consensus/tx_verify.h`                                              |
+| Block and contextual validation | `src/validation.cpp`                                                                                    |
+| Mining timestamp handling       | `src/node/miner.cpp`, `src/node/miner.h`                                                                |
+| Wallet time heuristics          | `src/wallet/wallet.cpp`, `src/wallet/staking.cpp`                                                       |
+| Coinstats/muhash behavior       | `src/kernel/coinstats.cpp`, `src/kernel/coinstats.h`, `src/index/coinstatsindex.cpp`                    |
+| Witness version handling        | `src/script/script.cpp`, `src/script/solver.cpp`, `src/script/interpreter.cpp`, `src/policy/policy.cpp` |

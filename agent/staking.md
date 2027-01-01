@@ -42,15 +42,15 @@ Both `PoSMiner()` (`src/node/miner.cpp:764`) and `checkkernel` (`src/wallet/rpc/
 
 `IsStakingSupportedKernelType()` (`src/wallet/staking.cpp:67-74`, shared by `AvailableCoinsForStaking()` at `:223`, `CreateCoinStake()` at `:387`, and `optimizeutxoset()` at `src/wallet/rpc/spend.cpp:378`) supports four kernel script types:
 
-| Type | Script | Can stake? | Reward output |
-|---|---|---|---|
-| `PUBKEY` | `<pubkey> OP_CHECKSIG` | Yes | **P2PKH**, auto-upgraded from legacy P2PK |
-| `PUBKEYHASH` | `OP_DUP OP_HASH160 <hash> OP_EQUALVERIFY OP_CHECKSIG` | Yes | P2PKH |
-| `WITNESS_V0_KEYHASH` | `OP_0 <20-byte-hash>` | Yes | P2WPKH |
-| `WITNESS_V1_TAPROOT` | `OP_1 <32-byte-key>` | Yes | P2TR |
-| `SCRIPTHASH` (P2SH) | `OP_HASH160 <hash> OP_EQUAL` | No | — |
-| `WITNESS_V0_SCRIPTHASH` | `OP_0 <32-byte-hash>` | No | — |
-| `MULTISIG / NULL_DATA / NONSTANDARD` | — | No | — |
+| Type                                 | Script                                                | Can stake? | Reward output                             |
+| ------------------------------------ | ----------------------------------------------------- | ---------- | ----------------------------------------- |
+| `PUBKEY`                             | `<pubkey> OP_CHECKSIG`                                | Yes        | **P2PKH**, auto-upgraded from legacy P2PK |
+| `PUBKEYHASH`                         | `OP_DUP OP_HASH160 <hash> OP_EQUALVERIFY OP_CHECKSIG` | Yes        | P2PKH                                     |
+| `WITNESS_V0_KEYHASH`                 | `OP_0 <20-byte-hash>`                                 | Yes        | P2WPKH                                    |
+| `WITNESS_V1_TAPROOT`                 | `OP_1 <32-byte-key>`                                  | Yes        | P2TR                                      |
+| `SCRIPTHASH` (P2SH)                  | `OP_HASH160 <hash> OP_EQUAL`                          | No         | —                                         |
+| `WITNESS_V0_SCRIPTHASH`              | `OP_0 <32-byte-hash>`                                 | No         | —                                         |
+| `MULTISIG / NULL_DATA / NONSTANDARD` | —                                                     | No         | —                                         |
 
 Any unsupported kernel type exits the current kernel search.
 
@@ -92,13 +92,13 @@ After finding the kernel, `CreateCoinStake()` scans the selected coins again to 
 
 The output count depends on stake splitting and dev-fund donation:
 
-| Output | Meaning |
-|---|---|
-| `vout[0]` | Empty marker |
-| `vout[1]` | `OP_RETURN <SignKey pubkey> <4-byte timestamp>` — non-spendable carrier |
-| `vout[2]` | Reward output: P2PKH/P2WPKH/P2TR (legacy P2PK kernels are upgraded to P2PKH) |
+| Output    | Meaning                                                                                                                          |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `vout[0]` | Empty marker                                                                                                                     |
+| `vout[1]` | `OP_RETURN <SignKey pubkey> <4-byte timestamp>` — non-spendable carrier                                                          |
+| `vout[2]` | Reward output: P2PKH/P2WPKH/P2TR (legacy P2PK kernels are upgraded to P2PKH)                                                     |
 | `vout[3]` | If reward >= 500 BLK: second split reward output. Otherwise if dev-fund is enabled: dev-fund output. Omitted if neither applies. |
-| `vout[4]` | Dev-fund output when reward is split and dev-fund is enabled |
+| `vout[4]` | Dev-fund output when reward is split and dev-fund is enabled                                                                     |
 
 `GetStakeSplitThreshold()` is `2 * GetStakeCombineThreshold()` = 500 BLK. A split reward divides `nCredit` between `vout[2]` and `vout[3]` with `vout[2]` rounded down to a cent.
 
@@ -171,13 +171,13 @@ The earlier claim that `CheckProofOfStake()` used `VerifySignature(..., SCRIPT_V
 
 The staking hot path does not use txindex. Kernel hashing needs:
 
-| Kernel hash input | Source |
-|---|---|
-| `nStakeModifier` | `CBlockIndex::nStakeModifier` from the chain tip |
-| `txPrev.nTime` | `Coin::nTime`, or `blockFrom->nTime` fallback |
-| `prevout.hash` + `prevout.n` | The UTXO being checked |
-| `nWeight` | `Coin::out.nValue` |
-| `nTimeTx` | The candidate block timestamp |
+| Kernel hash input            | Source                                           |
+| ---------------------------- | ------------------------------------------------ |
+| `nStakeModifier`             | `CBlockIndex::nStakeModifier` from the chain tip |
+| `txPrev.nTime`               | `Coin::nTime`, or `blockFrom->nTime` fallback    |
+| `prevout.hash` + `prevout.n` | The UTXO being checked                           |
+| `nWeight`                    | `Coin::out.nValue`                               |
+| `nTimeTx`                    | The candidate block timestamp                    |
 
 Three data sources make this work:
 
@@ -219,7 +219,7 @@ TxIndex is used for RPC/REST lookups such as `getrawtransaction` on older or spe
 ### 11.1 Wake and window calculation
 
 - `CWallet::updatedBlockTip()` sets `m_new_block_arrived` under `cv_block_mutex` and notifies `cv_new_block` when staking is enabled and the node is out of IBD.
-- `MsUntilNextWindow()` (`src/node/miner.cpp:54-68`) calculates milliseconds to the next 16-second boundary, advancing past the chain's Median Time Past (MTP), targets `nextBoundary * 1000 - now_ms + 50` (waking 50 ms *into* the next window so `GetAdjustedTimeSeconds()` has ticked past `nextBoundary`), and floors the result at `50` ms.
+- `MsUntilNextWindow()` (`src/node/miner.cpp:54-68`) calculates milliseconds to the next 16-second boundary, advancing past the chain's Median Time Past (MTP), targets `nextBoundary * 1000 - now_ms + 50` (waking 50 ms _into_ the next window so `GetAdjustedTimeSeconds()` has ticked past `nextBoundary`), and floors the result at `50` ms.
 - `SleepStaker()` checks `IsStakeClosing()` and `m_new_block_arrived` before waiting so a configured stop exits promptly.
 
 ### 11.2 `CreateNewBlock()` timer guard
@@ -239,14 +239,14 @@ This prevents repeated staking attempts inside the same 16-second boundary for t
 
 `PoSMiner()` uses period polling while not ready, and window-aligned sleeps during active staking:
 
-| Path | Sleep |
-|---|---|
-| Locked / staking disabled / importing / scanning | 5000 ms polling |
-| No peers or initial block download | 10000 ms polling |
-| Low verification progress | 10000 ms polling |
-| No coinstake found (`fPoSCancel`) | `MsUntilNextWindow(..., pindexPrev->GetMedianTimePast())` |
-| After successful block | `MsUntilNextWindow(..., tipMtp)` |
-| Non-PoS fallback path | `pos_timio` |
+| Path                                             | Sleep                                                     |
+| ------------------------------------------------ | --------------------------------------------------------- |
+| Locked / staking disabled / importing / scanning | 5000 ms polling                                           |
+| No peers or initial block download               | 10000 ms polling                                          |
+| Low verification progress                        | 10000 ms polling                                          |
+| No coinstake found (`fPoSCancel`)                | `MsUntilNextWindow(..., pindexPrev->GetMedianTimePast())` |
+| After successful block                           | `MsUntilNextWindow(..., tipMtp)`                          |
+| Non-PoS fallback path                            | `pos_timio`                                               |
 
 `pos_timio` is computed as:
 
@@ -283,13 +283,13 @@ The previous documentation claim that current `CheckBlockSignature()` only accep
 
 ## Peercoin Comparison
 
-| Component | Blackmore current | Peercoin |
-|---|---|---|
-| `ExtractDestination` | P2PK → PKHash for display/compatibility | P2PK → PKHash (same behavior) |
-| `SignBlock` location | `node/miner.cpp` | `validation.cpp` |
-| `CheckBlockSignature` | Accepts `PUBKEY` + OP_RETURN carrier | Accepts `PUBKEY` only |
-| Staking implementation | `wallet/staking.cpp` | `wallet/wallet.cpp` |
-| Staking label | `"SignKey"` with `AddressPurpose::SIGNKEY` | `"mintkey"` |
+| Component                | Blackmore current                                                                   | Peercoin                               |
+| ------------------------ | ----------------------------------------------------------------------------------- | -------------------------------------- |
+| `ExtractDestination`     | P2PK → PKHash for display/compatibility                                             | P2PK → PKHash (same behavior)          |
+| `SignBlock` location     | `node/miner.cpp`                                                                    | `validation.cpp`                       |
+| `CheckBlockSignature`    | Accepts `PUBKEY` + OP_RETURN carrier                                                | Accepts `PUBKEY` only                  |
+| Staking implementation   | `wallet/staking.cpp`                                                                | `wallet/wallet.cpp`                    |
+| Staking label            | `"SignKey"` with `AddressPurpose::SIGNKEY`                                          | `"mintkey"`                            |
 | Carrier/witness handling | SignKey OP_RETURN carrier; native reward types; P2PK kernels auto-upgraded to P2PKH | Older `bMinterKey`/conversion behavior |
 
 ### CreateCoinStake differences

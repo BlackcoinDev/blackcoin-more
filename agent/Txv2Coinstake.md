@@ -17,11 +17,12 @@ else
 ```
 
 The same check exists across **all** sighash paths:
+
 - **Legacy sighash** (`src/script/interpreter.cpp:1334-1337`): `CTransactionSignatureSerializer` only serializes `nTime` if `static_cast<int32_t>(txTo.version) < 2`
 - **BIP143 (SegWit v0)** (`src/script/interpreter.cpp:1611-1615`): same — only includes `nTime` if `static_cast<int32_t>(txTo.version) < 2`
 - **BIP341 (Taproot / SegWit v1)** (`src/script/interpreter.cpp:1490-1577`): does not serialize `nTime` at all
 
-Since `nTime` is excluded from the sighash, the message being signed is identical every time → RFC6979 deterministic signatures produce the **same signature** → `scriptSig` is the same → the serialized non-witness bytes are identical → **same txid**. *(For SegWit P2WPKH/P2TR inputs, signatures live in the witness stack and are excluded from the txid altogether, so even a varying signature would not change the txid without Option E.)*
+Since `nTime` is excluded from the sighash, the message being signed is identical every time → RFC6979 deterministic signatures produce the **same signature** → `scriptSig` is the same → the serialized non-witness bytes are identical → **same txid**. _(For SegWit P2WPKH/P2TR inputs, signatures live in the witness stack and are excluded from the txid altogether, so even a varying signature would not change the txid without Option E.)_
 
 This affects **all** single-input v2 coinstakes regardless of wallet or address type.
 
@@ -35,25 +36,26 @@ v2 serialization:  [version=2][vin: {prevout, scriptSig=(same sig), sequence}][v
 
 Same UTXO staked twice at different times in a v2 coinstake:
 
-| Field | Attempt 1 (T1) | Attempt 2 (T2) | Same? |
-|---|---|---|---|
-| `version` | 2 | 2 | Yes |
-| `vin[0].prevout` | UTXO | UTXO | Yes |
-| `vin[0].scriptSig` | sig | sig (RFC6979, same message) | **Yes** |
-| `vin[0].nSequence` | same | same | Yes |
-| `vout[].scriptPubKey` | same destination | same destination | Yes |
-| `vout[].nValue` | same reward (same height) | same reward (same height) | Yes |
-| `nLockTime` | 0 | 0 | Yes |
-| **Non-witness bytes** | — | — | **Identical** |
-| **TxID** | X | **X (same!)** | **Yes ✗** |
-| `nTime` (in memory) | T1 | T2 | No (but stripped from serialization & sighash) |
-| Signature (without Option E) | does not commit to T1 | does not commit to T2 | **Yes** (sighash excludes `nTime` for v2 → same message) |
+| Field                        | Attempt 1 (T1)            | Attempt 2 (T2)              | Same?                                                    |
+| ---------------------------- | ------------------------- | --------------------------- | -------------------------------------------------------- |
+| `version`                    | 2                         | 2                           | Yes                                                      |
+| `vin[0].prevout`             | UTXO                      | UTXO                        | Yes                                                      |
+| `vin[0].scriptSig`           | sig                       | sig (RFC6979, same message) | **Yes**                                                  |
+| `vin[0].nSequence`           | same                      | same                        | Yes                                                      |
+| `vout[].scriptPubKey`        | same destination          | same destination            | Yes                                                      |
+| `vout[].nValue`              | same reward (same height) | same reward (same height)   | Yes                                                      |
+| `nLockTime`                  | 0                         | 0                           | Yes                                                      |
+| **Non-witness bytes**        | —                         | —                           | **Identical**                                            |
+| **TxID**                     | X                         | **X (same!)**               | **Yes ✗**                                                |
+| `nTime` (in memory)          | T1                        | T2                          | No (but stripped from serialization & sighash)           |
+| Signature (without Option E) | does not commit to T1     | does not commit to T2       | **Yes** (sighash excludes `nTime` for v2 → same message) |
 
 **This is a universal property of v2 coinstakes** — not specific to segwit or any wallet type.
 
 ## Historical Misconception
 
 Previous versions of this doc incorrectly claimed legacy (P2PKH) coinstakes avoided the collision because the signature goes in `scriptSig` and "varies per attempt." This is wrong:
+
 1. For v2, **both** legacy and BIP143 sighash exclude `nTime`
 2. Same transaction bytes → same sighash → RFC6979 → same signature → same `scriptSig` → same txid
 3. Wallet type (legacy BDB vs descriptor SQLite) is irrelevant
@@ -74,13 +76,13 @@ Qtum has the same deterministic-txid issue — no `nTime` field in transactions,
 
 Qtum's block header includes `prevoutStake` (`COutPoint`), which identifies which UTXO is being staked. Combined with `block.nTime`, each stake has a unique `(prevoutStake, nTime)` pair at the block header level. Qtum's `setStakeSeen` (`validation.cpp:136, 6305`) is a `std::set<std::pair<COutPoint, unsigned int>>` that rejects duplicate `(prevoutStake, block.nTime)` before accepting a header.
 
-| | Blackcoin (before Option E) | Blackcoin (with Option E) | Qtum |
-|---|---|---|---|
-| Transaction `nTime` | Only in v1; stripped in v2 | Only in v1; masked timestamp in `vout[1]` `OP_RETURN` | Nonexistent |
-| TxID deterministic for v2 coinstakes? | **Yes — always** | **No — varies per 16s window** | **Yes — same** |
-| `prevoutStake` in block header | No | No | **Yes** |
-| `setStakeSeen` anti-dupe | No | No | **Yes** — `(prevoutStake, block.nTime)` |
-| Problem exists? | **Yes** (no mitigation) | **No** (prevented at txid level) | **No** (header-level uniqueness) |
+|                                       | Blackcoin (before Option E) | Blackcoin (with Option E)                             | Qtum                                    |
+| ------------------------------------- | --------------------------- | ----------------------------------------------------- | --------------------------------------- |
+| Transaction `nTime`                   | Only in v1; stripped in v2  | Only in v1; masked timestamp in `vout[1]` `OP_RETURN` | Nonexistent                             |
+| TxID deterministic for v2 coinstakes? | **Yes — always**            | **No — varies per 16s window**                        | **Yes — same**                          |
+| `prevoutStake` in block header        | No                          | No                                                    | **Yes**                                 |
+| `setStakeSeen` anti-dupe              | No                          | No                                                    | **Yes** — `(prevoutStake, block.nTime)` |
+| Problem exists?                       | **Yes** (no mitigation)     | **No** (prevented at txid level)                      | **No** (header-level uniqueness)        |
 
 ## Viable Solutions
 
@@ -98,13 +100,13 @@ Re-adding `nTime` to v2 serialization changes every v2 txid. Permanent chain spl
 
 ### Option D: Do nothing
 
-| Concern | Risk | Why |
-|---|---|---|
-| Block relay | **Low** | Blocks identified by hash, not txid |
-| UTXO set | **Low** | Orphan disconnect removes; reconnect adds |
+| Concern         | Risk       | Why                                                   |
+| --------------- | ---------- | ----------------------------------------------------- |
+| Block relay     | **Low**    | Blocks identified by hash, not txid                   |
+| UTXO set        | **Low**    | Orphan disconnect removes; reconnect adds             |
 | Wallet tracking | **Medium** | Same txid from orphan + new block could confuse state |
-| CoinStatsIndex | **Low** | MuHash insert/remove cancel correctly |
-| Peer mempool | **Low** | Coinstakes bypass mempool |
+| CoinStatsIndex  | **Low**    | MuHash insert/remove cancel correctly                 |
+| Peer mempool    | **Low**    | Coinstakes bypass mempool                             |
 
 Requires: v2 coinstake (default) + same UTXO + same height + orphan + retry. Edge case.
 
@@ -128,9 +130,10 @@ Each retry after an orphan lands in a different 16-second window → different t
 
 ### Regtest Verification (June 25, 2026)
 
-*(Historical test run prior to the later P2PK → P2PKH reward auto-upgrade in `src/wallet/staking.cpp:417-420`.)*
+_(Historical test run prior to the later P2PK → P2PKH reward auto-upgrade in `src/wallet/staking.cpp:417-420`.)_
 
 Single example (legacy BDB wallet, height 664):
+
 ```
 Block hash: ed0e6b9115b14c6a6e28becc405eeb968b79ab19fb0f6ba831f26f19663ea7b2
 
@@ -146,16 +149,17 @@ Block sig: 30440220117ab20c938059418b21fb72bb89e6f83a4376a3a9da040352343342d7ec5
 
 Summary of all 4 regtest stakes:
 
-| Height | Wallet type | Kernel | Timestamp | Txid varies? | Accepted? |
-|---|---|---|---|---|---|
-| 664 | Legacy BDB | P2PK | 1782409456 | ✅ Different per window | ✅ |
-| 676 | Legacy BDB | P2PK | 1782409648 | ✅ | ✅ |
-| 687 | Descriptor SQLite | P2PK (legacy addr) | 1782409824 | ✅ | ✅ |
-| 705 | Descriptor SQLite | P2WPKH (BECH32) | 1782410112 | ✅ | ✅ |
+| Height | Wallet type       | Kernel             | Timestamp  | Txid varies?            | Accepted? |
+| ------ | ----------------- | ------------------ | ---------- | ----------------------- | --------- |
+| 664    | Legacy BDB        | P2PK               | 1782409456 | ✅ Different per window | ✅        |
+| 676    | Legacy BDB        | P2PK               | 1782409648 | ✅                      | ✅        |
+| 687    | Descriptor SQLite | P2PK (legacy addr) | 1782409824 | ✅                      | ✅        |
+| 705    | Descriptor SQLite | P2WPKH (BECH32)    | 1782410112 | ✅                      | ✅        |
 
 All demonstrate: timestamp varies per 16-second window, changing vout[1] bytes → different txid. Block signature unchanged (ECDSA via carrier pubkey). No consensus change.
 
 **Pros:**
+
 - No fork — uses existing consensus rules
 - Breaks txid collision at the source (txid varies per window)
 - Enables P2PKH/P2WPKH/P2TR reward outputs as a side effect
@@ -163,9 +167,10 @@ All demonstrate: timestamp varies per 16-second window, changing vout[1] bytes �
 - Timestamp already in memory (`txNew.nTime`)
 
 **Cons:**
+
 - 5 bytes per coinstake for the timestamp push (1-byte push opcode + 4-byte LE timestamp); the `OP_RETURN` output itself is provably unspendable (`IsUnspendable() == true`) and is **never added to the UTXO set** (zero UTXO bloat, only ~43 bytes of serialized block data on disk)
 
-**Comparison with Option A (`setStakeSeen`)**: Option A prevents *acceptance* of duplicates at runtime but not the collision itself. Option E prevents the collision at the **txid level**. Both can coexist; Option E is cleaner.
+**Comparison with Option A (`setStakeSeen`)**: Option A prevents _acceptance_ of duplicates at runtime but not the collision itself. Option E prevents the collision at the **txid level**. Both can coexist; Option E is cleaner.
 
 ---
 

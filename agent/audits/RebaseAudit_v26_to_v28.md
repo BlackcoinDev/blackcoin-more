@@ -1,6 +1,6 @@
 # Two-Way Rebase Audit Report (`v26.2.1` ↔ `v28.4.2` ↔ `bitcoin-core-284`)
 
-**Date:** 2026-12-09 *(cross-verified 2026-12-10, updated 2026-12-14)*  
+**Date:** 2026-12-09 _(cross-verified 2026-12-10, updated 2026-12-14)_  
 **Scope:** All 146 post-rebase commits in `blackcoin-more-262` (`6868f13734..HEAD`), pre-rebase Blackcoin customizations across `src/`, and upstream Bitcoin Core v27/v28 changes in `bitcoin-core-284` vs `blackcoin-more-284`.  
 **Already Fixed Earlier (Excluded):** SLIP-44 `/10h` restoration in `src/wallet/walletutil.cpp`, `FutureDrift` header move, compact-block high-S fallback, `SCRIPT_VERIFY_DERKEY` removal, `TRUC` zero-fee removal in `PreChecks`, `search-interval` guard, and `combineAlt` in `src/wallet/staking.cpp`.
 
@@ -12,6 +12,7 @@
 ## CRITICAL — Fix Immediately Before Release
 
 ### C1. ✅ FIXED — `[PARTIAL/BUG]` `send` and `sendall` read `request.params[4]` instead of `request.params[1]`, silently dropping ALL options
+
 - **284:** `src/wallet/rpc/spend.cpp:1264` (`send`), `src/wallet/rpc/spend.cpp:1373` (`sendall`), `src/rpc/client.cpp:183-220`
 - **262:** Same pre-existing bug at `src/wallet/rpc/spend.cpp:1256` and `src/wallet/rpc/spend.cpp:1355` (also backported & fixed).
 - **Impact:** Blackcoin removed `conf_target`, `estimate_mode`, and `fee_rate` from the positional arg list, making `options` parameter index **`1`**. Both RPCs still read `request.params[4]` (always `NullUniValue`), silently discarding `add_to_wallet=false`, `psbt=true`, `inputs`, `change_address`, `subtract_fee_from_outputs`, `send_max`, `minconf`, `maxconf`, `locktime`, etc. Calling `send` or `sendall` with `{"add_to_wallet": false}` or `{"psbt": true}` **silently signs and broadcasts a live on-chain transaction (draining the entire wallet in `sendall`)**.
@@ -22,21 +23,25 @@
 ## HIGH — Fix Before Release
 
 ### H1. ✅ FIXED — `[V28-CLASH]` `ATMPArgs` violates `Assume(m_allow_replacement)` on EVERY mempool transaction
+
 - **284:** `src/validation.cpp:512-513` (`SingleAccept`), `src/validation.cpp:562-563` (`SingleInPackageAccept`), `src/validation.cpp:604` (`if (m_allow_sibling_eviction) Assume(m_allow_replacement);`)
 - **Impact:** Disabling RBF set `m_allow_replacement = false` while leaving `m_allow_sibling_eviction = true`. Every single `AcceptToMemoryPool()` and `AcceptSubPackage()` call triggers a failed `Assume()`, which **immediately aborts debug/CI builds** (`ABORT_ON_FAILED_ASSUME`).
 - **Fix applied:** Set `m_allow_sibling_eviction = false` in `SingleAccept` and `SingleInPackageAccept`.
 
 ### H2. ✅ FIXED — `[PARTIAL/BUG]` Default `-staking=true` disables all `BLOCK_RELAY` connections, anchors, and anti-eclipse rotation
+
 - **284:** `src/net.cpp:2618-2628` (commit `5473901c52`)
 - **262 / Upstream:** Opens 2 `BLOCK_RELAY` peers, reconnects `anchors.dat`, and rotates extra `BLOCK_RELAY` peers unconditionally.
 - **Impact:** Because `-staking` defaults to `true`, every default node skips anchors, the 2 `BLOCK_RELAY` slots, and periodic extra `BLOCK_RELAY` tip-freshness rotation. `BLOCK_RELAY` slots are **additive** to the 16 full-relay slots, so disabling them gives stakers zero tx-relay benefit while stripping three core anti-eclipse defenses.
 - **Fix applied:** Reverted `5473901c52` in `src/net.cpp:2618-2627` back to vanilla Bitcoin Core v28.4.
 
 ### H6. ✅ FIXED — `[PARTIAL/BUG]` `getblocktemplate` (Testnet/Regtest PoW) evaluates `fPreSegWit` on `nullptr` `pindexPrev` and emits `txid` instead of `wtxid`
+
 - **284:** `src/rpc/mining.cpp:665, 761-767, 784` (Testnet/Regtest PoW only; Mainnet is past `nLastPOWBlock = 10000`; also present in `262`).
 - **Fix applied:** Evaluated `fPreSegWit` and the `"segwit"` rule check after `pindexPrev` is initialized (`CHECK_NONFATAL(pindexPrev)`), emitted `tx.GetWitnessHash().GetHex()` in `"hash"`, and changed `>` → `>=` for `nLastPOWBlock`.
 
 ### H7. ✅ FIXED — `[PARTIAL/BUG]` Broken parameter indices & CLI conversions in `sendmany`, `sendtoaddress`, `decoderawtransaction`, `converttopsbt`, and missing `minconf`/`maxconf` type-check in `FundTransaction`
+
 - **284 & 262:** `src/wallet/rpc/spend.cpp`, `src/rpc/client.cpp` (fixed in both `v28.4.2` and `v26.2.x`).
 - **Fix applied:** Removed dead `fee_rate` param from `sendmany` (and `sendtoaddress` in `262`), removed `avoid_reuse` from `sendtoaddress`, and read `verbose` from `request.params[5]` in both `sendtoaddress` and `sendmany`; aligned `sendtoaddress` (`verbose=5`) and `sendmany` (`verbose=5`) and restored `iswitness` for `decoderawtransaction` (`1`) and `converttopsbt` (`2`) in `src/rpc/client.cpp`; restored `minconf`/`maxconf` to `FundTransaction()` `RPCTypeCheckObj`.
 
@@ -44,20 +49,20 @@
 
 ## MEDIUM — Important Hardening & Correctness Fixes
 
-| # | Tag | Summary | Key Locations (`284`) |
-|---|---|---|---|
-| **M1** | ✅ FIXED — `[PARTIAL/BUG]` | **Non-`PKHash` `SignKey` cleanup:** Replaced failing `DelAddressBook(dest, true)` (rejected on `IsMine` addresses) with `SetAddressBook(dest, "", AddressPurpose::RECEIVE)` in `PoSMiner()` so stale entries are untagged without deleting wallet addresses. | `src/node/miner.cpp:750-753` |
-| **M2** | ✅ FIXED — `[V28-CLASH]` | **`PoSMiner()` CLI block options:** Added `ApplyArgsManOptions(gArgs, options)` before constructing `BlockAssembler` so `-blockmaxweight`, `-blockmintxfee`, and `-printpriority` are honored when staking (matching `v26.2` & Peercoin). | `src/node/miner.cpp:830-832` |
-| **M3** | ✅ FIXED — `[PARTIAL/BUG]` | **NULL deref in `CheckSyncCheckpoint()` / `AutoSelectSyncCheckpoint()`:** Added `if (!pindexBest)` null guards in both functions (fixed in `284` and `262`). | `src/node/blockstorage.cpp:455-478` |
-| **M4** | ✅ FIXED — `[V28-CLASH]` | **Asymmetric TRUC (v3) enforcement:** Disabled leftover `PackageTRUCChecks` and `TRUC_VERSION` carve-out check in `src/validation.cpp` (matching disabled `SingleTRUCChecks` and `TX_MAX_STANDARD_VERSION = 2`). | `src/validation.cpp:1057, 1602-1612` |
-| **M5** | ✅ FIXED — `[V28-CLASH]` | **Incomplete P2A removal:** Removed `IsPayToAnchor()` special-case in `src/key_io.cpp` so `OP_1 0x4e73` decodes as `WitnessUnknown`, matching `Solver()` and `v26.2`. | `src/key_io.cpp:194-205` |
-| **M7** | ✅ FIXED — `[V28-CLASH]` / `[DROPPED]` | **`MaybeSendFeefilter` / `-minrelaytxfee` floor:** Clamped `MaybeSendFeefilter` to `>= TX_FEE_PER_KB` and `-minrelaytxfee` to `>= DEFAULT_MIN_RELAY_TX_FEE` (`TX_FEE_PER_KB`) so peers are never invited to relay sub-minimum-fee transactions. (Dynamic rolling mempool fee remains intentionally off.) | `src/net_processing.cpp:6149-6150`, `src/node/mempool_args.cpp:61-73` |
-| **M8** | ✅ FIXED — `[PARTIAL/BUG]` | **`ProcessNetBlock` BIP 152 no-ban & header spam double-counting:** Skipped redundant `ProcessNetBlockHeaders()` when header is already indexed, and respected `via_compact_block` from `mapBlockSource` (fixed in `284` and `262`). | `src/net_processing.cpp:1899-1953` |
-| **M10** | ✅ FIXED — `[DROPPED]` | **`headerssync.cpp` Blackcoin tuning (`cf426a099c`):** Restored `HEADER_COMMITMENT_PERIOD{568}` and `REDOWNLOAD_BUFFER_SIZE{10071}` to match `v26.2`. | `src/headerssync.cpp:16-20` |
-| **M11a** | ✅ FIXED — `[PARTIAL/BUG]` | **`getblockstats` PoS block stats:** Counted coinstake inputs and subtracted coinstake spent prevouts from `utxo_size_inc`/`utxo_size_inc_actual`, and divided `avgfee`/`avgtxsize` by `vtx.size() - 2` on PoS blocks. | `src/rpc/blockchain.cpp:1880-1956` |
-| **M11d** | ✅ FIXED — `[PARTIAL/BUG]` | **`SendCoinsDialog::setModel` external-signer & watch-only button config:** Restored `hasExternalSigner()` / `privateKeysDisabled()` button text/tooltip/enabled state in `284` and `262`. | `src/qt/sendcoinsdialog.cpp:130-144` |
-| **M11e** | ✅ FIXED — `[PARTIAL/BUG]` | **`OverviewPage::setBalance` `labelWatchTotal`:** Added `+ balances.watch_only_stake` to `labelWatchTotal` in `284` and `262`. | `src/qt/overviewpage.cpp:215-216` |
-| **M11f** | ✅ FIXED — `[PARTIAL/BUG]` | **`BitcoinGUI::updateStakingIcon` 32-bit `unsigned` overflow:** Changed `nEstimateTime` to `uint64_t` (matching `getstakinginfo`) and clamped days to `INT_MAX` for `tr()` in `284` and `262`. | `src/qt/bitcoingui.cpp:1597-1616` |
+| #        | Tag                                    | Summary                                                                                                                                                                                                                                                                                                  | Key Locations (`284`)                                                 |
+| -------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| **M1**   | ✅ FIXED — `[PARTIAL/BUG]`             | **Non-`PKHash` `SignKey` cleanup:** Replaced failing `DelAddressBook(dest, true)` (rejected on `IsMine` addresses) with `SetAddressBook(dest, "", AddressPurpose::RECEIVE)` in `PoSMiner()` so stale entries are untagged without deleting wallet addresses.                                             | `src/node/miner.cpp:750-753`                                          |
+| **M2**   | ✅ FIXED — `[V28-CLASH]`               | **`PoSMiner()` CLI block options:** Added `ApplyArgsManOptions(gArgs, options)` before constructing `BlockAssembler` so `-blockmaxweight`, `-blockmintxfee`, and `-printpriority` are honored when staking (matching `v26.2` & Peercoin).                                                                | `src/node/miner.cpp:830-832`                                          |
+| **M3**   | ✅ FIXED — `[PARTIAL/BUG]`             | **NULL deref in `CheckSyncCheckpoint()` / `AutoSelectSyncCheckpoint()`:** Added `if (!pindexBest)` null guards in both functions (fixed in `284` and `262`).                                                                                                                                             | `src/node/blockstorage.cpp:455-478`                                   |
+| **M4**   | ✅ FIXED — `[V28-CLASH]`               | **Asymmetric TRUC (v3) enforcement:** Disabled leftover `PackageTRUCChecks` and `TRUC_VERSION` carve-out check in `src/validation.cpp` (matching disabled `SingleTRUCChecks` and `TX_MAX_STANDARD_VERSION = 2`).                                                                                         | `src/validation.cpp:1057, 1602-1612`                                  |
+| **M5**   | ✅ FIXED — `[V28-CLASH]`               | **Incomplete P2A removal:** Removed `IsPayToAnchor()` special-case in `src/key_io.cpp` so `OP_1 0x4e73` decodes as `WitnessUnknown`, matching `Solver()` and `v26.2`.                                                                                                                                    | `src/key_io.cpp:194-205`                                              |
+| **M7**   | ✅ FIXED — `[V28-CLASH]` / `[DROPPED]` | **`MaybeSendFeefilter` / `-minrelaytxfee` floor:** Clamped `MaybeSendFeefilter` to `>= TX_FEE_PER_KB` and `-minrelaytxfee` to `>= DEFAULT_MIN_RELAY_TX_FEE` (`TX_FEE_PER_KB`) so peers are never invited to relay sub-minimum-fee transactions. (Dynamic rolling mempool fee remains intentionally off.) | `src/net_processing.cpp:6149-6150`, `src/node/mempool_args.cpp:61-73` |
+| **M8**   | ✅ FIXED — `[PARTIAL/BUG]`             | **`ProcessNetBlock` BIP 152 no-ban & header spam double-counting:** Skipped redundant `ProcessNetBlockHeaders()` when header is already indexed, and respected `via_compact_block` from `mapBlockSource` (fixed in `284` and `262`).                                                                     | `src/net_processing.cpp:1899-1953`                                    |
+| **M10**  | ✅ FIXED — `[DROPPED]`                 | **`headerssync.cpp` Blackcoin tuning (`cf426a099c`):** Restored `HEADER_COMMITMENT_PERIOD{568}` and `REDOWNLOAD_BUFFER_SIZE{10071}` to match `v26.2`.                                                                                                                                                    | `src/headerssync.cpp:16-20`                                           |
+| **M11a** | ✅ FIXED — `[PARTIAL/BUG]`             | **`getblockstats` PoS block stats:** Counted coinstake inputs and subtracted coinstake spent prevouts from `utxo_size_inc`/`utxo_size_inc_actual`, and divided `avgfee`/`avgtxsize` by `vtx.size() - 2` on PoS blocks.                                                                                   | `src/rpc/blockchain.cpp:1880-1956`                                    |
+| **M11d** | ✅ FIXED — `[PARTIAL/BUG]`             | **`SendCoinsDialog::setModel` external-signer & watch-only button config:** Restored `hasExternalSigner()` / `privateKeysDisabled()` button text/tooltip/enabled state in `284` and `262`.                                                                                                               | `src/qt/sendcoinsdialog.cpp:130-144`                                  |
+| **M11e** | ✅ FIXED — `[PARTIAL/BUG]`             | **`OverviewPage::setBalance` `labelWatchTotal`:** Added `+ balances.watch_only_stake` to `labelWatchTotal` in `284` and `262`.                                                                                                                                                                           | `src/qt/overviewpage.cpp:215-216`                                     |
+| **M11f** | ✅ FIXED — `[PARTIAL/BUG]`             | **`BitcoinGUI::updateStakingIcon` 32-bit `unsigned` overflow:** Changed `nEstimateTime` to `uint64_t` (matching `getstakinginfo`) and clamped days to `INT_MAX` for `tr()` in `284` and `262`.                                                                                                           | `src/qt/bitcoingui.cpp:1597-1616`                                     |
 
 ---
 
@@ -84,11 +89,12 @@
      - `[x]` ✅ FIXED (`be48036532` / `v26.2: 61981cfc73`) — `src/rpc/blockchain.cpp:456-461`: `getdifficulty` now declares `OBJ` with `proof-of-work` & `proof-of-stake`.
      - `[ ]` `src/rpc/blockchain.cpp:574-592, 721-743`: `getblock` (`v28.4` & `v26.2`) / `getblockheader` (`v28.4` only) docs omit Blackcoin's `"flags"`, `"modifier"`, and optional `"signature"`.
      - `[x]` ✅ FIXED (`fc8cf4af09` / `v26.2: 9d6e7b14e7`) — `src/wallet/rpc/staking.cpp:34-55`: `getstakinginfo` schema aligned with runtime output.
-     - *Impact:* No runtime crash on release builds; only affects `-rpcdoccheck=1` / functional tests and `blackmore-cli help <cmd>`.
+     - _Impact:_ No runtime crash on release builds; only affects `-rpcdoccheck=1` / functional tests and `blackmore-cli help <cmd>`.
 
 ---
 
 ## Verified Clean (Major Areas Confirmed Intact)
+
 - **Block & PoS validation:** All Protocol V3.2 rules, `bad-blk-inflation`, `bad-tx-time`, `coin.nTime` normalization, `CheckProofOfStake`, `CDiskBlockIndex` (`nFlags`, `nStakeModifier`), XOR blocksdir (`-blocksxor`), and `VerifyDB` levels 0–4 match `v26.2.1`.
 - **Indexes:** `txindex` (actually improved over `262`'s `de3e0738f5`), `blockfilterindex`, and `coinstatsindex` are clean.
 - **P2P & Compact Blocks:** BIP324 v2 transport, `ProcessCompactBlockTxns`, `WTXID_RELAY_VERSION = 70016`, `MIN_PEER_PROTO_VERSION = 70016`, compact block coinstake prefill, `CompressedHeader::nFlags`, and DNS seeds all verified intact.

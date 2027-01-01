@@ -6,6 +6,7 @@ Blackcoin More `28.4.x` extends Bitcoin Core's `CoinStatsIndex` to be coinstake-
 
 > **Critical Design Invariant — Do NOT Add `nTime` to `TxOutSer` or `AddCoins`:**  
 > An earlier attempt (`002b58d84f`, reverted in `01e05165a4`) serialized `Coin::nTime` into `TxOutSer()` and passed `nBlockTime` into `AddCoins()`. Because v2 transactions do not serialize `nTime` on the wire (`tx.nTime == 0`), that change caused:
+>
 > 1. MuHash drift and reorg assertion crashes when undo data (`nTime == 0`) disagreed with newly created outputs (`block.nTime`).
 > 2. Activation of the latent `coin.nTime > nTimeTx` check in `CheckTxInputs`, rejecting valid historical blocks with `bad-txns-time-earlier-than-input`.
 >
@@ -29,15 +30,16 @@ ss << static_cast<uint32_t>((coin.nHeight << 2) | (coin.fCoinBase ? 1u : 0u) | (
 
 ### 2. UTXO Statistics Tracking (`src/kernel/coinstats.h`, `src/index/coinstatsindex.*`)
 
-| Location | Field / Member | Type | Purpose |
-|---|---|---|---|
-| `src/kernel/coinstats.h` | `total_coinstake_amount` | `std::optional<CAmount>` | Cumulative gross coinstake output value (index path only) |
-| `src/kernel/coinstats.h` | `total_coinstake_input_amount` | `std::optional<CAmount>` | Cumulative value of inputs spent by coinstake transactions (index path only) |
-| `src/index/coinstatsindex.h` | `m_total_coinstake_amount` | `CAmount` | Running total of spendable coinstake outputs |
-| `src/index/coinstatsindex.h` | `m_total_coinstake_input_amount` | `CAmount` | Running total of spent coinstake inputs |
-| `src/index/coinstatsindex.cpp` | `DBVal::total_coinstake_amount` / `total_coinstake_input_amount` | `CAmount` | Persisted in LevelDB per block height/hash |
+| Location                       | Field / Member                                                   | Type                     | Purpose                                                                      |
+| ------------------------------ | ---------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------- |
+| `src/kernel/coinstats.h`       | `total_coinstake_amount`                                         | `std::optional<CAmount>` | Cumulative gross coinstake output value (index path only)                    |
+| `src/kernel/coinstats.h`       | `total_coinstake_input_amount`                                   | `std::optional<CAmount>` | Cumulative value of inputs spent by coinstake transactions (index path only) |
+| `src/index/coinstatsindex.h`   | `m_total_coinstake_amount`                                       | `CAmount`                | Running total of spendable coinstake outputs                                 |
+| `src/index/coinstatsindex.h`   | `m_total_coinstake_input_amount`                                 | `CAmount`                | Running total of spent coinstake inputs                                      |
+| `src/index/coinstatsindex.cpp` | `DBVal::total_coinstake_amount` / `total_coinstake_input_amount` | `CAmount`                | Persisted in LevelDB per block height/hash                                   |
 
 During `CustomAppend()` and `ReverseBlock()`, spendable outputs are split into three categories:
+
 1. `tx->IsCoinBase()` → `m_total_coinbase_amount`
 2. `tx->IsCoinStake()` → `m_total_coinstake_amount`
 3. Regular transactions → `m_total_new_outputs_ex_coinbase_amount`
@@ -57,7 +59,7 @@ The direct non-index scan (`ComputeUTXOStats` / `ApplyStats`) does not compute `
     ```
   - Regular tx fees cancel out cleanly (`unclaimed_rewards == 0`), `OP_RETURN` burns are still accounted in `m_total_unspendables_scripts`, and any uncollected fees (`block_net_created < 0`) still register as `unclaimed_rewards`.
   - **Live mainnet verification (rebuilt index):** Heights `10,001`, `20,025`, and `20,064` all report `unclaimed_rewards = 0.00000000` and `total_unspendable_amount = 0.00000000`, with identical `total_amount` and bit-for-bit identical `muhash` (`ba8937b7043ddaad6cc741c6ef55ac8fff875f2904e744aa31664ad260588df8` at height `10,001`).
-  - *(Note: Nodes with an existing `indexes/coinstats` DB built prior to this fix will only reflect the corrected historical pre-PoSv3 `total_subsidy` / `total_unspendable_amount` after rebuilding the index. `muhash` and `total_amount` are unchanged.)*
+  - _(Note: Nodes with an existing `indexes/coinstats` DB built prior to this fix will only reflect the corrected historical pre-PoSv3 `total_subsidy` / `total_unspendable_amount` after rebuilding the index. `muhash` and `total_amount` are unchanged.)_
 
 ### 4. RPC Integration (`src/rpc/blockchain.cpp`)
 
@@ -85,6 +87,7 @@ The direct non-index scan (`ComputeUTXOStats` / `ApplyStats`) does not compute `
 ### 5. Unit Tests (`src/test/coinstatsindex_tests.cpp`)
 
 All 3 tests in `./test_blackmore -t coinstatsindex_tests` pass (`coinstatsindex_initial_sync`, `coinstatsindex_unclean_shutdown`, and `coinstatsindex_coinstake_awareness`). `coinstatsindex_coinstake_awareness` exercises `kernel::ApplyCoinHash` and `kernel::RemoveCoinHash` directly on `MuHash3072`:
+
 - Verifies coinbase, coinstake, and regular `Coin`s at the same outpoint and height (including height `0`) hash to distinct digests.
 - Verifies varying `Coin::nTime` produces the **identical** digest and that `ApplyCoinHash` / `RemoveCoinHash` with mismatched `nTime` values cleanly cancel back to the empty `MuHash3072` identity.
 - Verifies `kernel::GetBogoSize()`.
@@ -93,15 +96,15 @@ All 3 tests in `./test_blackmore -t coinstatsindex_tests` pass (`coinstatsindex_
 
 ## Comparison: Bitcoin Core `28.4` vs Qtum (`time/core28`) vs Blackcoin More `28.4.2`
 
-| Aspect | Bitcoin Core `28.4` | Qtum (`time/core28`) | Blackcoin More `28.4.2` |
-|---|---|---|---|
-| `Coin` PoS fields | None | `fCoinStake` | `fCoinStake`, `nTime` |
-| `TxOutSer` encoding | `(nHeight << 1) + fCoinBase` | `(nHeight << 2) + fCoinBase + 2*fCoinStake` | `(nHeight << 2) \| fCoinBase \| (fCoinStake << 1)` (bit-identical to Qtum) |
-| `nTime` in MuHash | N/A | No | No |
-| `coinstatsindex.cpp` diff vs Bitcoin | Baseline | 2 lines (passes `tx->IsCoinStake()` to `Coin`) | Coinstake output/input totals, pre-PoSv3 net-creation `effective_subsidy`, genesis output walk, no BIP30 field |
-| `DBVal` schema | 13 fields (with BIP30) | Identical to Bitcoin Core | 14 fields (replaces BIP30 with coinstake output & input totals) |
-| `gettxoutsetinfo` RPC | Standard `block_info` | Identical to Bitcoin Core | Adds `block_info.coinstake` |
-| `MuHash3072` (`src/crypto/muhash.cpp`) | Upstream | Identical | Byte-for-byte identical |
+| Aspect                                 | Bitcoin Core `28.4`          | Qtum (`time/core28`)                           | Blackcoin More `28.4.2`                                                                                        |
+| -------------------------------------- | ---------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `Coin` PoS fields                      | None                         | `fCoinStake`                                   | `fCoinStake`, `nTime`                                                                                          |
+| `TxOutSer` encoding                    | `(nHeight << 1) + fCoinBase` | `(nHeight << 2) + fCoinBase + 2*fCoinStake`    | `(nHeight << 2) \| fCoinBase \| (fCoinStake << 1)` (bit-identical to Qtum)                                     |
+| `nTime` in MuHash                      | N/A                          | No                                             | No                                                                                                             |
+| `coinstatsindex.cpp` diff vs Bitcoin   | Baseline                     | 2 lines (passes `tx->IsCoinStake()` to `Coin`) | Coinstake output/input totals, pre-PoSv3 net-creation `effective_subsidy`, genesis output walk, no BIP30 field |
+| `DBVal` schema                         | 13 fields (with BIP30)       | Identical to Bitcoin Core                      | 14 fields (replaces BIP30 with coinstake output & input totals)                                                |
+| `gettxoutsetinfo` RPC                  | Standard `block_info`        | Identical to Bitcoin Core                      | Adds `block_info.coinstake`                                                                                    |
+| `MuHash3072` (`src/crypto/muhash.cpp`) | Upstream                     | Identical                                      | Byte-for-byte identical                                                                                        |
 
 ---
 
@@ -119,6 +122,7 @@ All 3 tests in `./test_blackmore -t coinstatsindex_tests` pass (`coinstatsindex_
 ### Safe Future Optimizations (Zero DB-Format or Semantic Changes)
 
 If faster initial `coinstatsindex` catch-up becomes a priority:
+
 1. **Montgomery batch inversion during `ThreadSync` catch-up:** Accumulate per-block `(numerator, denominator)` deltas over batches of `N` blocks (e.g. `N = 1000`) and invert all `N` denominators with **1** `GetInverse()` + `3*N` multiplications instead of `N` inversions, producing bit-for-bit identical per-height `muhash` DB entries.
 2. **Batch LevelDB writes + in-memory `m_last_block_hash`:** Flush height records via `CDBBatch` during initial sync (e.g. every commit interval) and validate `expected_block_hash` against a cached member instead of calling `m_db->Read(height - 1)` on every block.
 3. **Non-zero LevelDB cache + `Num3072::Divide` identity fast path:** Pass a modest LevelDB cache size when constructing `CoinStatsIndex` and skip `GetInverse()` when `m_denominator == 1`.

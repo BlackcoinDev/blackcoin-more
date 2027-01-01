@@ -20,32 +20,32 @@ It is a non-descriptor (legacy) wallet because custom P2SH redeem scripts are ea
 
 ## Files in this Directory
 
-| File | Purpose |
-|---|---|---|
-| `blackmore_scripttest_legacy_setup.json` | Contains placeholder wallet name, RPC endpoint, keys, redeem scripts, and P2SH funding addresses used for the first test. |
-| `blackmore_scripttest_manual_signed_v2.json` | Contains the manually signed CLTV spending transaction that passed mempool validation (signed hex redacted). |
-| `blackmore_csv_correct_setup.json` | Setup data for the second, correctly-encoded CSV test (sensitive fields redacted). |
-| `blackmore_csv_correct_result.json` | Confirmed spending transaction for the correctly-encoded CSV test (sensitive fields redacted). |
-| `csv_funding_utxo.json` | The UTXO record for the corrected CSV funding transaction (txid, vout, amount, confirmations). |
-| `blackmore_p2sh.py` | Shared RPC, Base58/WIF (mainnet + testnet/regtest), v1/v2 tx parser, minimal CScriptNum/pushdata, and low-S ECDSA signing helpers. |
-| `sign_p2sh_custom.py` | First attempt at manual signing. Has a high-S signature mistake (does not enforce low-S); kept for historical reference only. |
-| `sign_p2sh_custom_v2.py` | Reusable manual signer for CLTV/CSV-style P2SH outputs (`--rpc-url`/`RPC_URL`, `--wallet`, `--cltv-txid`, `--csv-txid`, `--return-addr`). |
-| `legacy_scripts_setup.py` | Generates fresh legacy-wallet CLTV, historical flawed CSV, and 2-of-3 multisig setup data, verifies P2SH addresses via `decodescript`, and imports them watch-only. |
-| `spend_multisig.py` | Spends a legacy 2-of-3 multisig P2SH output via `signrawtransactionwithkey`, dry-runs with `testmempoolaccept`, and broadcasts with `--broadcast`. |
-| `csv_test_sequences.py` | Tests multiple `nSequence` values for a CSV P2SH spend via `testmempoolaccept`. |
-| `csv_bypass_attempt.py` | Compares `testmempoolaccept` (or `sendrawtransaction` with `--broadcast`) across primary and `--peer-rpc-url` nodes. |
-| `csv_correct_setup.py` | Generates a fresh key, builds a minimal-encoded CSV P2SH address (`--delay`, block delay 0..65535), verifies via `decodescript`, and imports watch-only. |
-| `spend_csv_correct.py` | Builds, signs (low-S), and dry-runs via `testmempoolaccept` (pass `--broadcast` to call `sendrawtransaction`). |
-| `transaction_testing.md` | This documentation file. |
+| File                                         | Purpose                                                                                                                                                             |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `blackmore_scripttest_legacy_setup.json`     | Contains placeholder wallet name, RPC endpoint, keys, redeem scripts, and P2SH funding addresses used for the first test.                                           |
+| `blackmore_scripttest_manual_signed_v2.json` | Contains the manually signed CLTV spending transaction that passed mempool validation (signed hex redacted).                                                        |
+| `blackmore_csv_correct_setup.json`           | Setup data for the second, correctly-encoded CSV test (sensitive fields redacted).                                                                                  |
+| `blackmore_csv_correct_result.json`          | Confirmed spending transaction for the correctly-encoded CSV test (sensitive fields redacted).                                                                      |
+| `csv_funding_utxo.json`                      | The UTXO record for the corrected CSV funding transaction (txid, vout, amount, confirmations).                                                                      |
+| `blackmore_p2sh.py`                          | Shared RPC, Base58/WIF (mainnet + testnet/regtest), v1/v2 tx parser, minimal CScriptNum/pushdata, and low-S ECDSA signing helpers.                                  |
+| `sign_p2sh_custom.py`                        | First attempt at manual signing. Has a high-S signature mistake (does not enforce low-S); kept for historical reference only.                                       |
+| `sign_p2sh_custom_v2.py`                     | Reusable manual signer for CLTV/CSV-style P2SH outputs (`--rpc-url`/`RPC_URL`, `--wallet`, `--cltv-txid`, `--csv-txid`, `--return-addr`).                           |
+| `legacy_scripts_setup.py`                    | Generates fresh legacy-wallet CLTV, historical flawed CSV, and 2-of-3 multisig setup data, verifies P2SH addresses via `decodescript`, and imports them watch-only. |
+| `spend_multisig.py`                          | Spends a legacy 2-of-3 multisig P2SH output via `signrawtransactionwithkey`, dry-runs with `testmempoolaccept`, and broadcasts with `--broadcast`.                  |
+| `csv_test_sequences.py`                      | Tests multiple `nSequence` values for a CSV P2SH spend via `testmempoolaccept`.                                                                                     |
+| `csv_bypass_attempt.py`                      | Compares `testmempoolaccept` (or `sendrawtransaction` with `--broadcast`) across primary and `--peer-rpc-url` nodes.                                                |
+| `csv_correct_setup.py`                       | Generates a fresh key, builds a minimal-encoded CSV P2SH address (`--delay`, block delay 0..65535), verifies via `decodescript`, and imports watch-only.            |
+| `spend_csv_correct.py`                       | Builds, signs (low-S), and dry-runs via `testmempoolaccept` (pass `--broadcast` to call `sendrawtransaction`).                                                      |
+| `transaction_testing.md`                     | This documentation file.                                                                                                                                            |
 
 ## Funding Addresses
 
 Three P2SH addresses were generated and funded with 1 BLK each. The actual addresses and redeem scripts are redacted from this checked-in copy.
 
-| Test | P2SH Address | Redeem Script (hex) |
-|---|---|---|
-| CLTV | `<CLTV_P2SH_ADDRESS>` | `<CLTV_REDEEM_SCRIPT>` |
-| CSV | `<CSV_P2SH_ADDRESS>` | `<CSV_REDEEM_SCRIPT>` |
+| Test     | P2SH Address              | Redeem Script (hex)        |
+| -------- | ------------------------- | -------------------------- |
+| CLTV     | `<CLTV_P2SH_ADDRESS>`     | `<CLTV_REDEEM_SCRIPT>`     |
+| CSV      | `<CSV_P2SH_ADDRESS>`      | `<CSV_REDEEM_SCRIPT>`      |
 | Multisig | `<MULTISIG_P2SH_ADDRESS>` | `<MULTISIG_REDEEM_SCRIPT>` |
 
 ### Decoded Scripts
@@ -162,6 +162,7 @@ export RPC_WALLET="scripttest"
 **Purpose**: Manually signs CLTV/CSV-style P2SH spending transactions from a setup JSON and tests them with `testmempoolaccept`.
 
 **What it does**:
+
 1. Loads the `--setup` JSON (default `/tmp/blackmore_scripttest_legacy_setup.json`). For CSV, it accepts either a legacy `csv` entry or a corrected `csv_correct` entry.
 2. Fetches the private keys for the requested CLTV and/or CSV pubkey addresses from the wallet.
 3. Builds raw transactions spending `--cltv-txid`/`--csv-txid` to `--return-addr` for `--amount` BLK (using the CLTV `lock_height` as `locktime` and the CSV `delay` as `nSequence`).
@@ -172,6 +173,7 @@ export RPC_WALLET="scripttest"
 8. Saves passing transactions to `--out` (default `/tmp/blackmore_scripttest_manual_signed_v2.json`).
 
 **Key options**:
+
 - `--rpc-url`/`RPC_URL`, `--rpc-user`/`RPC_USER`, `--rpc-pass`/`RPC_PASS`, `--wallet`/`RPC_WALLET`: RPC settings.
 - `--setup`: setup JSON path.
 - `--return-addr` (required): destination address for returned funds.
@@ -184,6 +186,7 @@ export RPC_WALLET="scripttest"
 **Purpose**: Diagnose why the CSV spend is rejected by trying multiple `nSequence` values.
 
 **What it does**:
+
 - Rebuilds the CSV spend with `nSequence` values: `0`, `1`, `0x40000001`, `0x40000000`, `0x00010000`.
 - Calls `testmempoolaccept` for each.
 - Prints the rejection reason.
@@ -199,6 +202,7 @@ non-mandatory-script-verify-flag (unknown error)
 **Purpose**: Compare the same CSV spend across a primary node and an optional peer node using `testmempoolaccept` (default) or `sendrawtransaction` (`--broadcast`).
 
 **What it does**:
+
 - Loads a setup JSON (`csv_correct` or legacy `csv`) and builds/signs the CSV spend with `--sequence`.
 - Calls `testmempoolaccept` by default, or `sendrawtransaction` when `--broadcast` is passed.
 - Queries the primary node and, if `--peer-rpc-url` is supplied, a second node (e.g. v26.2 vs v28.4.2).
@@ -211,6 +215,7 @@ In the historical run, both nodes rejected the flawed CSV transaction.
 **Purpose**: Generate a fresh key and create a correctly minimal-encoded CSV P2SH address.
 
 **What it does**:
+
 1. Fetches a new legacy address and public key from the configured test wallet.
 2. Builds the redeem script using minimal Script encoding for `--delay` (block delay 0..65535; default 1).
 3. Computes the P2SH address manually (matching `decodescript`).
@@ -224,6 +229,7 @@ In the historical run, both nodes rejected the flawed CSV transaction.
 **Purpose**: Spend the correctly-encoded CSV P2SH output.
 
 **What it does**:
+
 1. Loads `blackmore_csv_correct_setup.json`.
 2. Fetches the private key for the CSV pubkey address.
 3. Builds a raw spend with input `nSequence` set to the setup `delay` (or `--sequence`); default delay is 1.
@@ -237,6 +243,7 @@ In the historical run, both nodes rejected the flawed CSV transaction.
 **Purpose**: Generate fresh legacy-wallet keys and P2SH setup data for the CLTV, historical flawed CSV, and 2-of-3 multisig tests.
 
 **What it does**:
+
 1. Generates legacy addresses and public keys for CLTV, CSV, and three multisig signers.
 2. Builds the redeem scripts with minimal Script encoding for CLTV/multisig and the historical non-minimal `<0>` CSV script.
 3. Verifies each P2SH address against `decodescript` and imports it as watch-only.
@@ -247,6 +254,7 @@ In the historical run, both nodes rejected the flawed CSV transaction.
 **Purpose**: Spend a legacy 2-of-3 multisig P2SH output using `signrawtransactionwithkey`.
 
 **What it does**:
+
 1. Loads the legacy setup JSON and fetches the three private keys from the wallet.
 2. Builds and signs the raw transaction with the multisig redeem script metadata.
 3. Calls `testmempoolaccept`; pass `--broadcast` to call `sendrawtransaction`.
@@ -316,12 +324,12 @@ Because the redeem script is committed to by the P2SH hash, it **cannot be chang
 
 **No.** The flawed CSV transaction was rejected by both nodes and never entered either mempool. Here is the exact sequence:
 
-| Step | Action | Result |
-|---|---|---|
-| 1 | `testmempoolaccept` on v28.4.2 | ❌ Rejected: `non-mandatory-script-verify-flag (unknown error)` |
-| 2 | `testmempoolaccept` on v26.2.0 | ❌ Rejected: `non-mandatory-script-verify-flag (unknown error)` |
-| 3 | `sendrawtransaction` on v28.4.2 | ❌ Rejected (HTTP 500) |
-| 4 | `sendrawtransaction` on v26.2.0 | ❌ Rejected (HTTP 500) |
+| Step | Action                          | Result                                                          |
+| ---- | ------------------------------- | --------------------------------------------------------------- |
+| 1    | `testmempoolaccept` on v28.4.2  | ❌ Rejected: `non-mandatory-script-verify-flag (unknown error)` |
+| 2    | `testmempoolaccept` on v26.2.0  | ❌ Rejected: `non-mandatory-script-verify-flag (unknown error)` |
+| 3    | `sendrawtransaction` on v28.4.2 | ❌ Rejected (HTTP 500)                                          |
+| 4    | `sendrawtransaction` on v26.2.0 | ❌ Rejected (HTTP 500)                                          |
 
 The 1 BLK remains unspent at the redacted funding address.
 
@@ -401,13 +409,13 @@ For a relative delay of `N` blocks, the minimal redeem script is:
 
 Examples:
 
-| Delay | Minimal script hex |
-|---|---|
-| 0 | `00b27521<pubkey>ac` |
-| 1 | `51b27521<pubkey>ac` |
-| 2 | `52b27521<pubkey>ac` |
-| 16 | `60b27521<pubkey>ac` |
-| 17 | `0111b27521<pubkey>ac` |
+| Delay | Minimal script hex     |
+| ----- | ---------------------- |
+| 0     | `00b27521<pubkey>ac`   |
+| 1     | `51b27521<pubkey>ac`   |
+| 2     | `52b27521<pubkey>ac`   |
+| 16    | `60b27521<pubkey>ac`   |
+| 17    | `0111b27521<pubkey>ac` |
 
 For values `1`–`16`, use opcodes `OP_1`–`OP_16` (`51`–`60`). For value `0`, use `OP_0` (`00`). For larger block-delay values (17–65535), use the minimal CScriptNum push; `csv_correct_setup.py` validates `--delay` against this block-based CSV range.
 

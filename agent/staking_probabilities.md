@@ -1,6 +1,6 @@
 # Staking Probabilities and UTXO Analysis
 
-**Last Updated:** 2026-12-20
+**Last Updated:** 2026-12-28
 **Reference implementation:** `blackcoin-more` v28.4.2
 
 For Blackcoin More PoS staking, the expected reward rate depends on **total wallet weight relative to network weight**. UTXO distribution only affects variance, cooldown dynamics, and CPU overhead — not long-term expected rewards.
@@ -10,12 +10,14 @@ For Blackcoin More PoS staking, the expected reward rate depends on **total wall
 ## 1. Kernel Hash Probability
 
 The PoS kernel check (`pos.cpp:CheckStakeKernelHash`):
-```
+
+```text
 SHA256d(nStakeModifier + txPrev.nTime + prevout.hash + prevout.n + nTimeTx) <= bnTarget * amount
 ```
 
 For a single UTXO of `amount` in one 16-second window:
-```
+
+```text
 P(success per window) ≈ amount * target / 2^256
 ```
 
@@ -25,13 +27,13 @@ Where `target` is derived from current `nBits`, `amount` is in satoshis, and eac
 
 From a mainnet snapshot (`nBits` = `1a0efc08`, PoS difficulty ≈ `1,119,621`):
 
-| Chance per 16s window | Required BLK |
-|---|---|
-| 0.001% | ~481 BLK |
-| 0.01% | ~4,809 BLK |
-| 0.1% | ~48,088 BLK |
-| 1% | ~480,881 BLK |
-| 50% | ~24,044,048 BLK |
+| Chance per 16s window | Required BLK    |
+| --------------------- | --------------- |
+| 0.001%                | ~481 BLK        |
+| 0.01%                 | ~4,809 BLK      |
+| 0.1%                  | ~48,088 BLK     |
+| 1%                    | ~480,881 BLK    |
+| 50%                   | ~24,044,048 BLK |
 
 UTXOs below ~100-200 BLK have near-zero practical chance at that difficulty.
 
@@ -40,11 +42,13 @@ UTXOs below ~100-200 BLK have near-zero practical chance at that difficulty.
 ## 2. Total Wallet Weight vs Per-UTXO Chances
 
 Total probability in one window is the sum of per-UTXO probabilities:
-```
+
+```text
 P(total) ≈ Σ (amount_i * target / 2^256) = total_weight * target / 2^256
 ```
 
 **Total weight** determines expected reward rate. UTXO distribution only affects:
+
 - **Variance** (fewer large UTXOs = higher variance)
 - **Cooldown impact** (UTXO locked ~500 blocks after staking)
 - **CPU load** (more UTXOs = more hash attempts per window)
@@ -55,6 +59,7 @@ P(total) ≈ Σ (amount_i * target / 2^256) = total_weight * target / 2^256
 ## 3. Expected Time to Find a Block
 
 `getstakinginfo` example:
+
 ```json
 {
   "difficulty": 801060.5454231506,
@@ -68,15 +73,17 @@ P(total) ≈ Σ (amount_i * target / 2^256) = total_weight * target / 2^256
 ### 3.1 Formula
 
 Implemented in `src/wallet/rpc/staking.cpp:86-91`:
+
 ```cpp
 uint64_t nNetworkWeight = 1.1429 * GetPoSKernelPS(chainman);
 uint64_t nExpectedTime = staking ? 1.0455 * nTargetSpacing * nNetworkWeight / nWeight : 0;
 ```
 
 Where:
+
 - `nTargetSpacing = 64` seconds (`src/kernel/chainparams.cpp:114`)
 - `1.1429` = network-weight scaling multiplier applied to `GetPoSKernelPS()` (`src/wallet/rpc/staking.cpp:86`)
-- `1.0455` = hardcoded orphan-rate correction factor (~4.55%)
+- `1.0455` = hardcoded effective-spacing/orphan correction factor (~4.55%)
 - `nNetworkWeight / nWeight` = inverse of your network share
 
 For the example: `1.0455 * 64 * (1086262969416965 / 79557355306641) ≈ 913.6` seconds (truncated to `uint64_t`: `913`) — matches RPC output.
@@ -84,12 +91,32 @@ For the example: `1.0455 * 64 * (1086262969416965 / 79557355306641) ≈ 913.6` s
 ### 3.2 Observed Network Orphan Rate (historical snapshot)
 
 From a `chainz.cryptoid.info/blk/orphans.dws` snapshot: ~40 stale/orphan blocks/day, ~1,280 successful/day.
+
 - **Observed orphan rate**: 40 / 1,320 ≈ **3.0%**
 - **Effective block time**: 86,400 / 1,280 ≈ **67.5 seconds**
 
 The hardcoded 1.0455 (4.55%) overestimates orphans because it also lumps in network propagation latency, clock drift, and stake modifier timing variance.
 
-### 3.3 Qt GUI vs RPC
+### 3.3 Why 16 s Slots and a 64 s Target Produce ~66–68 s Chain Spacing
+
+The three values measure different things:
+
+- **16 s is timestamp granularity, not the target block time.** Under Protocol V2+, `nStakeTimestampMask = 0xf` (`src/kernel/chainparams.cpp:141`) requires PoS timestamps to be multiples of 16 seconds, and timestamps must be strictly increasing. At most one block can occupy a slot, so block gaps are integer multiples of 16 s: 16, 32, 48, 64, 80, 96 s, etc. `getstakinginfo`'s `"search-interval": 16` is the wallet timer delta between 16-second staking searches (`m_last_coin_stake_search_interval`), not a consensus spacing target.
+- **64 s is the difficulty retarget parameter.** Mainnet has `nTargetSpacing = 64` and `nTargetTimespan = 960` → `nInterval = 15` (`src/kernel/chainparams.cpp:112-114`). `CalculateNextTargetRequired()` (`src/pow.cpp:54-87`) updates the target from the previous block gap `a`:
+
+  ```text
+  new_target = old_target * ((14 * 64) + 2 * a) / (16 * 64)
+             = old_target * (1 + (a - 64) / 512)
+  ```
+
+- **Why realized chain spacing settles around 66–68 s instead of exactly 64 s:**
+  1. **Discrete slots plus EMA feedback bias the mean upward.** Ordinary gaps are geometric multiples of 16 s rather than a fixed 64 s. Because an easier target (larger target) produces shorter next gaps and a harder target produces longer next gaps, target size and next gap are negatively correlated. At stationarity `E[target * (a - 64)] = 0` therefore requires `E[a] > 64`; a simple 16-second-slot kernel model with this exact update settles around **~67 s**.
+  2. **Stale/orphan blocks are absent from chain timestamps.** From the historical snapshot in §3.2, ~1,280 accepted blocks/day gives **86,400 / 1,280 ≈ 67.5 s**, while ~40 stale blocks/day are found but do not appear in the active chain. The RPC/GUI expected-time formula carries `1.0455` explicitly for this effective-spacing/orphan adjustment: `1.0455 * 64 ≈ 66.9 s` (`src/wallet/rpc/staking.cpp:89-94`).
+  3. **Clamps and compact target rounding add small upward pressure.** Under Protocol V3+, gaps greater than `10 * nTargetSpacing = 640 s` are clamped before easing difficulty (`src/pow.cpp:70-72`), and `nBits` compact rounding introduces minor quantization.
+
+Thus 64 s is the nominal retarget target, while **~66–68 s is the expected effective main-chain block interval** once 16-second quantization, per-block EMA feedback, and stale-block losses are included. Individual intervals and single-day averages have high variance; 66–68 s is not evidence that the 64-second target is broken.
+
+### 3.4 Qt GUI vs RPC
 
 Both use the same formulas (`src/qt/bitcoingui.cpp:1596-1599` vs `src/wallet/rpc/staking.cpp:86-91`): `nNetworkWeight = 1.1429 * getPoSKernelPS()` and `1.0455 * nTargetSpacing * nNetworkWeight / nWeight`. RPC returns `uint64_t seconds`; GUI formats as human-readable string. Estimates are identical.
 
@@ -100,11 +127,13 @@ Both use the same formulas (`src/qt/bitcoingui.cpp:1596-1599` vs `src/wallet/rpc
 ### 4.1 Why some UTXOs are reused and others never stake
 
 The wallet selects eligible UTXOs in `SelectCoinsForStaking` and `AvailableCoinsForStaking`:
+
 - `AvailableCoinsForStaking` walks `mapWallet`, and `SelectCoinsForStaking` inserts selected coins into `std::set<std::pair<const CWalletTx*, unsigned int>>` (ordered by `CWalletTx*` pointer address, not sorted by value)
 - `CreateCoinStake` iterates `setCoins` in that order
 - Each UTXO's kernel hash is tested against the current 16-second window
 
 Combined with 16-second timer guard and 500-block cooldown:
+
 - **Large UTXOs** have higher per-attempt chance to clear `bnTarget * amount`, so they win more often
 - **Small UTXOs** rarely clear the threshold
 - **Repeated UTXOs** in logs are typically those that passed the kernel check in consecutive windows
@@ -118,6 +147,7 @@ Other wallets only affect difficulty and stake modifier — they don't influence
 ## 5. StakeCombineThreshold and Split Behavior
 
 `GetStakeCombineThreshold()` is hardcoded in `src/wallet/staking.cpp:18-19`:
+
 ```cpp
 static int64_t GetStakeCombineThreshold() { return 250 * COIN; }
 static int64_t GetStakeSplitThreshold() { return 2 * GetStakeCombineThreshold(); }
@@ -143,7 +173,7 @@ if (txNew.vout.size() == 3 && (pcoin.first->tx->vout[pcoin.second].scriptPubKey 
 
 The `optimizeutxoset` RPC (`src/wallet/rpc/spend.cpp:325`) consolidates wallet UTXOs into uniform outputs:
 
-```
+```text
 optimizeutxoset <address> <amount> [transmit=false] [fromAddress]
 ```
 
@@ -163,9 +193,11 @@ Example: `optimizeutxoset blk1qzam... 50` with 2159 BLK creates 42 × 50 BLK P2W
 ### 6.1 Clock drift advantage
 
 `FutureDrift` (`src/validation.cpp:144-151`) accepts blocks up to **15 seconds in the future**:
+
 ```cpp
 return Params().GetConsensus().IsProtocolV2(nTime) ? nTime + 15 : nTime + 10 * 60;
 ```
+
 A staker with +14s clock drift can hash the next 16s boundary ~14s before honest nodes, gaining a head start.
 
 ### 6.2 Multi-node staking with same wallet

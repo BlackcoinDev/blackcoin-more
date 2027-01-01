@@ -36,6 +36,7 @@ class SendallTest(BitcoinTestFramework):
         getcontext().prec=10
         self.num_nodes = 1
         self.setup_clean_chain = True
+        self.extra_args = [['-staking=0']]
 
     def assert_balance_swept_completely(self, tx, balance):
         output_sum = sum([o["value"] for o in tx["decoded"]["vout"]])
@@ -169,33 +170,38 @@ class SendallTest(BitcoinTestFramework):
     # @cleanup not needed because different wallet used
     def sendall_negative_effective_value(self):
         self.log.info("Test that sendall fails if all UTXOs have negative effective value")
-        # Use dedicated wallet for dust amounts and unload wallet at end
+        # Use dedicated wallet for small above-dust amounts (Blackcoin DUST_RELAY_TX_FEE = 100 sat/vB)
         self.nodes[0].createwallet("dustwallet")
         dust_wallet = self.nodes[0].get_wallet_rpc("dustwallet")
 
-        self.def_wallet.sendtoaddress(dust_wallet.getnewaddress(), 0.00000400)
-        self.def_wallet.sendtoaddress(dust_wallet.getnewaddress(), 0.00000300)
+        self.def_wallet.sendtoaddress(dust_wallet.getnewaddress(), 0.00040000)
+        self.def_wallet.sendtoaddress(dust_wallet.getnewaddress(), 0.00030000)
         self.generate(self.nodes[0], 1)
         assert_greater_than(dust_wallet.getbalances()["mine"]["trusted"], 0)
 
+        dust_wallet.settxfee(0.01)
         assert_raises_rpc_error(-6, "Total value of UTXO pool too low to pay for transaction."
                 + " Try using lower feerate or excluding uneconomic UTXOs with 'send_max' option.",
-                dust_wallet.sendall, recipients=[self.remainder_target], fee_rate=300)
+                dust_wallet.sendall, recipients=[self.remainder_target])
 
         dust_wallet.unloadwallet()
 
     @cleanup
     def sendall_with_send_max(self):
         self.log.info("Check that `send_max` option causes negative value UTXOs to be left behind")
-        self.add_utxos([0.00000400, 0.00000300, 1])
+        self.add_utxos([0.00040000, 0.00030000, 1])
 
-        # sendall with send_max
-        sendall_tx_receipt = self.wallet.sendall(recipients=[self.remainder_target], fee_rate=300, send_max=True)
+        # sendall with send_max at high feerate so the two small UTXOs have negative effective value
+        self.wallet.settxfee(0.01)
+        try:
+            sendall_tx_receipt = self.wallet.sendall(recipients=[self.remainder_target], send_max=True)
+        finally:
+            self.wallet.settxfee(0)
         tx_from_wallet = self.wallet.gettransaction(txid = sendall_tx_receipt["txid"], verbose = True)
 
         assert_equal(len(tx_from_wallet["decoded"]["vin"]), 1)
         self.assert_tx_has_outputs(tx_from_wallet, [{"address": self.remainder_target, "value": 1 + tx_from_wallet["fee"]}])
-        assert_equal(self.wallet.getbalances()["mine"]["trusted"], Decimal("0.00000700"))
+        assert_equal(self.wallet.getbalances()["mine"]["trusted"], Decimal("0.00070000"))
 
         self.def_wallet.sendtoaddress(self.wallet.getnewaddress(), 1)
         self.generate(self.nodes[0], 1)
@@ -275,20 +281,29 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_fails_on_high_fee(self):
         self.log.info("Test sendall fails if the transaction fee exceeds the maxtxfee")
-        self.add_utxos([21])
+        self.add_utxos([5] * 16)
 
-        assert_raises_rpc_error(
-                -4,
-                "Fee exceeds maximum configured by user",
-                self.wallet.sendall,
-                recipients=[self.remainder_target],
-                fee_rate=100000)
+        self.wallet.settxfee(1.0)
+        try:
+            assert_raises_rpc_error(
+                    -4,
+                    "Fee exceeds maximum configured by user",
+                    self.wallet.sendall,
+                    recipients=[self.remainder_target])
+        finally:
+            self.wallet.settxfee(0)
 
     @cleanup
     def sendall_fails_on_low_fee(self):
-        self.log.info("Test sendall fails if the transaction fee is lower than the minimum fee rate setting")
-        assert_raises_rpc_error(-8, "Fee rate (0.999 sat/vB) is lower than the minimum fee rate setting (1.000 sat/vB)",
-        self.wallet.sendall, recipients=[self.recipient], fee_rate=0.999)
+        self.log.info("Test sendall enforces the Blackcoin minimum fee rate floor (0.001 BLK/kvB)")
+        pre_bal = self.add_utxos([21])
+        assert_raises_rpc_error(-8, "txfee cannot be less than min relay tx fee (0.00100000 BLK/kvB)",
+                self.wallet.settxfee, 0.0005)
+        receipt = self.wallet.sendall(recipients=[self.remainder_target], add_to_wallet=False)
+        decoded = self.wallet.decoderawtransaction(receipt["hex"])
+        fee = pre_bal - sum(o["value"] for o in decoded["vout"])
+        # Default sendall must pay at least TX_FEE_PER_KB (0.001 BLK/kvB)
+        assert_greater_than(fee * 1000 / decoded["vsize"], Decimal("0.000999"))
 
     @cleanup
     def sendall_watchonly_specific_inputs(self):
@@ -350,13 +365,13 @@ class SendallTest(BitcoinTestFramework):
             options={"minconf": 7})
 
         self.log.info("Test sendall only spends utxos with a specified number of confirmations when minconf is used")
-        self.wallet.sendall(recipients=[self.remainder_target], fee_rate=300, options={"minconf": 6})
+        self.wallet.sendall(recipients=[self.remainder_target], options={"minconf": 6})
 
         assert_equal(len(self.wallet.listunspent()), 1)
         assert_equal(self.wallet.listunspent()[0]['confirmations'], 3)
 
         # decrease minconf and show the remaining utxo is picked up
-        self.wallet.sendall(recipients=[self.remainder_target], fee_rate=300, options={"minconf": 3})
+        self.wallet.sendall(recipients=[self.remainder_target], options={"minconf": 3})
         assert_equal(self.wallet.getbalance(), 0)
 
     @cleanup
@@ -375,7 +390,7 @@ class SendallTest(BitcoinTestFramework):
             options={"maxconf": 1})
 
         self.log.info("Test sendall only spends utxos with a specified number of confirmations when maxconf is used")
-        self.wallet.sendall(recipients=[self.remainder_target], fee_rate=300, options={"maxconf":4})
+        self.wallet.sendall(recipients=[self.remainder_target], options={"maxconf":4})
         assert_equal(len(self.wallet.listunspent()), 1)
         assert_equal(self.wallet.listunspent()[0]['confirmations'], 6)
 
@@ -401,41 +416,32 @@ class SendallTest(BitcoinTestFramework):
         assert_equal(self.wallet.getbalance(), 0)
 
     @cleanup
-    def sendall_does_ancestor_aware_funding(self):
-        self.log.info("Test that sendall does ancestor aware funding for unconfirmed inputs")
+    def sendall_uses_size_based_fee_without_ancestor_bump(self):
+        self.log.info("Test that sendall uses size-based fee without ancestor bump adjustment")
 
-        # higher parent feerate
-        self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17, fee_rate=20)
+        # Create two unconfirmed outputs with different parent feerates (0.002 vs 0.001 BLK/kvB)
+        self.def_wallet.settxfee(0.002)
+        txid_high = self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17)
+        self.def_wallet.settxfee(0.001)
+        txid_low = self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17)
         self.wallet.syncwithvalidationinterfacequeue()
 
-        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 17)
-        unspent = self.wallet.listunspent(minconf=0)[0]
+        unspents = {u["txid"]: u for u in self.wallet.listunspent(minconf=0)}
+        u_high = unspents[txid_high]
+        u_low = unspents[txid_low]
 
-        parent_txid = unspent["txid"]
-        assert_equal(self.wallet.gettransaction(parent_txid)["confirmations"], 0)
+        self.wallet.settxfee(0.003)
+        try:
+            res_high = self.wallet.sendall(recipients=[self.def_wallet.getnewaddress()], inputs=[u_high], add_to_wallet=False)
+            res_low = self.wallet.sendall(recipients=[self.def_wallet.getnewaddress()], inputs=[u_low], add_to_wallet=False)
+        finally:
+            self.wallet.settxfee(0)
+            self.def_wallet.settxfee(0)
 
-        res_1 = self.wallet.sendall(recipients=[self.def_wallet.getnewaddress()], inputs=[unspent], fee_rate=20, add_to_wallet=False, lock_unspents=True)
-        child_hex = res_1["hex"]
-
-        child_tx = self.wallet.decoderawtransaction(child_hex)
-        higher_parent_feerate_amount = child_tx["vout"][0]["value"]
-
-        # lower parent feerate
-        self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17, fee_rate=10)
-        self.wallet.syncwithvalidationinterfacequeue()
-        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 34)
-        unspent = self.wallet.listunspent(minconf=0)[0]
-
-        parent_txid = unspent["txid"]
-        assert_equal(self.wallet.gettransaction(parent_txid)["confirmations"], 0)
-
-        res_2 = self.wallet.sendall(recipients=[self.def_wallet.getnewaddress()], inputs=[unspent], fee_rate=20, add_to_wallet=False, lock_unspents=True)
-        child_hex = res_2["hex"]
-
-        child_tx = self.wallet.decoderawtransaction(child_hex)
-        lower_parent_feerate_amount = child_tx["vout"][0]["value"]
-
-        assert_greater_than(higher_parent_feerate_amount, lower_parent_feerate_amount)
+        out_high = self.wallet.decoderawtransaction(res_high["hex"])["vout"][0]["value"]
+        out_low = self.wallet.decoderawtransaction(res_low["hex"])["vout"][0]["value"]
+        # Blackcoin's sendall uses max(GetMinFee(), fee_rate.GetFee(vsize)) without ancestor bump fees.
+        assert_equal(out_high, out_low)
 
     # This tests needs to be the last one otherwise @cleanup will fail with "Transaction too large" error
     def sendall_fails_with_transaction_too_large(self):
@@ -444,8 +450,8 @@ class SendallTest(BitcoinTestFramework):
         # Force the wallet to bulk-generate the addresses we'll need
         self.wallet.keypoolrefill(1600)
 
-        # create many inputs
-        outputs = {self.wallet.getnewaddress(): 0.000025 for _ in range(1600)}
+        # create many inputs (above Blackcoin dust floor)
+        outputs = {self.wallet.getnewaddress(): 0.001 for _ in range(1600)}
         self.def_wallet.sendmany(amounts=outputs)
         self.generate(self.nodes[0], 1)
 
@@ -524,8 +530,8 @@ class SendallTest(BitcoinTestFramework):
         # Sendall spends unconfirmed inputs if they are specified
         self.sendall_spends_unconfirmed_inputs_if_specified()
 
-        # Sendall does ancestor aware funding when spending an unconfirmed UTXO
-        self.sendall_does_ancestor_aware_funding()
+        # Blackcoin: sendall uses max(GetMinFee(), fee_rate.GetFee(vsize)) without ancestor bump-fee adjustment
+        self.sendall_uses_size_based_fee_without_ancestor_bump()
 
         # Sendall fails when many inputs result to too large transaction
         self.sendall_fails_with_transaction_too_large()

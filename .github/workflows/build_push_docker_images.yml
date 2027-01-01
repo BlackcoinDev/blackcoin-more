@@ -1,8 +1,8 @@
-name: build and push docker images - v29.x-dev
+name: build and push docker images - v30.x-dev
 
 on:
   schedule:
-    - cron: "0 8 * * 3"
+    - cron: "0 8 * * 6"
   workflow_dispatch:
     inputs:
       target_platform:
@@ -26,7 +26,7 @@ on:
         type: boolean
         default: true
       publish_release:
-        description: "Upload binaries to rolling GitHub Pre-release (v29.x-dev-latest)?"
+        description: "Upload binaries to rolling GitHub Pre-release (v30.x-dev-latest)?"
         required: true
         type: boolean
         default: true
@@ -331,8 +331,8 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           tags: |
-            ${{ env.DOCKER_HUB_DEST }}/blackcoin-more-29.5.0-debian:${{ github.ref_name }}
-            ghcr.io/${{ steps.ghcr.outputs.owner }}/blackcoin-more-29.5.0-debian:${{ github.ref_name }}
+            ${{ env.DOCKER_HUB_DEST }}/blackcoin-more-30.6.0-debian:${{ github.ref_name }}
+            ghcr.io/${{ steps.ghcr.outputs.owner }}/blackcoin-more-30.6.0-debian:${{ github.ref_name }}
 
       - name: Build and push minimal multi-arch image
         uses: docker/build-push-action@v7.4.0
@@ -345,8 +345,8 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           tags: |
-            ${{ env.DOCKER_HUB_DEST }}/blackcoin-more-29.5.0-minimal:${{ github.ref_name }}
-            ghcr.io/${{ steps.ghcr.outputs.owner }}/blackcoin-more-29.5.0-minimal:${{ github.ref_name }}
+            ${{ env.DOCKER_HUB_DEST }}/blackcoin-more-30.6.0-minimal:${{ github.ref_name }}
+            ghcr.io/${{ steps.ghcr.outputs.owner }}/blackcoin-more-30.6.0-minimal:${{ github.ref_name }}
 
   github-release:
     name: Publish Rolling GitHub Pre-release

@@ -17,6 +17,7 @@
 #include <sync.h>
 #include <uint256.h>
 #include <util/check.h>
+#include <util/overflow.h>
 #include <util/translation.h>
 #include <util/ui_change_type.h>
 #include <wallet/coincontrol.h>
@@ -421,14 +422,14 @@ public:
             CoinSelectionParams params(rng);
             // Note: for now, swallow any error.
             if (auto res = FetchSelectedInputs(*m_wallet, coin_control, params)) {
-                total_amount += res->total_amount;
+                total_amount = SaturatingAdd(total_amount, res->total_amount);
             }
         }
 
         // And fetch the wallet available coins
         if (coin_control.m_allow_other_inputs) {
             if (auto res = AvailableCoins(*m_wallet, &coin_control)) {
-                total_amount += res->GetTotalAmount();
+                total_amount = SaturatingAdd(total_amount, res->GetTotalAmount());
             }
         }
 

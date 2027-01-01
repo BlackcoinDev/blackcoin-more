@@ -4,6 +4,7 @@
 
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
+#include <util/overflow.h>
 #include <wallet/receive.h>
 #include <wallet/transaction.h>
 #include <wallet/wallet.h>
@@ -41,9 +42,10 @@ CAmount TxGetCredit(const CWallet& wallet, const CTransaction& tx, const isminef
     CAmount nCredit = 0;
     for (const CTxOut& txout : tx.vout)
     {
-        nCredit += OutputGetCredit(wallet, txout, filter);
-        if (!MoneyRange(nCredit))
+        const auto next{CheckedAdd(nCredit, OutputGetCredit(wallet, txout, filter))};
+        if (!next || !MoneyRange(*next))
             throw std::runtime_error(std::string(__func__) + ": value out of range");
+        nCredit = *next;
     }
     return nCredit;
 }
@@ -89,9 +91,10 @@ CAmount TxGetChange(const CWallet& wallet, const CTransaction& tx)
     CAmount nChange = 0;
     for (const CTxOut& txout : tx.vout)
     {
-        nChange += OutputGetChange(wallet, txout);
-        if (!MoneyRange(nChange))
+        const auto next{CheckedAdd(nChange, OutputGetChange(wallet, txout))};
+        if (!next || !MoneyRange(*next))
             throw std::runtime_error(std::string(__func__) + ": value out of range");
+        nChange = *next;
     }
     return nChange;
 }
@@ -114,13 +117,12 @@ CAmount CachedTxGetCredit(const CWallet& wallet, const CWalletTx& wtx, const ism
     if (wallet.IsTxImmatureCoinBase(wtx))
         return 0;
 
-    CAmount credit = 0;
     const isminefilter get_amount_filter{filter & ISMINE_ALL};
     if (get_amount_filter) {
         // GetBalance can assume transactions in mapWallet won't change
-        credit += GetCachableAmount(wallet, wtx, CWalletTx::CREDIT, get_amount_filter);
+        return GetCachableAmount(wallet, wtx, CWalletTx::CREDIT, get_amount_filter);
     }
-    return credit;
+    return 0;
 }
 
 CAmount CachedTxGetDebit(const CWallet& wallet, const CWalletTx& wtx, const isminefilter& filter)
@@ -128,12 +130,11 @@ CAmount CachedTxGetDebit(const CWallet& wallet, const CWalletTx& wtx, const ismi
     if (wtx.tx->vin.empty())
         return 0;
 
-    CAmount debit = 0;
     const isminefilter get_amount_filter{filter & ISMINE_ALL};
     if (get_amount_filter) {
-        debit += GetCachableAmount(wallet, wtx, CWalletTx::DEBIT, get_amount_filter);
+        return GetCachableAmount(wallet, wtx, CWalletTx::DEBIT, get_amount_filter);
     }
-    return debit;
+    return 0;
 }
 
 CAmount CachedTxGetChange(const CWallet& wallet, const CWalletTx& wtx)
@@ -188,9 +189,10 @@ CAmount CachedTxGetAvailableCredit(const CWallet& wallet, const CWalletTx& wtx, 
     for (unsigned int i = 0; i < wtx.tx->vout.size(); i++) {
         const CTxOut& txout = wtx.tx->vout[i];
         if (!wallet.IsSpent(COutPoint(hashTx, i)) && (allow_used_addresses || !wallet.IsSpentKey(txout.scriptPubKey))) {
-            nCredit += OutputGetCredit(wallet, txout, filter);
-            if (!MoneyRange(nCredit))
+            const auto next{CheckedAdd(nCredit, OutputGetCredit(wallet, txout, filter))};
+            if (!next || !MoneyRange(*next))
                 throw std::runtime_error(std::string(__func__) + " : value out of range");
+            nCredit = *next;
         }
     }
 
@@ -319,17 +321,17 @@ Balance GetBalance(const CWallet& wallet, const int min_depth, bool avoid_reuse)
             const CAmount tx_credit_mine{CachedTxGetAvailableCredit(wallet, wtx, ISMINE_SPENDABLE | reuse_filter)};
             const CAmount tx_credit_watchonly{CachedTxGetAvailableCredit(wallet, wtx, ISMINE_WATCH_ONLY | reuse_filter)};
             if (is_trusted && tx_depth >= min_depth) {
-                ret.m_mine_trusted += tx_credit_mine;
-                ret.m_watchonly_trusted += tx_credit_watchonly;
+                ret.m_mine_trusted = SaturatingAdd(ret.m_mine_trusted, tx_credit_mine);
+                ret.m_watchonly_trusted = SaturatingAdd(ret.m_watchonly_trusted, tx_credit_watchonly);
             }
             if (!is_trusted && tx_depth == 0 && wtx.InMempool()) {
-                ret.m_mine_untrusted_pending += tx_credit_mine;
-                ret.m_watchonly_untrusted_pending += tx_credit_watchonly;
+                ret.m_mine_untrusted_pending = SaturatingAdd(ret.m_mine_untrusted_pending, tx_credit_mine);
+                ret.m_watchonly_untrusted_pending = SaturatingAdd(ret.m_watchonly_untrusted_pending, tx_credit_watchonly);
             }
-            ret.m_mine_immature += CachedTxGetImmatureCredit(wallet, wtx, ISMINE_SPENDABLE);
-            ret.m_watchonly_immature += CachedTxGetImmatureCredit(wallet, wtx, ISMINE_WATCH_ONLY);
-            ret.m_mine_stake += CachedTxGetStakeCredit(wallet, wtx, ISMINE_SPENDABLE);
-            ret.m_watchonly_stake += CachedTxGetStakeCredit(wallet, wtx, ISMINE_WATCH_ONLY);
+            ret.m_mine_immature = SaturatingAdd(ret.m_mine_immature, CachedTxGetImmatureCredit(wallet, wtx, ISMINE_SPENDABLE));
+            ret.m_watchonly_immature = SaturatingAdd(ret.m_watchonly_immature, CachedTxGetImmatureCredit(wallet, wtx, ISMINE_WATCH_ONLY));
+            ret.m_mine_stake = SaturatingAdd(ret.m_mine_stake, CachedTxGetStakeCredit(wallet, wtx, ISMINE_SPENDABLE));
+            ret.m_watchonly_stake = SaturatingAdd(ret.m_watchonly_stake, CachedTxGetStakeCredit(wallet, wtx, ISMINE_WATCH_ONLY));
         }
     }
     return ret;
@@ -365,7 +367,7 @@ std::map<CTxDestination, CAmount> GetAddressBalances(const CWallet& wallet)
                     continue;
 
                 CAmount n = wallet.IsSpent(COutPoint(Txid::FromUint256(walletEntry.first), i)) ? 0 : output.nValue;
-                balances[addr] += n;
+                balances[addr] = SaturatingAdd(balances[addr], n);
             }
         }
     }

@@ -508,35 +508,52 @@ BOOST_AUTO_TEST_CASE(updatecoins_simulation_test)
 
 BOOST_AUTO_TEST_CASE(ccoins_serialization)
 {
-    // Good example
-    DataStream ss1{ParseHex("97f23c835800816115944e077fe7c803cfa57f29b36bf87c1d35")};
+    // Good example (non-coinbase, non-coinstake, nTime=1393221600)
+    DataStream ss1{ParseHex("b0e5788497aabe60835800816115944e077fe7c803cfa57f29b36bf87c1d35")};
     Coin cc1;
     ss1 >> cc1;
     BOOST_CHECK_EQUAL(cc1.fCoinBase, false);
+    BOOST_CHECK_EQUAL(cc1.fCoinStake, false);
     BOOST_CHECK_EQUAL(cc1.nHeight, 203998U);
+    BOOST_CHECK_EQUAL(cc1.nTime, 1393221600U);
     BOOST_CHECK_EQUAL(cc1.out.nValue, CAmount{60000000000});
     BOOST_CHECK_EQUAL(HexStr(cc1.out.scriptPubKey), HexStr(GetScriptForDestination(PKHash(uint160(ParseHex("816115944e077fe7c803cfa57f29b36bf87c1d35"))))));
 
-    // Good example
-    DataStream ss2{ParseHex("8ddf77bbd123008c988f1a4a4de2161e0f50aac7f17e7f9555caa4")};
+    // Good example (coinbase, nTime=0)
+    DataStream ss2{ParseHex("9cc06d00bbd123008c988f1a4a4de2161e0f50aac7f17e7f9555caa4")};
     Coin cc2;
     ss2 >> cc2;
     BOOST_CHECK_EQUAL(cc2.fCoinBase, true);
+    BOOST_CHECK_EQUAL(cc2.fCoinStake, false);
     BOOST_CHECK_EQUAL(cc2.nHeight, 120891U);
+    BOOST_CHECK_EQUAL(cc2.nTime, 0U);
     BOOST_CHECK_EQUAL(cc2.out.nValue, 110397);
     BOOST_CHECK_EQUAL(HexStr(cc2.out.scriptPubKey), HexStr(GetScriptForDestination(PKHash(uint160(ParseHex("8c988f1a4a4de2161e0f50aac7f17e7f9555caa4"))))));
 
-    // Smallest possible example
-    DataStream ss3{ParseHex("000006")};
+    // Good example (coinstake, nTime=1407053625)
+    DataStream ss2_cs{ParseHex("9cc06e849df6dd39bbd123008c988f1a4a4de2161e0f50aac7f17e7f9555caa4")};
+    Coin cc2_cs;
+    ss2_cs >> cc2_cs;
+    BOOST_CHECK_EQUAL(cc2_cs.fCoinBase, false);
+    BOOST_CHECK_EQUAL(cc2_cs.fCoinStake, true);
+    BOOST_CHECK_EQUAL(cc2_cs.nHeight, 120891U);
+    BOOST_CHECK_EQUAL(cc2_cs.nTime, 1407053625U);
+    BOOST_CHECK_EQUAL(cc2_cs.out.nValue, 110397);
+    BOOST_CHECK_EQUAL(HexStr(cc2_cs.out.scriptPubKey), HexStr(GetScriptForDestination(PKHash(uint160(ParseHex("8c988f1a4a4de2161e0f50aac7f17e7f9555caa4"))))));
+
+    // Smallest possible example (VARINT(code=0) + VARINT(nTime=0) + amount=0 + script len=0)
+    DataStream ss3{ParseHex("00000006")};
     Coin cc3;
     ss3 >> cc3;
     BOOST_CHECK_EQUAL(cc3.fCoinBase, false);
+    BOOST_CHECK_EQUAL(cc3.fCoinStake, false);
     BOOST_CHECK_EQUAL(cc3.nHeight, 0U);
+    BOOST_CHECK_EQUAL(cc3.nTime, 0U);
     BOOST_CHECK_EQUAL(cc3.out.nValue, 0);
     BOOST_CHECK_EQUAL(cc3.out.scriptPubKey.size(), 0U);
 
     // scriptPubKey that ends beyond the end of the stream
-    DataStream ss4{ParseHex("000007")};
+    DataStream ss4{ParseHex("00000007")};
     try {
         Coin cc4;
         ss4 >> cc4;
@@ -549,7 +566,7 @@ BOOST_AUTO_TEST_CASE(ccoins_serialization)
     uint64_t x = 3000000000ULL;
     tmp << VARINT(x);
     BOOST_CHECK_EQUAL(HexStr(tmp), "8a95c0bb00");
-    DataStream ss5{ParseHex("00008a95c0bb00")};
+    DataStream ss5{ParseHex("0000008a95c0bb00")};
     try {
         Coin cc5;
         ss5 >> cc5;
@@ -1164,7 +1181,8 @@ BOOST_AUTO_TEST_CASE(checktxinputs_v2_chained_in_same_block_restored)
     mtx_child.version = 2;
     mtx_child.nTime = 0;
     mtx_child.vin.emplace_back(COutPoint(mtx_parent.GetHash(), 0));
-    mtx_child.vout.emplace_back(100 * COIN, CScript() << OP_TRUE);
+    // Pay a valid fee above Blackcoin's Protocol V3.1 minimum fee (GetMinFee).
+    mtx_child.vout.emplace_back(100 * COIN - 100000, CScript() << OP_TRUE);
     CTransaction tx_child(mtx_child);
 
     TxValidationState state;

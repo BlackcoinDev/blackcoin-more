@@ -5,6 +5,7 @@
 """Test the sendmany RPC command."""
 
 from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import assert_raises_rpc_error
 
 class SendmanyTest(BitcoinTestFramework):
     # Setup and helpers

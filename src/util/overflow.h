@@ -49,6 +49,24 @@ template <class T>
     return i + j;
 }
 
+template <class T>
+[[nodiscard]] T SaturatingSub(const T i, const T j) noexcept
+{
+    if constexpr (std::numeric_limits<T>::is_signed) {
+        if (j > 0 && i < std::numeric_limits<T>::min() + j) {
+            return std::numeric_limits<T>::min();
+        }
+        if (j < 0 && i > std::numeric_limits<T>::max() + j) {
+            return std::numeric_limits<T>::max();
+        }
+    } else {
+        if (i < j) {
+            return 0;
+        }
+    }
+    return i - j;
+}
+
 /**
  * @brief Left bit shift with overflow checking.
  * @param input The input value to be left shifted.

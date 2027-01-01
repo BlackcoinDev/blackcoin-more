@@ -6,6 +6,7 @@
 #include <key_io.h>
 #include <rpc/util.h>
 #include <rpc/blockchain.h>
+#include <util/overflow.h>
 #include <util/vector.h>
 #include <wallet/receive.h>
 #include <wallet/rpc/util.h>
@@ -115,7 +116,11 @@ static UniValue ListReceived(const CWallet& wallet, const UniValue& params, cons
                 continue;
 
             tallyitem& item = mapTally[address];
-            item.nAmount += txout.nValue;
+            const auto next_amount{CheckedAdd(item.nAmount, txout.nValue)};
+            if (!next_amount) {
+                throw JSONRPCError(RPC_WALLET_ERROR, "Received amount overflow");
+            }
+            item.nAmount = *next_amount;
             item.nConf = std::min(item.nConf, nDepth);
             item.txids.push_back(wtx.GetHash());
             if (mine & ISMINE_WATCH_ONLY)
@@ -145,7 +150,11 @@ static UniValue ListReceived(const CWallet& wallet, const UniValue& params, cons
 
         if (by_label) {
             tallyitem& _item = label_tally[label];
-            _item.nAmount += nAmount;
+            const auto next_amount{CheckedAdd(_item.nAmount, nAmount)};
+            if (!next_amount) {
+                throw JSONRPCError(RPC_WALLET_ERROR, "Received amount overflow");
+            }
+            _item.nAmount = *next_amount;
             _item.nConf = std::min(_item.nConf, nConf);
             _item.fIsWatchonly = fIsWatchonly;
         } else {

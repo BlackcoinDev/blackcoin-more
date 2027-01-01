@@ -841,20 +841,20 @@ void SelectionResult::RecalculateWaste(const CAmount min_viable_change, const CA
     CAmount waste = 0;
     for (const auto& coin_ptr : m_selected_inputs) {
         const COutput& coin = *coin_ptr;
-        waste += coin.GetFee() - coin.long_term_fee;
+        waste = SaturatingAdd(waste, SaturatingSub(coin.GetFee(), coin.long_term_fee));
     }
     // Bump fee of whole selection may diverge from sum of individual bump fees
-    waste -= bump_fee_group_discount;
+    waste = SaturatingSub(waste, bump_fee_group_discount);
 
     if (GetChange(min_viable_change, change_fee)) {
         // if we have a minimum viable amount after deducting fees, account for
         // cost of creating and spending change
-        waste += change_cost;
+        waste = SaturatingAdd(waste, change_cost);
     } else {
         // When we are not making change (GetChange(…) == 0), consider the excess we are throwing away to fees
         CAmount selected_effective_value = m_use_effective ? GetSelectedEffectiveValue() : GetSelectedValue();
         assert(selected_effective_value >= m_target);
-        waste += selected_effective_value - m_target;
+        waste = SaturatingAdd(waste, SaturatingSub(selected_effective_value, m_target));
     }
 
     m_waste = waste;
@@ -887,17 +887,19 @@ CAmount SelectionResult::GetWaste() const
 
 CAmount SelectionResult::GetSelectedValue() const
 {
-    return std::accumulate(m_selected_inputs.cbegin(), m_selected_inputs.cend(), CAmount{0}, [](CAmount sum, const auto& coin) { return sum + coin->txout.nValue; });
+    return std::accumulate(m_selected_inputs.cbegin(), m_selected_inputs.cend(), CAmount{0}, [](CAmount sum, const auto& coin) { return SaturatingAdd(sum, coin->txout.nValue); });
 }
 
 CAmount SelectionResult::GetSelectedEffectiveValue() const
 {
-    return std::accumulate(m_selected_inputs.cbegin(), m_selected_inputs.cend(), CAmount{0}, [](CAmount sum, const auto& coin) { return sum + coin->GetEffectiveValue(); }) + bump_fee_group_discount;
+    const CAmount sum = std::accumulate(m_selected_inputs.cbegin(), m_selected_inputs.cend(), CAmount{0}, [](CAmount sum, const auto& coin) { return SaturatingAdd(sum, coin->GetEffectiveValue()); });
+    return SaturatingAdd(sum, bump_fee_group_discount);
 }
 
 CAmount SelectionResult::GetTotalBumpFees() const
 {
-    return std::accumulate(m_selected_inputs.cbegin(), m_selected_inputs.cend(), CAmount{0}, [](CAmount sum, const auto& coin) { return sum + coin->ancestor_bump_fees; }) - bump_fee_group_discount;
+    const CAmount sum = std::accumulate(m_selected_inputs.cbegin(), m_selected_inputs.cend(), CAmount{0}, [](CAmount sum, const auto& coin) { return SaturatingAdd(sum, coin->ancestor_bump_fees); });
+    return SaturatingSub(sum, bump_fee_group_discount);
 }
 
 void SelectionResult::Clear()
@@ -932,7 +934,7 @@ void SelectionResult::Merge(const SelectionResult& other)
     // As it can fail, combine inputs first
     InsertInputs(other.m_selected_inputs);
 
-    m_target += other.m_target;
+    m_target = SaturatingAdd(m_target, other.m_target);
     m_use_effective |= other.m_use_effective;
     if (m_algo == SelectionAlgorithm::MANUAL) {
         m_algo = other.m_algo;
@@ -989,8 +991,8 @@ CAmount SelectionResult::GetChange(const CAmount min_viable_change, const CAmoun
     //  - non_input_fee is included in m_target
     //  - change_fee
     const CAmount change = m_use_effective
-                           ? GetSelectedEffectiveValue() - m_target - change_fee
-                           : GetSelectedValue() - m_target;
+                           ? SaturatingSub(SaturatingSub(GetSelectedEffectiveValue(), m_target), change_fee)
+                           : SaturatingSub(GetSelectedValue(), m_target);
 
     if (change < min_viable_change) {
         return 0;

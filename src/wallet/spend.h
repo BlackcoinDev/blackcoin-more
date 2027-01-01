@@ -7,6 +7,7 @@
 
 #include <consensus/amount.h>
 #include <policy/fees.h> // for FeeCalculation
+#include <util/overflow.h>
 #include <util/result.h>
 #include <wallet/coinselection.h>
 #include <wallet/transaction.h>
@@ -166,9 +167,9 @@ struct PreSelectedInputs
     void Insert(const COutput& output, bool subtract_fee_outputs)
     {
         if (subtract_fee_outputs) {
-            total_amount += output.txout.nValue;
+            total_amount = SaturatingAdd(total_amount, output.txout.nValue);
         } else {
-            total_amount += output.GetEffectiveValue();
+            total_amount = SaturatingAdd(total_amount, output.GetEffectiveValue());
         }
         coins.insert(std::make_shared<COutput>(output));
     }

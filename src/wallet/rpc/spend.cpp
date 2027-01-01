@@ -12,6 +12,7 @@
 #include <rpc/rawtransaction_util.h>
 #include <rpc/util.h>
 #include <script/script.h>
+#include <util/overflow.h>
 #include <util/translation.h>
 #include <util/vector.h>
 #include <wallet/coincontrol.h>
@@ -370,6 +371,14 @@ RPCHelpMan optimizeutxoset()
     const std::string address = request.params[0].get_str();
     CTxDestination dest = DecodeDestination(address);
 
+    auto add_available_coins = [&](CAmount value) {
+        const auto next{CheckedAdd(availableCoins, value)};
+        if (!next) {
+            throw JSONRPCError(RPC_WALLET_ERROR, "Available coin total out of range");
+        }
+        availableCoins = *next;
+    };
+
     if (!IsValidDestination(dest)) {
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid Blackcoin address: ") + address);
     }
@@ -406,7 +415,7 @@ RPCHelpMan optimizeutxoset()
             bool fValidAddress = ExtractDestination(scriptPubKey, tmpAddress);
             if (fValidAddress && (tmpAddress == fromAddress)) {
                 coin_control.Select(out.outpoint);
-                availableCoins += out.txout.nValue;
+                add_available_coins(out.txout.nValue);
             }
         }
         coin_control.m_allow_other_inputs = false;
@@ -418,7 +427,7 @@ RPCHelpMan optimizeutxoset()
         std::vector<COutput> vAvailableCoins = res_available->All();
         for (const COutput& out : vAvailableCoins) {
             coin_control.Select(out.outpoint);
-            availableCoins += out.txout.nValue;
+            add_available_coins(out.txout.nValue);
         }
         coin_control.m_allow_other_inputs = false;
     }
@@ -1437,6 +1446,13 @@ RPCHelpMan sendall()
             LOCK(pwallet->cs_wallet);
 
             CAmount total_input_value(0);
+            auto add_input_value = [&](CAmount value) {
+                const auto next{CheckedAdd(total_input_value, value)};
+                if (!next) {
+                    throw JSONRPCError(RPC_WALLET_ERROR, "Total input value out of range");
+                }
+                total_input_value = *next;
+            };
             bool send_max{options.exists("send_max") ? options["send_max"].get_bool() : false};
             if (options.exists("inputs") && options.exists("send_max")) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Cannot combine send_max with specific inputs.");
@@ -1451,7 +1467,7 @@ RPCHelpMan sendall()
                     if (!tx || input.prevout.n >= tx->tx->vout.size() || !(pwallet->IsMine(tx->tx->vout[input.prevout.n]) & (coin_control.fAllowWatchOnly ? ISMINE_ALL : ISMINE_SPENDABLE))) {
                         throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Input not found. UTXO (%s:%d) is not part of wallet.", input.prevout.hash.ToString(), input.prevout.n));
                     }
-                    total_input_value += tx->tx->vout[input.prevout.n].nValue;
+                    add_input_value(tx->tx->vout[input.prevout.n].nValue);
                 }
             } else {
                 CoinFilterParams coins_params;
@@ -1467,7 +1483,7 @@ RPCHelpMan sendall()
                     }
                     CTxIn input(output.outpoint.hash, output.outpoint.n, CScript(), CTxIn::SEQUENCE_FINAL);
                     rawTx.vin.push_back(input);
-                    total_input_value += output.txout.nValue;
+                    add_input_value(output.txout.nValue);
                 }
             }
 

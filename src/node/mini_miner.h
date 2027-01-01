@@ -8,6 +8,7 @@
 #include <consensus/amount.h>
 #include <primitives/transaction.h>
 #include <uint256.h>
+#include <util/overflow.h>
 
 #include <map>
 #include <memory>
@@ -53,7 +54,7 @@ public:
     const CTransaction& GetTx() const LIFETIMEBOUND { return *tx; }
     void UpdateAncestorState(int64_t vsize_change, CAmount fee_change) {
         vsize_with_ancestors += vsize_change;
-        fee_with_ancestors += fee_change;
+        fee_with_ancestors = SaturatingAdd(fee_with_ancestors, fee_change);
     }
 };
 

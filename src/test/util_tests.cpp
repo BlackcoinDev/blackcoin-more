@@ -616,10 +616,36 @@ static void TestAddMatrix()
     BOOST_CHECK_EQUAL(-1, SaturatingAdd(MINI, MAXI));
 }
 
+template <typename T>
+static void TestSubMatrix()
+{
+    constexpr T MINI{std::numeric_limits<T>::min()};
+    constexpr T MAXI{std::numeric_limits<T>::max()};
+    BOOST_CHECK_EQUAL(T{0}, SaturatingSub(T{0}, T{0}));
+    BOOST_CHECK_EQUAL(T{0}, SaturatingSub(T{1}, T{1}));
+    BOOST_CHECK_EQUAL(MINI, SaturatingSub(MINI, T{0}));
+    BOOST_CHECK_EQUAL(MAXI, SaturatingSub(MAXI, T{0}));
+    if constexpr (std::numeric_limits<T>::is_signed) {
+        BOOST_CHECK_EQUAL(T{-1}, SaturatingSub(T{0}, T{1}));
+        BOOST_CHECK_EQUAL(MINI, SaturatingSub(MINI, T{1}));
+        BOOST_CHECK_EQUAL(MINI, SaturatingSub(MINI, MAXI));
+        BOOST_CHECK_EQUAL(MAXI, SaturatingSub(MAXI, T{-1}));
+        BOOST_CHECK_EQUAL(MAXI, SaturatingSub(MAXI, MINI));
+        BOOST_CHECK_EQUAL(MAXI, SaturatingSub(T{0}, MINI));
+        BOOST_CHECK_EQUAL(T{0}, SaturatingSub(MINI, MINI));
+    } else {
+        BOOST_CHECK_EQUAL(T{0}, SaturatingSub(T{0}, T{1}));
+        BOOST_CHECK_EQUAL(MAXI - T{1}, SaturatingSub(MAXI, T{1}));
+        BOOST_CHECK_EQUAL(T{0}, SaturatingSub(MAXI, MAXI));
+    }
+}
+
 BOOST_AUTO_TEST_CASE(util_overflow)
 {
     TestAddMatrixOverflow<unsigned>();
     TestAddMatrix<signed>();
+    TestSubMatrix<unsigned>();
+    TestSubMatrix<signed>();
 }
 
 BOOST_AUTO_TEST_CASE(test_ParseInt32)

@@ -24,7 +24,8 @@
   - Defaulted `CMutableTransaction::nTime` to `0` and set legacy `v1` timestamps explicitly via `SetLegacyTransactionTime()` across wallet, raw-tx, `joinpsbts()`, and `blackmore-tx` paths (`f5334f8a04`)
 - **Tests:**
   - Ported `message_sign`, `message_verify`, and `util_ParseMoney` vectors to Blackcoin (`00aa50dc1c`)
-  - Ported `wallet_simulaterawtx.py`, `wallet_sendall.py`, `wallet_create_tx.py`, `wallet_avoidreuse.py`, `wallet_sendmany.py`, `amount_tests`, `bloom_tests`, `coins_tests`, `peerman_tests`, and `coinselector_tests` to Blackcoin fee/dust/serialization rules (`2a7c82226c`, `f783ec4a1c`, `28e1bce2cf`)
+  - Ported `wallet_simulaterawtx.py`, `wallet_sendall.py`, `wallet_create_tx.py`, `wallet_sendmany.py`, `amount_tests`, `bloom_tests`, `coins_tests`, `peerman_tests`, and `coinselector_tests` to Blackcoin fee/dust/serialization rules (`2a7c82226c`, `f783ec4a1c`, `28e1bce2cf`)
+  - Added and updated `wallet_avoidreuse.py` coverage for `avoid_reuse` RPC and staking rules (`a56a07cb64`, `a34f75963a`, `865817c730`, `25b562dd4f`)
 
 ## v28.4.2 (2026-12-20)
 - **Checkpoints & chain data:**

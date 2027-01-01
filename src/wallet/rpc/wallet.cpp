@@ -9,6 +9,7 @@
 #include <key_io.h>
 #include <rpc/server.h>
 #include <rpc/util.h>
+#include <util/overflow.h>
 #include <util/translation.h>
 #include <wallet/context.h>
 #include <wallet/receive.h>
@@ -17,6 +18,7 @@
 #include <wallet/wallet.h>
 #include <wallet/walletutil.h>
 
+#include <limits>
 #include <optional>
 
 #include <univalue.h>
@@ -699,6 +701,20 @@ RPCHelpMan simulaterawtransaction()
     std::map<COutPoint, CAmount> new_utxos; // UTXO:s that were made available in transaction array
     std::set<COutPoint> spent;
 
+    auto add_change = [&](CAmount delta) {
+        const auto next{CheckedAdd(changes, delta)};
+        if (!next) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Balance change out of range");
+        }
+        changes = *next;
+    };
+    auto subtract_change = [&](CAmount delta) {
+        if (delta == std::numeric_limits<CAmount>::min()) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Balance change out of range");
+        }
+        add_change(-delta);
+    };
+
     for (size_t i = 0; i < txs.size(); ++i) {
         CMutableTransaction mtx;
         if (!DecodeHexTx(mtx, txs[i].get_str(), /* try_no_witness */ true, /* try_witness */ true)) {
@@ -720,13 +736,13 @@ RPCHelpMan simulaterawtransaction()
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Transaction(s) are spending the same output more than once");
             }
             if (new_utxos.count(outpoint)) {
-                changes -= new_utxos.at(outpoint);
+                subtract_change(new_utxos.at(outpoint));
                 new_utxos.erase(outpoint);
             } else {
                 if (coins.at(outpoint).IsSpent()) {
                     throw JSONRPCError(RPC_INVALID_PARAMETER, "One or more transaction inputs are missing or have been spent already");
                 }
-                changes -= wallet.GetDebit(txin, filter);
+                subtract_change(wallet.GetDebit(txin, filter));
             }
             spent.insert(outpoint);
         }
@@ -740,7 +756,9 @@ RPCHelpMan simulaterawtransaction()
         for (size_t i = 0; i < mtx.vout.size(); ++i) {
             const auto& txout = mtx.vout[i];
             bool is_mine = 0 < (wallet.IsMine(txout) & filter);
-            changes += new_utxos[COutPoint(hash, i)] = is_mine ? txout.nValue : 0;
+            const CAmount txout_change = is_mine ? txout.nValue : 0;
+            new_utxos[COutPoint(hash, i)] = txout_change;
+            add_change(txout_change);
         }
     }
 

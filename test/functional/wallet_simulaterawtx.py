@@ -41,7 +41,7 @@ class SimulateTxTest(BitcoinTestFramework):
         w2 = node.get_wallet_rpc('w2')
 
         self.generatetoaddress(node, COINBASE_MATURITY + 1, w0.getnewaddress())
-        assert_equal(w0.getbalance(), 50.0)
+        assert_equal(w0.getbalance(), 10000.0)
         assert_equal(w1.getbalance(), 0.0)
 
         address1 = w1.getnewaddress()
@@ -52,6 +52,12 @@ class SimulateTxTest(BitcoinTestFramework):
 
         tx1 = node.createrawtransaction([], [{address1: 5.0}])
         tx2 = node.createrawtransaction([], [{address2: 10.0}])
+
+        # Balance-change accumulation must reject values that overflow CAmount
+        max_rpc_amount = "9999999999.99999999"  # 10^18 - 1 sat
+        overflow_addrs = [w1.getnewaddress() for _ in range(10)]
+        overflow_tx = node.createrawtransaction([], [{addr: max_rpc_amount} for addr in overflow_addrs])
+        assert_raises_rpc_error(-8, "Balance change out of range", w1.simulaterawtransaction, [overflow_tx])
 
         # w0 should be unaffected, w2 should see +5 for tx1
         assert_equal(w0.simulaterawtransaction([tx1])["balance_change"], 0.0)

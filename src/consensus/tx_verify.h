@@ -19,14 +19,16 @@ class TxValidationState;
 /** Transaction validation functions */
 
 namespace Consensus {
+struct Params;
 /**
  * Check whether all inputs of this transaction are valid (no double spends and amounts)
  * This does not modify the UTXO set. This does not check scripts and sigs.
  * @param[out] txfee Set to the transaction fee if successful.
+ * @param[in]  consensus Chain consensus parameters.
  * @param[in]  nBlockTime Optional deterministic block timestamp for v2+ transactions (0 falls back to GetAdjustedTimeSeconds()).
  * Preconditions: tx.IsCoinBase() is false.
  */
-[[nodiscard]] bool CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, int64_t nBlockTime = 0);
+[[nodiscard]] bool CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, const Consensus::Params& consensus, int64_t nBlockTime = 0);
 } // namespace Consensus
 
 /** Auxiliary functions for transaction validation (ideally should not be exposed) */
@@ -68,17 +70,17 @@ bool IsFinalTx(const CTransaction &tx, int nBlockHeight, int64_t nBlockTime);
  * For each input that is not sequence locked, the corresponding entries in
  * prevHeights are set to 0 as they do not affect the calculation.
  */
-std::pair<int, int64_t> CalculateSequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block);
+std::pair<int, int64_t> CalculateSequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block, const Consensus::Params& consensus);
 
-bool EvaluateSequenceLocks(const CBlockIndex& block, std::pair<int, int64_t> lockPair);
+bool EvaluateSequenceLocks(const CBlockIndex& block, std::pair<int, int64_t> lockPair, const Consensus::Params& consensus);
 /**
  * Check if transaction is final per BIP 68 sequence numbers and can be included in a block.
  * Consensus critical. Takes as input a list of heights at which tx's inputs (in order) confirmed.
  */
-bool SequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block);
+bool SequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block, const Consensus::Params& consensus);
 
 // Blackcoin: peercoin: minimum fee for transaction to be accepted in a blockchain.
-CAmount GetMinFee(const CTransaction& tx, uint32_t nTimeTx);
-CAmount GetMinFee(size_t nBytes, uint32_t nTime);
+CAmount GetMinFee(const CTransaction& tx, uint32_t nTimeTx, const Consensus::Params& consensus);
+CAmount GetMinFee(size_t nBytes, uint32_t nTime, const Consensus::Params& consensus);
 
 #endif // BITCOIN_CONSENSUS_TX_VERIFY_H

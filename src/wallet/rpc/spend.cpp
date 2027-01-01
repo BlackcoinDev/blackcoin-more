@@ -15,6 +15,7 @@
 #include <util/overflow.h>
 #include <util/translation.h>
 #include <util/vector.h>
+#include <validation.h>
 #include <wallet/coincontrol.h>
 #include <wallet/fees.h>
 #include <wallet/rpc/util.h>
@@ -459,7 +460,7 @@ RPCHelpMan optimizeutxoset()
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Amount is too small: resulting transaction would exceed max standard size");
     }
 
-    CAmount fee = GetMinFee(nBytes + (unsigned int)(remaining / amount) * nBytesPerOut, GetAdjustedTimeSeconds());
+    CAmount fee = GetMinFee(nBytes + (unsigned int)(remaining / amount) * nBytesPerOut, GetAdjustedTimeSeconds(), pwallet->chain().chainman().GetConsensus());
     if (remaining <= fee || remaining - fee <= amount) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Amount too large for the selected coins; no output could be created");
     }
@@ -1505,7 +1506,7 @@ RPCHelpMan sendall()
             if (tx_size.vsize == -1) {
                 throw JSONRPCError(RPC_WALLET_ERROR, "Unable to determine the size of the transaction, the wallet contains unsolvable descriptors");
             }
-            const CAmount fee_from_size{std::max(GetMinFee(static_cast<size_t>(tx_size.vsize), GetAdjustedTimeSeconds()), fee_rate.GetFee(tx_size.vsize))};
+            const CAmount fee_from_size{std::max(GetMinFee(static_cast<size_t>(tx_size.vsize), GetAdjustedTimeSeconds(), pwallet->chain().chainman().GetConsensus()), fee_rate.GetFee(tx_size.vsize))};
             CAmount effective_value = total_input_value - fee_from_size;
 
             if (fee_from_size > pwallet->m_default_max_tx_fee) {

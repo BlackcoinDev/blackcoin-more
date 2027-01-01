@@ -153,21 +153,21 @@ bool CheckInputScripts(const CTransaction& tx, TxValidationState& state,
                        std::vector<CScriptCheck>* pvChecks = nullptr)
                        EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-static int64_t FutureDrift(const CChain& chain, int64_t nTime)
+static int64_t FutureDrift(const CChain& chain, int64_t nTime, const Consensus::Params& consensus)
 {
     // loose policy for FutureDrift in regtest mode
-    if (Params().GetConsensus().fPowNoRetargeting && chain.Height() <= Params().GetConsensus().nLastPOWBlock) {
+    if (consensus.fPowNoRetargeting && chain.Height() <= consensus.nLastPOWBlock) {
         return nTime + 24 * 60 * 60;
     }
-    return Params().GetConsensus().IsProtocolV2(nTime) ? nTime + 15 : nTime + 10 * 60;
+    return consensus.IsProtocolV2(nTime) ? nTime + 15 : nTime + 10 * 60;
 }
 
 int64_t FutureDrift(Chainstate& active_chainstate, int64_t nTime)
 {
-    return FutureDrift(active_chainstate.m_chain, nTime);
+    return FutureDrift(active_chainstate.m_chain, nTime, active_chainstate.m_chainman.GetConsensus());
 }
 
-bool CheckFinalTxAtTip(const CBlockIndex& active_chain_tip, const CTransaction& tx)
+bool CheckFinalTxAtTip(const CBlockIndex& active_chain_tip, const CTransaction& tx, const Consensus::Params& consensus)
 {
     AssertLockHeld(cs_main);
 
@@ -184,7 +184,7 @@ bool CheckFinalTxAtTip(const CBlockIndex& active_chain_tip, const CTransaction& 
     // When the next block is created its previous block will be the current
     // chain tip, so we use that to calculate the median time passed to
     // IsFinalTx().
-    const int64_t nBlockTime{active_chain_tip.GetMedianTimePast()};
+    const int64_t nBlockTime{active_chain_tip.GetMedianTimePast(consensus)};
 
     return IsFinalTx(tx, nBlockHeight, nBlockTime);
 }
@@ -224,7 +224,8 @@ std::optional<std::vector<int>> CalculatePrevHeights(
 std::optional<LockPoints> CalculateLockPointsAtTip(
     CBlockIndex* tip,
     const CCoinsView& coins_view,
-    const CTransaction& tx)
+    const CTransaction& tx,
+    const Consensus::Params& consensus)
 {
     assert(tip);
 
@@ -238,7 +239,7 @@ std::optional<LockPoints> CalculateLockPointsAtTip(
     // Thus if we want to know if a transaction can be part of the
     // *next* block, we need to use one more than active_chainstate.m_chain.Height()
     next_tip.nHeight = tip->nHeight + 1;
-    const auto [min_height, min_time] = CalculateSequenceLocks(tx, STANDARD_LOCKTIME_VERIFY_FLAGS, prev_heights.value(), next_tip);
+    const auto [min_height, min_time] = CalculateSequenceLocks(tx, STANDARD_LOCKTIME_VERIFY_FLAGS, prev_heights.value(), next_tip, consensus);
 
     // Also store the hash of the block with the highest height of
     // all the blocks which have sequence locked prevouts.
@@ -267,7 +268,8 @@ std::optional<LockPoints> CalculateLockPointsAtTip(
 }
 
 bool CheckSequenceLocksAtTip(CBlockIndex* tip,
-                             const LockPoints& lock_points)
+                             const LockPoints& lock_points,
+                             const Consensus::Params& consensus)
 {
     assert(tip != nullptr);
 
@@ -281,7 +283,7 @@ bool CheckSequenceLocksAtTip(CBlockIndex* tip,
     // *next* block, we need to use one more than active_chainstate.m_chain.Height()
     index.nHeight = tip->nHeight + 1;
 
-    return EvaluateSequenceLocks(index, {lock_points.height, lock_points.time});
+    return EvaluateSequenceLocks(index, {lock_points.height, lock_points.time}, consensus);
 }
 
 // Returns the script flags which should be checked for a given block
@@ -369,19 +371,20 @@ void Chainstate::MaybeUpdateMempoolForReorg(
         const CTransaction& tx = it->GetTx();
 
         // The transaction must be final.
-        if (!CheckFinalTxAtTip(*Assert(m_chain.Tip()), tx)) return true;
+        const Consensus::Params& consensus = m_chainman.GetConsensus();
+        if (!CheckFinalTxAtTip(*Assert(m_chain.Tip()), tx, consensus)) return true;
 
         const LockPoints& lp = it->GetLockPoints();
         // CheckSequenceLocksAtTip checks if the transaction will be final in the next block to be
         // created on top of the new chain.
         if (TestLockPointValidity(m_chain, lp)) {
-            if (!CheckSequenceLocksAtTip(m_chain.Tip(), lp)) {
+            if (!CheckSequenceLocksAtTip(m_chain.Tip(), lp, consensus)) {
                 return true;
             }
         } else {
             const CCoinsViewMemPool view_mempool{&CoinsTip(), *m_mempool};
-            const std::optional<LockPoints> new_lock_points{CalculateLockPointsAtTip(m_chain.Tip(), view_mempool, tx)};
-            if (new_lock_points.has_value() && CheckSequenceLocksAtTip(m_chain.Tip(), *new_lock_points)) {
+            const std::optional<LockPoints> new_lock_points{CalculateLockPointsAtTip(m_chain.Tip(), view_mempool, tx, consensus)};
+            if (new_lock_points.has_value() && CheckSequenceLocksAtTip(m_chain.Tip(), *new_lock_points, consensus)) {
                 // Now update the mempool entry lockpoints as well.
                 it->UpdateLockPoints(*new_lock_points);
             } else {
@@ -396,7 +399,7 @@ void Chainstate::MaybeUpdateMempoolForReorg(
                 const Coin& coin{CoinsTip().AccessCoin(txin.prevout)};
                 assert(!coin.IsSpent());
                 const auto mempool_spend_height{m_chain.Tip()->nHeight + 1};
-                if ((coin.IsCoinBase() || coin.IsCoinStake()) && mempool_spend_height - coin.nHeight < Params().GetConsensus().nCoinbaseMaturity) {
+                if ((coin.IsCoinBase() || coin.IsCoinStake()) && mempool_spend_height - coin.nHeight < m_chainman.GetConsensus().nCoinbaseMaturity) {
                     return true;
                 }
             }
@@ -720,7 +723,7 @@ private:
     {
         AssertLockHeld(::cs_main);
         AssertLockHeld(m_pool.cs);
-        CAmount minFee = GetMinFee(package_size, GetAdjustedTimeSeconds());
+        CAmount minFee = GetMinFee(package_size, GetAdjustedTimeSeconds(), m_active_chainstate.m_chainman.GetConsensus());
         if (minFee > 0 && package_fee < minFee) {
             return state.Invalid(TxValidationResult::TX_RECONSIDERABLE, "min fee not met", strprintf("%d < %d", package_fee, minFee));
         }
@@ -831,7 +834,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // Only accept nLockTime-using transactions that can be mined in the next
     // block; we don't want our mempool filled up with transactions that can't
     // be mined yet.
-    if (!CheckFinalTxAtTip(*Assert(m_active_chainstate.m_chain.Tip()), tx)) {
+    if (!CheckFinalTxAtTip(*Assert(m_active_chainstate.m_chain.Tip()), tx, m_active_chainstate.m_chainman.GetConsensus())) {
         return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "non-final");
     }
 
@@ -900,8 +903,9 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // be mined yet.
     // Pass in m_view which has all of the relevant inputs cached. Note that, since m_view's
     // backend was removed, it no longer pulls coins from the mempool.
-    const std::optional<LockPoints> lock_points{CalculateLockPointsAtTip(m_active_chainstate.m_chain.Tip(), m_view, tx)};
-    if (!lock_points.has_value() || !CheckSequenceLocksAtTip(m_active_chainstate.m_chain.Tip(), *lock_points)) {
+    const Consensus::Params& consensus = m_active_chainstate.m_chainman.GetConsensus();
+    const std::optional<LockPoints> lock_points{CalculateLockPointsAtTip(m_active_chainstate.m_chain.Tip(), m_view, tx, consensus)};
+    if (!lock_points.has_value() || !CheckSequenceLocksAtTip(m_active_chainstate.m_chain.Tip(), *lock_points, consensus)) {
         return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "non-BIP68-final");
     }
 
@@ -910,13 +914,13 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     const CBlockIndex* const tip = m_active_chainstate.m_chain.Tip();
     const int64_t nMempoolBlockTime = tip ? std::max<int64_t>(tip->GetBlockTime() + 1, GetAdjustedTimeSeconds())
                                           : GetAdjustedTimeSeconds();
-    if (!Consensus::CheckTxInputs(tx, state, m_view, m_active_chainstate.m_chain.Height() + 1, ws.m_base_fees, nMempoolBlockTime)) {
+    if (!Consensus::CheckTxInputs(tx, state, m_view, m_active_chainstate.m_chain.Height() + 1, ws.m_base_fees, consensus, nMempoolBlockTime)) {
         return false; // state filled in by CheckTxInputs
     }
 
     // Blackcoin: Minimum fee check
-    const int64_t nFeeRuleTime = Params().GetConsensus().IsProtocolV3_2(nMempoolBlockTime) ? nMempoolBlockTime : nTimeTx;
-    if (Params().GetConsensus().IsProtocolV3_1(nFeeRuleTime) && ws.m_base_fees < GetMinFee(tx, nFeeRuleTime))
+    const int64_t nFeeRuleTime = consensus.IsProtocolV3_2(nMempoolBlockTime) ? nMempoolBlockTime : nTimeTx;
+    if (consensus.IsProtocolV3_1(nFeeRuleTime) && ws.m_base_fees < GetMinFee(tx, nFeeRuleTime, consensus))
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-fee-not-enough");
 
     if (m_pool.m_opts.require_standard && !AreInputsStandard(tx, m_view)) {
@@ -2376,7 +2380,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             TxValidationState tx_state;
             // Use deterministic block time for v2+ inputs starting at Protocol V3.2
             const int64_t nBlockTime = params.GetConsensus().IsProtocolV3_2(block.GetBlockTime()) ? pindex->GetBlockTime() : 0;
-            if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee, nBlockTime)) {
+            if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee, params.GetConsensus(), nBlockTime)) {
                 // Any transaction validation failure in ConnectBlock is a block consensus failure
                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
                               tx_state.GetRejectReason(),
@@ -2399,7 +2403,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
                 prevheights[j] = view.AccessCoin(tx.vin[j].prevout).nHeight;
             }
 
-            if (!SequenceLocks(tx, nLockTimeFlags, prevheights, *pindex)) {
+            if (!SequenceLocks(tx, nLockTimeFlags, prevheights, *pindex, params.GetConsensus())) {
                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-txns-nonfinal",
                               "contains a non-BIP68-final transaction " + tx.GetHash().ToString());
                 break;
@@ -3169,7 +3173,7 @@ bool Chainstate::ActivateBestChainStep(BlockValidationState& state, CBlockIndex*
         const CBlockIndex* const tip = this->m_chain.Tip();
         const int64_t nMempoolBlockTime = tip ? std::max<int64_t>(tip->GetBlockTime() + 1, GetAdjustedTimeSeconds())
                                               : GetAdjustedTimeSeconds();
-        m_mempool->check(this->CoinsTip(), this->m_chain.Height() + 1, nMempoolBlockTime);
+        m_mempool->check(this->CoinsTip(), this->m_chain.Height() + 1, m_chainman.GetConsensus(), nMempoolBlockTime);
     }
 
     CheckForkWarningConditions();
@@ -3881,7 +3885,7 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-time", "coinbase timestamp is too early");
 
     // Check coinstake timestamp
-    if (block.IsProofOfStake() && !CheckCoinStakeTimestamp(block.GetBlockTime(), block.vtx[1]->nTime ? (int64_t)block.vtx[1]->nTime : block.GetBlockTime()))
+    if (block.IsProofOfStake() && !CheckCoinStakeTimestamp(block.GetBlockTime(), block.vtx[1]->nTime ? (int64_t)block.vtx[1]->nTime : block.GetBlockTime(), consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cs-time", "coinstake timestamp violation");
 
     if (block.IsProofOfStake()) {
@@ -4071,7 +4075,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "reject-pow", strprintf("%s: reject proof-of-work at height %d", __func__, nHeight));
 
     // Preliminary check of pos timestamp
-    if (nHeight > consensusParams.nLastPOWBlock && !CheckStakeBlockTimestamp(block.GetBlockTime()))
+    if (nHeight > consensusParams.nLastPOWBlock && !CheckStakeBlockTimestamp(block.GetBlockTime(), consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-pos-time", "incorrect pos block timestamp");
 
     // Check against checkpoints
@@ -4095,7 +4099,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
         return state.Invalid(BlockValidationResult::BLOCK_CHECKPOINT, "bad-fork-prior-to-synch-checkpoint", strprintf("%s: forked chain older than synchronized checkpoint (height %d)", __func__, nHeight));
 
     // Check timestamp against prev
-    if (block.GetBlockTime() <= pindexPrev->GetMedianTimePast())
+    if (block.GetBlockTime() <= pindexPrev->GetMedianTimePast(consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "time-too-old", "block's timestamp is too early");
 
     // Testnet4 and regtest only: Check timestamp against prev for difficulty-adjustment
@@ -4113,7 +4117,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     // Check timestamp (Blackcoin: FutureDrift enforces +15s under Protocol V2+,
     // +10m pre-V2, and +24h on regtest; returns BLOCK_TIME_FUTURE so slight peer
     // clock skew does not ban peers and ConnectBlock() cannot poison valid blocks).
-    if (block.GetBlockTime() > FutureDrift(chain, GetAdjustedTimeSeconds())) {
+    if (block.GetBlockTime() > FutureDrift(chain, GetAdjustedTimeSeconds(), consensusParams)) {
         return state.Invalid(BlockValidationResult::BLOCK_TIME_FUTURE, "time-too-new", "block timestamp too far in the future");
     }
 
@@ -4143,7 +4147,7 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
             return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "reject-pow",
                                  strprintf("%s: reject proof-of-work at height %d", __func__, nHeight));
         }
-        if (nHeight > consensusParams.nLastPOWBlock && !CheckStakeBlockTimestamp(block.GetBlockTime())) {
+        if (nHeight > consensusParams.nLastPOWBlock && !CheckStakeBlockTimestamp(block.GetBlockTime(), consensusParams)) {
             return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-pos-time",
                                  "incorrect pos block timestamp");
         }
@@ -4157,7 +4161,7 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     }
 
     const int64_t nLockTimeCutoff{enforce_locktime_median_time_past ?
-                                      pindexPrev->GetMedianTimePast() :
+                                      pindexPrev->GetMedianTimePast(chainman.GetConsensus()) :
                                       block.GetBlockTime()};
 
     // Check that all transactions are finalized
@@ -4614,7 +4618,7 @@ MempoolAcceptResult ChainstateManager::ProcessTransaction(const CTransactionRef&
     const CBlockIndex* const tip = active_chainstate.m_chain.Tip();
     const int64_t nMempoolBlockTime = tip ? std::max<int64_t>(tip->GetBlockTime() + 1, GetAdjustedTimeSeconds())
                                           : GetAdjustedTimeSeconds();
-    active_chainstate.GetMempool()->check(active_chainstate.CoinsTip(), active_chainstate.m_chain.Height() + 1, nMempoolBlockTime);
+    active_chainstate.GetMempool()->check(active_chainstate.CoinsTip(), active_chainstate.m_chain.Height() + 1, GetConsensus(), nMempoolBlockTime);
     return result;
 }
 

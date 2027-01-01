@@ -5,6 +5,7 @@
 
 #include <consensus/consensus.h>
 #include <consensus/tx_verify.h>
+#include <validation.h>
 
 #include <wallet/fees.h>
 
@@ -15,7 +16,7 @@
 namespace wallet {
 CAmount GetMinimumFee(const CWallet& wallet, unsigned int nTxBytes, const CCoinControl& coin_control, int64_t current_time)
 {
-    return std::max(GetMinFee(nTxBytes, current_time), GetMinimumFeeRate(wallet, coin_control, current_time).GetFee(nTxBytes));
+    return std::max(GetMinFee(nTxBytes, current_time, wallet.chain().chainman().GetConsensus()), GetMinimumFeeRate(wallet, coin_control, current_time).GetFee(nTxBytes));
 }
 
 CFeeRate GetRequiredFeeRate(const CWallet& wallet)

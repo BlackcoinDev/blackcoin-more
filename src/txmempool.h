@@ -9,6 +9,7 @@
 #include <arith_uint256.h>
 #include <coins.h>
 #include <consensus/amount.h>
+#include <consensus/params.h>
 #include <indirectmap.h>
 #include <kernel/cs_main.h>
 #include <kernel/mempool_entry.h>          // IWYU pragma: export
@@ -451,7 +452,7 @@ public:
      * all inputs are in the mapNextTx array). If sanity-checking is turned off,
      * check does nothing.
      */
-    void check(const CCoinsViewCache& active_coins_tip, int64_t spendheight, int64_t nBlockTime = 0) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+    void check(const CCoinsViewCache& active_coins_tip, int64_t spendheight, const Consensus::Params& consensus, int64_t nBlockTime = 0) const EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
 
     void removeRecursive(const CTransaction& tx, MemPoolRemovalReason reason) EXCLUSIVE_LOCKS_REQUIRED(cs);

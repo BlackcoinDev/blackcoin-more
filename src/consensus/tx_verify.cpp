@@ -8,6 +8,7 @@
 #include <coins.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
+#include <consensus/params.h>
 #include <consensus/validation.h>
 #include <primitives/transaction.h>
 #include <script/interpreter.h>
@@ -37,7 +38,7 @@ bool IsFinalTx(const CTransaction &tx, int nBlockHeight, int64_t nBlockTime)
     return true;
 }
 
-std::pair<int, int64_t> CalculateSequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block)
+std::pair<int, int64_t> CalculateSequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block, const Consensus::Params& consensus)
 {
     assert(prevHeights.size() == tx.vin.size());
 
@@ -72,7 +73,7 @@ std::pair<int, int64_t> CalculateSequenceLocks(const CTransaction &tx, int flags
         int nCoinHeight = prevHeights[txinIndex];
 
         if (txin.nSequence & CTxIn::SEQUENCE_LOCKTIME_TYPE_FLAG) {
-            const int64_t nCoinTime{Assert(block.GetAncestor(std::max(nCoinHeight - 1, 0)))->GetMedianTimePast()};
+            const int64_t nCoinTime{Assert(block.GetAncestor(std::max(nCoinHeight - 1, 0)))->GetMedianTimePast(consensus)};
             // NOTE: Subtract 1 to maintain nLockTime semantics
             // BIP 68 relative lock times have the semantics of calculating
             // the first block or time at which the transaction would be
@@ -95,19 +96,19 @@ std::pair<int, int64_t> CalculateSequenceLocks(const CTransaction &tx, int flags
     return std::make_pair(nMinHeight, nMinTime);
 }
 
-bool EvaluateSequenceLocks(const CBlockIndex& block, std::pair<int, int64_t> lockPair)
+bool EvaluateSequenceLocks(const CBlockIndex& block, std::pair<int, int64_t> lockPair, const Consensus::Params& consensus)
 {
     assert(block.pprev);
-    int64_t nBlockTime = block.pprev->GetMedianTimePast();
+    int64_t nBlockTime = block.pprev->GetMedianTimePast(consensus);
     if (lockPair.first >= block.nHeight || lockPair.second >= nBlockTime)
         return false;
 
     return true;
 }
 
-bool SequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block)
+bool SequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block, const Consensus::Params& consensus)
 {
-    return EvaluateSequenceLocks(block, CalculateSequenceLocks(tx, flags, prevHeights, block));
+    return EvaluateSequenceLocks(block, CalculateSequenceLocks(tx, flags, prevHeights, block, consensus), consensus);
 }
 
 unsigned int GetLegacySigOpCount(const CTransaction& tx)
@@ -162,7 +163,7 @@ int64_t GetTransactionSigOpCost(const CTransaction& tx, const CCoinsViewCache& i
     return nSigOps;
 }
 
-bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, int64_t nBlockTime)
+bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, const Consensus::Params& consensus, int64_t nBlockTime)
 {
     // are the actual inputs available?
     if (!inputs.HaveInputs(tx)) {
@@ -178,7 +179,6 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
     if (!nTimeTx && static_cast<int32_t>(tx.version) >= 2)
         nTimeTx = nBlockTime ? nBlockTime : GetAdjustedTimeSeconds();
 
-    const Consensus::Params& consensus = ::Params().GetConsensus();
     const bool is_v3_2 = nBlockTime && consensus.IsProtocolV3_2(nBlockTime);
     const int64_t nRuleTime = is_v3_2 ? nBlockTime : nTimeTx;
     // Pre-V3.1 blocks historically had 0 maturity (preserved for IBD replay).
@@ -225,7 +225,7 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
         }
 
         // Blackcoin: Minimum fee check
-        if (consensus.IsProtocolV3_1(nRuleTime) && txfee_aux < GetMinFee(tx, nRuleTime))
+        if (consensus.IsProtocolV3_1(nRuleTime) && txfee_aux < GetMinFee(tx, nRuleTime, consensus))
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-fee-not-enough");
 
         txfee = txfee_aux; 

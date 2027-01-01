@@ -254,6 +254,15 @@ int main(int argc, char* argv[])
         case BlockValidationResult::BLOCK_CHECKPOINT:
             std::cerr << "the block failed to meet one of our checkpoints" << std::endl;
             break;
+        case BlockValidationResult::BLOCK_HEADER_SPAM:
+            std::cerr << "the block header was rejected by the spam filter" << std::endl;
+            break;
+        case BlockValidationResult::BLOCK_HEADER_REJECT:
+            std::cerr << "the block header was rejected without banning the node" << std::endl;
+            break;
+        case BlockValidationResult::BLOCK_HEADER_SYNC:
+            std::cerr << "the block header was rejected due to synchronization problems" << std::endl;
+            break;
         }
     }
 

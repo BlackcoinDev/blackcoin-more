@@ -757,13 +757,13 @@ util::Result<SelectionResult> KnapsackSolver(std::vector<OutputGroup>& groups, c
 
  ******************************************************************************/
 
-void OutputGroup::Insert(const std::shared_ptr<COutput>& output, size_t ancestors, size_t descendants) {
+void OutputGroup::Insert(const std::shared_ptr<COutput>& output, size_t ancestors, size_t descendants, const Consensus::Params& consensus) {
     m_outputs.push_back(output);
     auto& coin = *m_outputs.back();
 
     fee += coin.GetFee();
 
-    coin.long_term_fee = coin.input_bytes < 0 ? 0 : GetMinFee(coin.input_bytes, GetAdjustedTimeSeconds());
+    coin.long_term_fee = coin.input_bytes < 0 ? 0 : GetMinFee(coin.input_bytes, GetAdjustedTimeSeconds(), consensus);
     long_term_fee += coin.long_term_fee;
 
     effective_value += coin.GetEffectiveValue();

@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chainparams.h>
 #include <consensus/amount.h>
 #include <consensus/tx_verify.h>
 #include <node/context.h>
@@ -56,7 +57,7 @@ static void add_coin(const CAmount& nValue, int nInput, SelectionResult& result)
     tx.nLockTime = nextLockTime++;        // so all transactions get different hashes
     COutput output(COutPoint(tx.GetHash(), nInput), tx.vout.at(nInput), /*depth=*/ 1, /*input_bytes=*/ -1, /*spendable=*/ true, /*solvable=*/ true, /*safe=*/ true, /*time=*/ 0, /*from_me=*/ false, /*fees=*/ 0);
     OutputGroup group;
-    group.Insert(std::make_shared<COutput>(output), /*ancestors=*/ 0, /*descendants=*/ 0);
+    group.Insert(std::make_shared<COutput>(output), /*ancestors=*/ 0, /*descendants=*/ 0, Params().GetConsensus());
     result.AddInput(group);
 }
 
@@ -68,7 +69,7 @@ static void add_coin(const CAmount& nValue, int nInput, SelectionResult& result,
     tx.nLockTime = nextLockTime++;        // so all transactions get different hashes
     std::shared_ptr<COutput> coin = std::make_shared<COutput>(COutPoint(tx.GetHash(), nInput), tx.vout.at(nInput), /*depth=*/ 1, /*input_bytes=*/ 148, /*spendable=*/ true, /*solvable=*/ true, /*safe=*/ true, /*time=*/ 0, /*from_me=*/ false, fee);
     OutputGroup group;
-    group.Insert(coin, /*ancestors=*/ 0, /*descendants=*/ 0);
+    group.Insert(coin, /*ancestors=*/ 0, /*descendants=*/ 0, Params().GetConsensus());
     coin->long_term_fee = long_term_fee; // group.Insert() will modify long_term_fee, so we need to set it afterwards
     result.AddInput(group);
 }
@@ -154,7 +155,7 @@ inline std::vector<OutputGroup>& GroupCoins(const std::vector<COutput>& availabl
     for (auto& coin : available_coins) {
         static_groups.emplace_back();
         OutputGroup& group = static_groups.back();
-        group.Insert(std::make_shared<COutput>(coin), /*ancestors=*/ 0, /*descendants=*/ 0);
+        group.Insert(std::make_shared<COutput>(coin), /*ancestors=*/ 0, /*descendants=*/ 0, Params().GetConsensus());
         group.m_subtract_fee_outputs = subtract_fee_outputs;
     }
     return static_groups;
@@ -367,9 +368,9 @@ BOOST_AUTO_TEST_CASE(bnb_search_test)
         auto set_effective_feerate = [&](const CFeeRate& rate) {
             coin_selection_params_bnb.m_effective_feerate = rate;
             const auto now{GetAdjustedTimeSeconds()};
-            const CAmount change_fee{std::max(GetMinFee(coin_selection_params_bnb.change_output_size, now),
+            const CAmount change_fee{std::max(GetMinFee(coin_selection_params_bnb.change_output_size, now, Params().GetConsensus()),
                                               rate.GetFee(coin_selection_params_bnb.change_output_size))};
-            const CAmount change_spend_fee{std::max(GetMinFee(coin_selection_params_bnb.change_spend_size, now),
+            const CAmount change_spend_fee{std::max(GetMinFee(coin_selection_params_bnb.change_spend_size, now, Params().GetConsensus()),
                                                     rate.GetFee(coin_selection_params_bnb.change_spend_size))};
             coin_selection_params_bnb.m_change_fee = change_fee;
             coin_selection_params_bnb.min_viable_change = change_spend_fee;

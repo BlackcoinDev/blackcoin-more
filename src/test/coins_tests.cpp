@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <addresstype.h>
+#include <chainparams.h>
 #include <clientversion.h>
 #include <coins.h>
 #include <consensus/tx_verify.h>
@@ -1174,7 +1175,7 @@ BOOST_AUTO_TEST_CASE(checktxinputs_v2_chained_in_same_block_restored)
     CAmount txfee = 0;
 
     // CheckTxInputs should succeed under all block heights / times.
-    BOOST_CHECK(Consensus::CheckTxInputs(tx_child, state, cache, 101, txfee));
+    BOOST_CHECK(Consensus::CheckTxInputs(tx_child, state, cache, 101, txfee, Params().GetConsensus()));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

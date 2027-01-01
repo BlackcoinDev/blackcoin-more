@@ -9,9 +9,9 @@
 #include <pos.h>
 #include <txdb.h>
 #include <chain.h>
-#include <chainparams.h>
 #include <clientversion.h>
 #include <coins.h>
+#include <consensus/params.h>
 #include <hash.h>
 #include <util/time.h>
 #include <validation.h>
@@ -41,9 +41,8 @@ uint256 ComputeStakeModifier(const CBlockIndex* pindexPrev, const uint256& kerne
 }
 
 // Check whether the coinstake timestamp meets protocol
-bool CheckCoinStakeTimestamp(int64_t nTimeBlock, int64_t nTimeTx)
+bool CheckCoinStakeTimestamp(int64_t nTimeBlock, int64_t nTimeTx, const Consensus::Params& params)
 {
-    const Consensus::Params& params = Params().GetConsensus();
     if (params.IsProtocolV2(nTimeBlock))
         return (nTimeBlock == nTimeTx) && ((nTimeTx & params.nStakeTimestampMask) == 0);
     else
@@ -51,9 +50,9 @@ bool CheckCoinStakeTimestamp(int64_t nTimeBlock, int64_t nTimeTx)
 }
 
 // Simplified version of CheckCoinStakeTimestamp() to check header-only timestamp
-bool CheckStakeBlockTimestamp(int64_t nTimeBlock)
+bool CheckStakeBlockTimestamp(int64_t nTimeBlock, const Consensus::Params& params)
 {
-   return CheckCoinStakeTimestamp(nTimeBlock, nTimeBlock);
+   return CheckCoinStakeTimestamp(nTimeBlock, nTimeBlock, params);
 }
 
 // BlackCoin kernel protocol v3
@@ -144,8 +143,9 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
     }
 
     // Min age requirement
-    if (pindexPrev->nHeight + 1 - coinPrev->nHeight < Params().GetConsensus().nCoinbaseMaturity){
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-prevout-not-mature", strprintf("CheckProofOfStake(): Stake prevout is not mature, expecting %i and only matured to %i", Params().GetConsensus().nCoinbaseMaturity, pindexPrev->nHeight + 1 - coinPrev->nHeight));
+    const int nCoinbaseMaturity = chainman.GetConsensus().nCoinbaseMaturity;
+    if (pindexPrev->nHeight + 1 - coinPrev->nHeight < nCoinbaseMaturity){
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-prevout-not-mature", strprintf("CheckProofOfStake(): Stake prevout is not mature, expecting %i and only matured to %i", nCoinbaseMaturity, pindexPrev->nHeight + 1 - coinPrev->nHeight));
     }
 
     CBlockIndex* blockFrom = pindexPrev->GetAncestor(coinPrev->nHeight);
@@ -193,12 +193,12 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
     return true;
 }
 
-bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, const COutPoint& prevout, CCoinsViewCache& view){ // blackcoin: stakecache
+bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, const COutPoint& prevout, CCoinsViewCache& view, const Consensus::Params& params){ // blackcoin: stakecache
     std::map<COutPoint, CStakeCache> tmp;
-    return CheckKernel(pindexPrev, nBits, nTime, prevout, view, tmp);
+    return CheckKernel(pindexPrev, nBits, nTime, prevout, view, tmp, params);
 }
 
-bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, const COutPoint& prevout, CCoinsViewCache& view, const std::map<COutPoint, CStakeCache>& cache)
+bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, const COutPoint& prevout, CCoinsViewCache& view, const std::map<COutPoint, CStakeCache>& cache, const Consensus::Params& params)
 {
     auto it = cache.find(prevout);
 
@@ -209,7 +209,7 @@ bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, co
             return false;
         }
 
-        if (pindexPrev->nHeight + 1 - coinPrev->nHeight < Params().GetConsensus().nCoinbaseMaturity) {
+        if (pindexPrev->nHeight + 1 - coinPrev->nHeight < params.nCoinbaseMaturity) {
             LogError("%s: coin is not mature\n", __func__);
             return false;
         }
@@ -234,17 +234,17 @@ bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, co
         // rather than returning a false negative from stale blockFromTime.
         const CBlockIndex* blockFrom = pindexPrev->GetAncestor(stake.blockFromHeight);
         if (!blockFrom || blockFrom->GetBlockHash() != stake.blockFromHash) {
-            return CheckKernel(pindexPrev, nBits, nTime, prevout, view);
+            return CheckKernel(pindexPrev, nBits, nTime, prevout, view, params);
         }
         if (CheckStakeKernelHash(pindexPrev, nBits, stake.blockFromTime, stake.amount, prevout, nTime)) {
             // Cache could potentially cause false positive stakes in the event of deep reorgs, so check without cache also.
-            return CheckKernel(pindexPrev, nBits, nTime, prevout, view);
+            return CheckKernel(pindexPrev, nBits, nTime, prevout, view, params);
         }
     }
     return false;
 } // blackcoin: stakecache
 
-void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevout, CBlockIndex* pindexPrev, CCoinsViewCache& view)
+void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevout, CBlockIndex* pindexPrev, CCoinsViewCache& view, const Consensus::Params& params)
 {
     auto it = cache.find(prevout);
     if (it != cache.end()) {
@@ -262,7 +262,7 @@ void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevo
         return;
     }
 
-    if (pindexPrev->nHeight + 1 - coinPrev->nHeight < Params().GetConsensus().nCoinbaseMaturity) {
+    if (pindexPrev->nHeight + 1 - coinPrev->nHeight < params.nCoinbaseMaturity) {
         return;
     }
 

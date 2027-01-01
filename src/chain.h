@@ -309,10 +309,10 @@ public:
 
     static constexpr int nMedianTimeSpan = 11;
 
-    int64_t GetMedianTimePast() const
+    int64_t GetMedianTimePast(const Consensus::Params& consensus) const
     {
         // Blackcoin: use GetBlockTime() since ProtocolV2
-        if (Params().GetConsensus().IsProtocolV2(GetBlockTime()))
+        if (consensus.IsProtocolV2(GetBlockTime()))
             return GetBlockTime();
         else {
             int64_t pmedian[nMedianTimeSpan];
@@ -326,6 +326,11 @@ public:
             std::sort(pbegin, pend);
             return pbegin[(pend - pbegin) / 2];
         }
+    }
+
+    int64_t GetMedianTimePast() const
+    {
+        return GetMedianTimePast(Params().GetConsensus());
     }
 
     std::string ToString() const;

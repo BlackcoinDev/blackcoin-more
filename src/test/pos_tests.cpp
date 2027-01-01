@@ -140,7 +140,7 @@ BOOST_FIXTURE_TEST_CASE(checkkernel_cache_matches_no_cache, RegTestingSetup)
 
     // Populate the stake cache.
     std::map<COutPoint, CStakeCache> stakeCache;
-    CacheKernel(stakeCache, prevout, pindexPrev, cache);
+    CacheKernel(stakeCache, prevout, pindexPrev, cache, m_node.chainman->GetConsensus());
     BOOST_CHECK_EQUAL(stakeCache.size(), 1);
     BOOST_CHECK_EQUAL(stakeCache.at(prevout).blockFromTime, (uint32_t)tx.nTime);
     BOOST_CHECK_EQUAL(stakeCache.at(prevout).amount, 100 * COIN);
@@ -150,8 +150,8 @@ BOOST_FIXTURE_TEST_CASE(checkkernel_cache_matches_no_cache, RegTestingSetup)
     unsigned int nBits = 0x207fffff; // regtest powLimit — easiest possible target
     uint32_t nTime = pindexPrev->nTime + 64; // next valid window
 
-    bool resultWithCache = CheckKernel(pindexPrev, nBits, nTime, prevout, cache, stakeCache);
-    bool resultWithoutCache = CheckKernel(pindexPrev, nBits, nTime, prevout, cache);
+    bool resultWithCache = CheckKernel(pindexPrev, nBits, nTime, prevout, cache, stakeCache, m_node.chainman->GetConsensus());
+    bool resultWithoutCache = CheckKernel(pindexPrev, nBits, nTime, prevout, cache, m_node.chainman->GetConsensus());
     BOOST_CHECK_EQUAL(resultWithCache, resultWithoutCache);
 }
 
@@ -185,7 +185,7 @@ BOOST_FIXTURE_TEST_CASE(cachekernel_uses_block_time_when_coin_ntime_zero, RegTes
     cache.Flush();
 
     std::map<COutPoint, CStakeCache> stakeCache;
-    CacheKernel(stakeCache, prevout, pindexPrev, cache);
+    CacheKernel(stakeCache, prevout, pindexPrev, cache, m_node.chainman->GetConsensus());
     BOOST_CHECK_EQUAL(stakeCache.size(), 1);
 
     // When coin.nTime is 0, CacheKernel should fall back to blockFrom->nTime.
@@ -325,7 +325,7 @@ BOOST_FIXTURE_TEST_CASE(stakecache_reorg_fallback_and_refresh, RegTestingSetup)
 
     // Populate stakeCache on chain A.
     std::map<COutPoint, CStakeCache> stakeCache;
-    CacheKernel(stakeCache, prevout, pindexPrevA, cacheA);
+    CacheKernel(stakeCache, prevout, pindexPrevA, cacheA, m_node.chainman->GetConsensus());
     BOOST_REQUIRE_EQUAL(stakeCache.size(), 1U);
     BOOST_CHECK_EQUAL(stakeCache.at(prevout).blockFromHeight, 1);
     BOOST_CHECK_EQUAL(stakeCache.at(prevout).blockFromHash, vHashA[1]);
@@ -346,22 +346,22 @@ BOOST_FIXTURE_TEST_CASE(stakecache_reorg_fallback_and_refresh, RegTestingSetup)
     BOOST_REQUIRE_NE(targetTime, 0U);
 
     // (a) Stale cached hash on chain B must fall back to the live UTXO check and return true.
-    BOOST_CHECK(CheckKernel(pindexPrevB, nBits, targetTime, prevout, cacheB, stakeCache));
+    BOOST_CHECK(CheckKernel(pindexPrevB, nBits, targetTime, prevout, cacheB, stakeCache, m_node.chainman->GetConsensus()));
 
     // (a2) Stale height above current tip (GetAncestor returns nullptr) must also fall back safely.
     std::map<COutPoint, CStakeCache> highCache;
     highCache.emplace(prevout, CStakeCache(/*blockFromHeight_=*/999, vHashA[1], static_cast<uint32_t>(vBlocksA[1].nTime), 100 * COIN));
-    BOOST_CHECK(CheckKernel(pindexPrevB, nBits, targetTime, prevout, cacheB, highCache));
+    BOOST_CHECK(CheckKernel(pindexPrevB, nBits, targetTime, prevout, cacheB, highCache, m_node.chainman->GetConsensus()));
 
     // (b) CacheKernel() on chain B must refresh the stale entry to height 2 / vHashB[2] / vBlocksB[2].nTime.
-    CacheKernel(stakeCache, prevout, pindexPrevB, cacheB);
+    CacheKernel(stakeCache, prevout, pindexPrevB, cacheB, m_node.chainman->GetConsensus());
     BOOST_REQUIRE_EQUAL(stakeCache.size(), 1U);
     BOOST_CHECK_EQUAL(stakeCache.at(prevout).blockFromHeight, 2);
     BOOST_CHECK_EQUAL(stakeCache.at(prevout).blockFromHash, vHashB[2]);
     BOOST_CHECK_EQUAL(stakeCache.at(prevout).blockFromTime, static_cast<uint32_t>(vBlocksB[2].nTime));
 
     // (b2) On a further reorg where the coin is missing from the UTXO set, CacheKernel() must erase the stale entry.
-    CacheKernel(stakeCache, prevout, pindexPrevC, cacheEmpty);
+    CacheKernel(stakeCache, prevout, pindexPrevC, cacheEmpty, m_node.chainman->GetConsensus());
     BOOST_CHECK(stakeCache.empty());
 }
 

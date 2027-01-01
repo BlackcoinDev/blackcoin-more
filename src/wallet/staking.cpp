@@ -345,7 +345,7 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
     if (gArgs.GetBoolArg("-stakecache", node::DEFAULT_STAKE_CACHE)) {
         for (const auto& pcoin : setCoins) {
             COutPoint prevoutStake = COutPoint(pcoin.first->GetHash(), pcoin.second);
-            CacheKernel(wallet.stakeCache, prevoutStake, pindexPrev, wallet.chain().getCoinsTip());
+            CacheKernel(wallet.stakeCache, prevoutStake, pindexPrev, wallet.chain().getCoinsTip(), wallet.chain().chainman().GetConsensus());
         }
     } // blackcoin: stakecache
 
@@ -371,7 +371,7 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
             // Search nSearchInterval seconds back up to nMaxStakeSearchInterval
             COutPoint prevoutStake = COutPoint(pcoin.first->GetHash(), pcoin.second);
             if (CheckKernel(pindexPrev, nBits, txNew.nTime - n, prevoutStake,
-                            wallet.chain().getCoinsTip(), wallet.stakeCache))
+                            wallet.chain().getCoinsTip(), wallet.stakeCache, wallet.chain().chainman().GetConsensus()))
             {
                 // Found a kernel
                 LogDebug(BCLog::COINSTAKE, "[%s] CreateCoinStake: kernel found\n", wallet.GetName());

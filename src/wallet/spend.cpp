@@ -22,6 +22,7 @@
 #include <util/overflow.h>
 #include <util/time.h>
 #include <util/trace.h>
+#include <validation.h>
 #include <wallet/coincontrol.h>
 #include <wallet/fees.h>
 #include <wallet/receive.h>
@@ -636,7 +637,7 @@ FilteredOutputGroups GroupOutputs(const CWallet& wallet,
 
                 // Create a new group per output and add it to the all groups vector
                 OutputGroup group(coin_sel_params);
-                group.Insert(std::make_shared<COutput>(output), ancestors, descendants);
+                group.Insert(std::make_shared<COutput>(output), ancestors, descendants, wallet.chain().chainman().GetConsensus());
 
                 // Each filter maps to a different set of groups
                 bool accepted = false;
@@ -681,7 +682,7 @@ FilteredOutputGroups GroupOutputs(const CWallet& wallet,
             group = &groups.back();
         }
 
-        group->Insert(output, ancestors, descendants);
+        group->Insert(output, ancestors, descendants, wallet.chain().chainman().GetConsensus());
     };
 
     ScriptPubKeyToOutgroup spk_to_groups_map;
@@ -1221,8 +1222,9 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     if (!change_output_fee || !change_spend_fee_checked) {
         return util::Error{_("Transaction fee out of range")};
     }
-    coin_selection_params.m_change_fee = std::max(GetMinFee(coin_selection_params.change_output_size, current_time), *change_output_fee);
-    const CAmount change_spend_cost = std::max(GetMinFee(coin_selection_params.change_spend_size, current_time), *change_spend_fee_checked);
+    const Consensus::Params& consensus = wallet.chain().chainman().GetConsensus();
+    coin_selection_params.m_change_fee = std::max(GetMinFee(coin_selection_params.change_output_size, current_time, consensus), *change_output_fee);
+    const CAmount change_spend_cost = std::max(GetMinFee(coin_selection_params.change_spend_size, current_time, consensus), *change_spend_fee_checked);
     if (change_spend_cost > MAX_MONEY - coin_selection_params.m_change_fee) {
         return util::Error{_("Transaction fee out of range")};
     }
@@ -1245,7 +1247,7 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     if (!not_input_fee_checked) {
         return util::Error{_("Transaction fee out of range")};
     }
-    const CAmount not_input_fees = std::max(coin_selection_params.m_subtract_fee_outputs ? 0 : GetMinFee(coin_selection_params.tx_noinputs_size, current_time), *not_input_fee_checked);
+    const CAmount not_input_fees = std::max(coin_selection_params.m_subtract_fee_outputs ? 0 : GetMinFee(coin_selection_params.tx_noinputs_size, current_time, consensus), *not_input_fee_checked);
     if (not_input_fees > MAX_MONEY - recipients_sum) {
         return util::Error{_("Transaction amount out of range")};
     }
@@ -1377,7 +1379,7 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     if (!fee_from_rate) {
         return util::Error{_("Transaction fee out of range")};
     }
-    const CAmount base_fee_needed = std::max(*fee_from_rate, GetMinFee(nBytes, current_time));
+    const CAmount base_fee_needed = std::max(*fee_from_rate, GetMinFee(nBytes, current_time, consensus));
     const CAmount total_bump_fees = result.GetTotalBumpFees();
     if (!MoneyRange(total_bump_fees) || total_bump_fees > MAX_MONEY - base_fee_needed) {
         return util::Error{_("Transaction fee out of range")};

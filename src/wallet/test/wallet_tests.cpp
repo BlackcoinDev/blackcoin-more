@@ -1271,7 +1271,7 @@ BOOST_FIXTURE_TEST_CASE(checkkernel_mtp_guard_and_pos_template, TestChain100Setu
         for (int64_t t = start_stale; t <= tip_mtp && stale_prevout.IsNull(); t += (mask + 1)) {
             for (size_t i = 0; i < 80; ++i) {
                 const COutPoint op(m_coinbase_txns[i]->GetHash(), 0);
-                if (CheckKernel(tip, pos_nbits, t, op, coins_tip)) {
+                if (CheckKernel(tip, pos_nbits, t, op, coins_tip, m_node.chainman->GetConsensus())) {
                     stale_prevout = op;
                     stale_time = t;
                     break;
@@ -1292,7 +1292,7 @@ BOOST_FIXTURE_TEST_CASE(checkkernel_mtp_guard_and_pos_template, TestChain100Setu
         for (int64_t t = start_valid; t < start_valid + 2000 * (mask + 1) && valid_prevout.IsNull(); t += (mask + 1)) {
             for (size_t i = 0; i < 80; ++i) {
                 const COutPoint op(m_coinbase_txns[i]->GetHash(), 0);
-                if (CheckKernel(tip, pos_nbits, t, op, coins_tip)) {
+                if (CheckKernel(tip, pos_nbits, t, op, coins_tip, m_node.chainman->GetConsensus())) {
                     valid_prevout = op;
                     valid_time = t;
                     break;

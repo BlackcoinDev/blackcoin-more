@@ -344,7 +344,7 @@ RPCHelpMan checkkernel()
     }
 
     for (const COutPoint& cInput : parsed_inputs) {
-        if (CheckKernel(pindexPrev, nBits, nTime, cInput, active_chainstate.CoinsTip()))
+        if (CheckKernel(pindexPrev, nBits, nTime, cInput, active_chainstate.CoinsTip(), chainman.GetConsensus()))
         {
             kernel = cInput;
             break;

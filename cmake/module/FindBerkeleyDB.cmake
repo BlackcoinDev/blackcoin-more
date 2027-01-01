@@ -35,8 +35,8 @@ if(CMAKE_HOST_APPLE)
     # "keg-only", which means they are not symlinked into the default prefix.
     # To find such a package, the find_path() and find_library() commands
     # need additional path hints that are computed by Homebrew itself.
-    # Prefer berkeley-db@62 for Blackcoin More before checking other kegs.
-    foreach(_bdb_formula IN ITEMS berkeley-db@62 berkeley-db@4)
+    # Prefer berkeley-db@62 (main), with 18.1, 5.3, and 4.8 as optional fallbacks.
+    foreach(_bdb_formula IN ITEMS berkeley-db@62 berkeley-db berkeley-db@5 berkeley-db@4)
       execute_process(
         COMMAND ${HOMEBREW_EXECUTABLE} --prefix ${_bdb_formula}
         OUTPUT_VARIABLE _BerkeleyDB_homebrew_prefix
@@ -55,7 +55,7 @@ endif()
 find_path(BerkeleyDB_INCLUDE_DIR
   NAMES db_cxx.h
   HINTS ${_BerkeleyDB_homebrew_prefix}/include
-  PATH_SUFFIXES 6.2 62 db6.2 db62 libdb6.2 libdb62 6 db6 4.8 48 db4.8 4 db4 5.3 db5.3 5 db5
+  PATH_SUFFIXES 6.2 62 db6.2 db62 libdb6.2 libdb62 6 db6 18.1 18 db18.1 db18 5.3 53 db5.3 db53 5 db5 4.8 48 db4.8 db48 4 db4
 )
 mark_as_advanced(BerkeleyDB_INCLUDE_DIR)
 unset(_BerkeleyDB_homebrew_prefix)
@@ -72,7 +72,7 @@ if(NOT BerkeleyDB_LIBRARY)
   get_filename_component(_BerkeleyDB_lib_hint "${BerkeleyDB_INCLUDE_DIR}" DIRECTORY)
 
   find_library(BerkeleyDB_LIBRARY_RELEASE
-    NAMES db_cxx-6.2 db6_cxx db62 libdb62 db_cxx-4.8 db4_cxx db48 db_cxx-5.3 db_cxx-5 db_cxx libdb48
+    NAMES db_cxx-6.2 db6_cxx db62 libdb62 db_cxx-18.1 db_cxx-18 db18_cxx db_cxx-5.3 db_cxx-5 db5_cxx db_cxx-4.8 db4_cxx db48 libdb48 db_cxx
     NAMES_PER_DIR
     HINTS ${_BerkeleyDB_lib_hint}
     PATH_SUFFIXES lib
@@ -80,7 +80,7 @@ if(NOT BerkeleyDB_LIBRARY)
   mark_as_advanced(BerkeleyDB_LIBRARY_RELEASE)
 
   find_library(BerkeleyDB_LIBRARY_DEBUG
-    NAMES db_cxx-6.2 db6_cxx db62 libdb62 db_cxx-4.8 db4_cxx db48 db_cxx-5.3 db_cxx-5 db_cxx libdb48
+    NAMES db_cxx-6.2 db6_cxx db62 libdb62 db_cxx-18.1 db_cxx-18 db18_cxx db_cxx-5.3 db_cxx-5 db5_cxx db_cxx-4.8 db4_cxx db48 libdb48 db_cxx
     NAMES_PER_DIR
     HINTS ${_BerkeleyDB_lib_hint}
     PATH_SUFFIXES debug/lib

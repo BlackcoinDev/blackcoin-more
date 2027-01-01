@@ -1,10 +1,11 @@
 # BIP-360 (Pay-to-Merkle-Root / P2MR) & Impact on Blackcoin
 
-**Last Updated:** 2026-12-20
+**Last Updated:** 2027-01-01
 **Upstream Specs:**
 
 - [BIP-360 — Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) (`v0.13.0`, Draft, assigned 2024-12-18; latest merged PR #2413 on 2026-12-18)
 - [BIP-363 — SHRINCS: A Compact Hash-Based Signature Scheme](https://github.com/SHRINCS/shrincs-bip/blob/main/SHRINCS.md) (`v0.2.0`, Draft, assigned 2026-12-15; `bitcoin/bips` PR #2407 still open/unmerged; latest commit 2026-12-18)
+- [Waystone Updates — Delving Bitcoin #4108](https://delvingbitcoin.org/t/waystone-updates/4108) (2026-12-30; draft BIPs hosted under `BitcoinWaystone/bips`: Waystone P2MR variant, Wayscript, and `secp521r1` / P-521 Schnorr)
   **Target Codebase:** `blackcoin-more` (`v28.4.2` / `v26.2.2`, released 2026-12-20)
 
 ---
@@ -142,6 +143,20 @@ Phase 2: PQ Signature Soft Fork (e.g., BIP-363 SHRINCS)
   - **Stateless fallback (`SLH-DSA`):** `5,777 B` signature (`2^40` signing budget, `467 – 2,792` SHA-256 compressions) — lets a user safely recover funds from a seed backup without needing the stateful counter!
 - **Key trade-off:** Stateful keys must **never** reuse a state index (e.g., from an old VM snapshot or restored wallet backup) — otherwise the stateful path weakens and you must fall back to the larger stateless signature.
 
+### 3.1 Waystone Updates (2026-12-30) — Convergence with Hashstone
+
+On 2026-12-30, the Waystone authors (Matt Corallo, Pieter Wuille, Antoine Poinsot, Greg Sanders, and collaborators) published a major revision on [Delving Bitcoin #4108](https://delvingbitcoin.org/t/waystone-updates/4108) alongside three draft BIPs under `BitcoinWaystone/bips`:
+
+- **Waystone (output/address layer):** A P2MR-based output envelope committing spending conditions to a Merkle tree without key-path public-key exposure.
+- **Wayscript (script layer):** Extends Tapscript rules to handle larger keys and signatures, supporting `secp521r1` (P-521), `SHRINCS`, and hybrid combinations.
+- **P-521 (`secp521r1`) Schnorr signatures:** Adapts BIP-340-style Schnorr signatures to the larger NIST P-521 curve for a higher *classical* security margin (still **not** quantum-resistant).
+
+**Key changes from earlier Waystone drafts:**
+
+- **Standalone `secp256k1` restored:** Earlier drafts prohibited standalone `secp256k1` in every script leaf. The revision allows standalone `secp256k1` again as an option (while still recommending stronger/conservative schemes) to ease wallet adoption and broaden consensus.
+- **"Tripwire" and mandatory SHRINCS fallback dropped:** Removed the contentious consensus mechanism intended to disable transitional P-521 paths and the mandatory SHRINCS backup branch, pulling Waystone closely in line with James O'Beirne's **Hashstone** proposal.
+- **Status:** Still strictly in **draft/review** stage with no Bitcoin Core activation schedule or forced migration. Note that this reinforces the guidance below: upstream specs are still evolving, so Blackcoin should wait until they stabilize before scheduling any future PoS v3.3 upgrade.
+
 ---
 
 ## 4. Impact on Blackcoin More (`v28.4.x` / `v26.2.x`)
@@ -230,7 +245,7 @@ This is where Blackcoin differs dramatically from Bitcoin:
 - [x] Encourage good quantum hygiene today:
   - Keep **cold storage** in **unreused P2WPKH (`blk1q…`)** or **P2PKH (`B…`)** addresses (public key stays hidden behind a hash until spent).
   - Avoid reusing addresses after spending; let `v28.4`'s automatic P2PK → P2PKH upgrade sweep legacy P2PK outputs.
-- [ ] Track upstream `bitcoin/bips` PRs for **BIP-360** (descriptor syntax, policy rules, Bitcoin Core implementation PRs) and **BIP-363 (SHRINCS)** / competing PQ signature BIPs.
+- [ ] Track upstream `bitcoin/bips` and `BitcoinWaystone/bips` PRs for **BIP-360 (P2MR)**, **Waystone / Wayscript / P-521** ([Delving Bitcoin #4108](https://delvingbitcoin.org/t/waystone-updates/4108)), and **BIP-363 (SHRINCS)** / competing PQ signature BIPs.
 
 ### Phase 1 — Adopt BIP-360 (After Bitcoin Core Stabilization)
 

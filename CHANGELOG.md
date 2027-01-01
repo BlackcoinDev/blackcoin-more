@@ -1,5 +1,16 @@
 # Changelog
 
+## v29.5.0-pre_20270101 (2027-01-01)
+- **Crypto & RPC:**
+  - Renamed scrypt endian helpers to `scrypt_le32dec()` / `scrypt_le32enc()` (`471dc08410`, cherry-pick of `c5ebe53dcc` from 26.2.2) to avoid collisions with newer macOS SDK `<sys/endian.h>`
+  - Guarded `simulaterawtransaction()` balance-change accumulation with `CheckedAdd()` (`496e5c6d56`), rejecting overflowing raw-transaction output sums instead of signed overflow, and ported `wallet_simulaterawtx.py` to Blackcoin's 10,000 BLK PoW subsidy with an overflow regression case
+- **Overflow hardening:**
+  - Added `SaturatingSub()` to `src/util/overflow.h` with unit coverage and hardened remaining `CAmount` aggregate arithmetic (non-consensus): `optimizeutxoset()` and `sendall()` input/available totals (`src/wallet/rpc/spend.cpp`), `getAvailableBalance()` (`src/wallet/interfaces.cpp`), `PreSelectedInputs::Insert()` (`src/wallet/spend.h`), `listreceivedbyaddress()` tallies (`src/wallet/rpc/transactions.cpp`), `summed_bump_fees` (`src/wallet/spend.cpp`), `COutput::ApplyBumpFee()` and effective values (`src/wallet/coinselection.h`), `SelectionResult` selected/effective/bump totals, waste, change, and target merge (`src/wallet/coinselection.cpp`), `MiniMiner` ancestor fees and bump-fee subtraction (`src/node/mini_miner.{h,cpp}`), and `TxGetCredit()`/`TxGetChange()`/`CachedTxGetAvailableCredit()`/`CachedTxGetCredit()`/`CachedTxGetDebit()`/`GetBalance()`/`GetAddressBalances()` (`src/wallet/receive.cpp`)
+- **Tests & CI:**
+  - Enabled `wallet_simulaterawtx.py` in both descriptor and legacy-wallet modes in `ci/blackcoin/run-tests.sh` (`4b8249c71d`, **32 → 33** SQLite / **41 → 43** BDB functional tests) and updated the corresponding CI counts/comments in `ci/blackcoin/run-tests.sh` and `ci/blackcoin/Dockerfile`
+- **Documentation:**
+  - Updated the PoS v3.2 whitepaper and added Waystone updates to `BIP360_P2MR` (`fbc3876807`, `0f6742ba4c`)
+
 ## v29.5.0-pre_20261230 (2026-12-30)
 - **Wallet & staking:**
   - Handled missing `MiniMiner` bump-fee entries (`dd9d25c9b3`, e.g., when >500 unconfirmed txids hit `GatherClusters()`'s limit, upstream `#29711`) by changing `AvailableCoins()` to return `util::Result<CoinsResult>`, replacing unchecked `.at()` calls in `FetchSelectedInputs()` and `AvailableCoins()` with `find()` returning a descriptive wallet error (propagated through `CreateTransactionInternal()`, `optimizeutxoset`, and `sendall`), and adding a 501-unconfirmed-tx regression test in `test/functional/wallet_create_tx.py`

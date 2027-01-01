@@ -1,5 +1,31 @@
 # Changelog
 
+## v28.4.3 (2027-01-01)
+- **Checkpoints & chain data:**
+  - Added hardened mainnet Taproot activation checkpoint at block `6165000` (`a196405909924e47f8bd0f0dd29da2dbce3975673a3bd2b12965857152874b84`) and updated `defaultAssumeValid`, `nMinimumChainWork`, and `chainTxData` (`2408a236bc`)
+  - Regenerated headers presync `REDOWNLOAD_BUFFER_SIZE` (`10885` → `10880`) in `src/headerssync.cpp` and `contrib/devtools/headerssync-params.py` for the new mainnet minimum chain work (`ef5c577c04`)
+- **Wallet, staking & RPC:**
+  - Restored `avoid_reuse` enforcement across `sendtoaddress`, `sendmany`, `send`, `sendall`, `fundrawtransaction`, and `walletcreatefundedpsbt`, with matching `CRPCConvertParam` entries (`a56a07cb64`)
+  - Hard-disabled staking while `WALLET_FLAG_AVOID_REUSE` is set (`GetStakingDisabledReason()`, `CanWalletStake()`, `GetStakeWeight()`, `CreateCoinStake()`, and `setwalletflag avoid_reuse true` rejected while staking is active), passing `avoid_reuse=false` defensively in staking balance checks (`a34f75963a`)
+  - Restored previously used outputs in `GetBalance()` when `WALLET_FLAG_AVOID_REUSE` is disabled (`865817c730`)
+  - Rejected `walletpassphrase(..., stakingonly=true)` for ineligible wallets and made the Qt staking-only unlock path fail closed by calling `Lock()` on rejection (`f9d95692a9`, `25b562dd4f`)
+  - Returned a descriptive error from `AvailableCoins()` (`util::Result<CoinsResult>`) and replaced unchecked `map_of_bump_fees.at()` lookups with `find()` when bump-fee calculation fails (`b6e7c327eb`)
+  - Guarded `simulaterawtransaction()` balance-change accumulation with `CheckedAdd()` and safe negation, rejecting overflowing output sums with `RPC_INVALID_PARAMETER` (`2a7c82226c`)
+  - Avoided ODR-use of `CTransaction::CURRENT_VERSION` in the `-txversion` help string by wrapping it in `uint32_t{...}` (`659d05bc47`)
+- **Arithmetic, storage & build hardening:**
+  - Renamed scrypt internal helpers to `scrypt_le32dec()` / `scrypt_le32enc()` and removed the FreeBSD-only `#ifdef` guard to avoid `<sys/endian.h>` collisions on newer macOS SDKs (`3f06bdcb08`, from `26.2.2` `c5ebe53dcc`)
+  - Initialized LevelDB `CompactionState::Output::file_size` to `0` (`e9d724dfeb`)
+  - Avoided signed overflow in `MaybeSendFeefilter()` when the filter exceeds `MAX_MONEY / 4` (`aeef6ce444`)
+  - Avoided implicit sign change when masking PoS block timestamps in the miner (`5e4f1bbf09`)
+  - Guarded `GetMinFee(size_t, uint32_t)` in `src/consensus/tx_verify.cpp` against `size_t` → `uint32_t` truncation, returning `MAX_MONEY` above `UINT32_MAX` (`96ef5e99e2`)
+  - Added checked/saturating `CFeeRate` math and prevented unsigned overflow wrap in `CFeeRate` magnitude calculations (`3c1ee5f2e2`, `529542613e`)
+  - Guarded aggregate fee/value and reporting/running `CAmount` totals across `coins`, `mempool`, `mini_miner`, `validation`, `coinstatsindex`, `rpc/blockchain`, and wallet/coinselection/receive/RPC paths, and added `SaturatingSub()` to `src/util/overflow.h` with unit coverage (`b773e28685`, `b2dfb87788`, `79d75c41a7`)
+  - Added `TryCompressAmount()` and `AMOUNT_COMPRESSION_ESCAPE` in `AmountCompression` for local UTXO/undo storage while keeping all legacy encodings byte-identical (`c3cdce8f7b`)
+  - Defaulted `CMutableTransaction::nTime` to `0` and set legacy `v1` timestamps explicitly via `SetLegacyTransactionTime()` across wallet, raw-tx, `joinpsbts()`, and `blackmore-tx` paths (`f5334f8a04`)
+- **Tests:**
+  - Ported `message_sign`, `message_verify`, and `util_ParseMoney` vectors to Blackcoin (`00aa50dc1c`)
+  - Ported `wallet_simulaterawtx.py`, `wallet_sendall.py`, `wallet_create_tx.py`, `wallet_avoidreuse.py`, `wallet_sendmany.py`, `amount_tests`, `bloom_tests`, `coins_tests`, `peerman_tests`, and `coinselector_tests` to Blackcoin fee/dust/serialization rules (`2a7c82226c`, `f783ec4a1c`, `28e1bce2cf`)
+
 ## v28.4.2 (2026-12-20)
 - **Checkpoints & chain data:**
   - Updated hardened Protocol V3.2 checkpoints, `defaultAssumeValid`, `nMinimumChainWork`, and `chainTxData` on mainnet (`6132000`) and testnet (`3056000`), and enforced hardened checkpoints in `AcceptBlockHeader()` so peers on pre-V3.2 forks are disconnected and discouraged immediately during header sync

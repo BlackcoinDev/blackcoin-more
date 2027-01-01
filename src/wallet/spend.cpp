@@ -840,13 +840,17 @@ util::Result<SelectionResult> ChooseSelectionResult(interfaces::Chain& chain, co
         for (auto& coin : coins) {
             if (coin->depth > 0) continue; // Bump fees only exist for unconfirmed inputs
             outpoints.push_back(coin->outpoint);
-            summed_bump_fees += coin->ancestor_bump_fees;
+            const auto next_bump_fees{CheckedAdd(summed_bump_fees, coin->ancestor_bump_fees)};
+            if (!next_bump_fees) {
+                return util::Error{_("Transaction fee out of range")};
+            }
+            summed_bump_fees = *next_bump_fees;
         }
         std::optional<CAmount> combined_bump_fee = chain.calculateCombinedBumpFee(outpoints, coin_selection_params.m_effective_feerate);
         if (!combined_bump_fee.has_value()) {
             return util::Error{_("Failed to calculate bump fees, because unconfirmed UTXOs depend on enormous cluster of unconfirmed transactions.")};
         }
-        CAmount bump_fee_overestimate = summed_bump_fees - combined_bump_fee.value();
+        CAmount bump_fee_overestimate = SaturatingSub(summed_bump_fees, combined_bump_fee.value());
         if (bump_fee_overestimate) {
             result.SetBumpFeeDiscount(bump_fee_overestimate);
         }

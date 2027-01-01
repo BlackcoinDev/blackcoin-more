@@ -13,6 +13,7 @@
 #include <random.h>
 #include <util/check.h>
 #include <util/insert.h>
+#include <util/overflow.h>
 #include <util/result.h>
 
 #include <optional>
@@ -89,7 +90,7 @@ public:
         if (feerate) {
             // base fee without considering potential unconfirmed ancestors
             fee = input_bytes < 0 ? 0 : feerate.value().GetFee(input_bytes);
-            effective_value = txout.nValue - fee.value();
+            effective_value = SaturatingSub(txout.nValue, fee.value());
         }
     }
 
@@ -99,7 +100,7 @@ public:
         // if input_bytes is unknown, then fees should be 0, if input_bytes is known, then the fees should be a positive integer or 0 (input_bytes known and fees = 0 only happens in the tests)
         assert((input_bytes < 0 && fees == 0) || (input_bytes > 0 && fees >= 0));
         fee = fees;
-        effective_value = txout.nValue - fee.value();
+        effective_value = SaturatingSub(txout.nValue, fee.value());
     }
 
     std::string ToString() const;
@@ -114,9 +115,9 @@ public:
         assert(bump_fee >= 0);
         ancestor_bump_fees = bump_fee;
         assert(fee);
-        *fee += bump_fee;
+        *fee = SaturatingAdd(*fee, bump_fee);
         // Note: assert(effective_value - bump_fee == nValue - fee.value());
-        effective_value = txout.nValue - fee.value();
+        effective_value = SaturatingSub(txout.nValue, fee.value());
     }
 
     CAmount GetFee() const

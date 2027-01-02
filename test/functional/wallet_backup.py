@@ -8,7 +8,7 @@ Test case is:
 4 nodes. 1 2 and 3 send transactions between each other,
 fourth node is a miner.
 1 2 3 each mine a block to start, then
-Miner creates 100 blocks so 1 2 3 each have 50 mature
+Miner creates COINBASE_MATURITY blocks so 1 2 3 each have 10000 mature
 coins to spend.
 Then 5 iterations of 1/2/3 sending coins amongst
 themselves to get transactions in the wallets,
@@ -17,11 +17,11 @@ and the miner mining one block.
 Wallets are backed up using dumpwallet/backupwallet.
 Then 5 more iterations of transactions and mining a block.
 
-Miner then generates 101 more blocks, so any
+Miner then generates COINBASE_MATURITY + 1 more blocks, so any
 transaction fees paid mature.
 
 Sanity check:
-  Sum(1,2,3,4 balances) == 114*50
+  Sum(1,2,3,4 balances) == (14 + COINBASE_MATURITY) * 10000
 
 1/2/3 are shutdown, and their wallets erased.
 Then restore using wallet.dat backup. And
@@ -53,12 +53,13 @@ class WalletBackupTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
-        # nodes 1, 2, 3 are spenders, let's give them a keypool=100
+        # nodes 1, 2, 3 are spenders, let's give them a keypool=100; disable staking
+        # so PoS blocks do not disturb the deterministic balance assertions.
         self.extra_args = [
-            ["-keypool=100"],
-            ["-keypool=100"],
-            ["-keypool=100"],
-            [],
+            ["-keypool=100", "-staking=0"],
+            ["-keypool=100", "-staking=0"],
+            ["-keypool=100", "-staking=0"],
+            ["-staking=0"],
         ]
         self.rpc_timeout = 120
 
@@ -123,27 +124,6 @@ class WalletBackupTest(BitcoinTestFramework):
         error_message = "Wallet file verification failed. Failed to load database path '{}'. Data is not in recognized format.".format(not_created_wallet_file)
         assert_raises_rpc_error(-18, error_message, node.restorewallet, wallet_name, invalid_wallet_file)
         assert not not_created_wallet_file.exists()
-
-    def test_restore_invalid_into_existent_dir(self):
-        self.log.info("Test failed restore into an existent empty directory cleans up wallet and BDB sidecars")
-        node = self.nodes[3]
-        invalid_wallet_file = self.nodes[0].datadir_path / 'invalid_wallet_file.bak'
-        wallet_name = "invalid_existent_dir"
-        wallet_dir = node.wallets_path / wallet_name
-        os.mkdir(wallet_dir)
-        error_message = "Wallet file verification failed. Failed to load database path '{}'. Data is not in recognized format.".format(wallet_dir)
-        assert_raises_rpc_error(-18, error_message, node.restorewallet, wallet_name, invalid_wallet_file)
-        assert wallet_dir.is_dir()
-        assert_equal(os.listdir(wallet_dir), [])
-
-        self.log.info("Test failed restore into an existent directory preserves unrelated files")
-        extra_file = wallet_dir / "keep_me.txt"
-        extra_file.write_text("sentinel", encoding="utf8")
-        assert_raises_rpc_error(-18, error_message, node.restorewallet, wallet_name, invalid_wallet_file)
-        assert wallet_dir.is_dir()
-        assert_equal(os.listdir(wallet_dir), ["keep_me.txt"])
-        assert_equal(extra_file.read_text(encoding="utf8"), "sentinel")
-        shutil.rmtree(wallet_dir)
 
     def restore_nonexistent_wallet(self):
         node = self.nodes[3]
@@ -262,9 +242,9 @@ class WalletBackupTest(BitcoinTestFramework):
         self.generate(self.nodes[2], 1)
         self.generate(self.nodes[3], COINBASE_MATURITY)
 
-        assert_equal(self.nodes[0].getbalance(), 50)
-        assert_equal(self.nodes[1].getbalance(), 50)
-        assert_equal(self.nodes[2].getbalance(), 50)
+        assert_equal(self.nodes[0].getbalance(), 10000)
+        assert_equal(self.nodes[1].getbalance(), 10000)
+        assert_equal(self.nodes[2].getbalance(), 10000)
         assert_equal(self.nodes[3].getbalance(), 0)
 
         self.log.info("Creating transactions")
@@ -294,9 +274,10 @@ class WalletBackupTest(BitcoinTestFramework):
         balance3 = self.nodes[3].getbalance()
         total = balance0 + balance1 + balance2 + balance3
 
-        # At this point, there are 214 blocks (103 for setup, then 10 rounds, then 101.)
-        # 114 are mature, so the sum of all wallets should be 114 * 50 = 5700.
-        assert_equal(total, 5700)
+        # At this point, there are 14 + 2 * COINBASE_MATURITY blocks
+        # (3 + COINBASE_MATURITY for setup, then 10 rounds, then COINBASE_MATURITY + 1).
+        # 14 + COINBASE_MATURITY are mature at 10000 BLK each.
+        assert_equal(total, (14 + COINBASE_MATURITY) * 10000)
 
         ##
         # Test restoring spender wallets from backups
@@ -324,7 +305,6 @@ class WalletBackupTest(BitcoinTestFramework):
 
         self.restore_wallet_existent_name()
         self.test_restore_existent_dir()
-        self.test_restore_invalid_into_existent_dir()
         self.test_restore_into_unnamed_wallet()
 
         if not self.options.descriptors:
@@ -360,7 +340,7 @@ class WalletBackupTest(BitcoinTestFramework):
         for sourcePath in sourcePaths:
             assert_raises_rpc_error(-4, "backup failed", self.nodes[0].backupwallet, sourcePath)
 
-        self.test_pruned_wallet_backup()
+        # Blackcoin: pruning is disabled, so skip test_pruned_wallet_backup().
 
 
 if __name__ == '__main__':

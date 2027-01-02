@@ -310,6 +310,16 @@ void BaseIndex::BlockConnected(ChainstateRole role, const std::shared_ptr<const 
             return;
         }
     } else {
+        if (!pindex->pprev) {
+            // Blackcoin: never call Rewind(..., nullptr) when genesis is already indexed
+            // (e.g. BaseIndex::Init() locator fallback to height 0 after blocks/chainstate reset).
+            if (best_block_index != pindex) {
+                LogPrintf("%s: WARNING: Ignoring genesis block %s while index tip is %s\n",
+                          __func__, pindex->GetBlockHash().ToString(),
+                          best_block_index->GetBlockHash().ToString());
+            }
+            return;
+        }
         // Ensure block connects to an ancestor of the current best block. This should be the case
         // most of the time, but may not be immediately after the sync thread catches up and sets
         // m_synced. Consider the case where there is a reorg and the blocks on the stale branch are

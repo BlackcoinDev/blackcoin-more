@@ -45,7 +45,7 @@ if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
   SSE2_OPT="-DENABLE_SSE2=ON"
 fi
 
-# 40 verified Blackcoin core C++ unit-test suites (42 with UNIT_SUITES_BDB).
+# 41 verified Blackcoin core C++ unit-test suites (43 with UNIT_SUITES_BDB).
 UNIT_SUITES=(
   amount_tests
   minfee_tests
@@ -70,6 +70,7 @@ UNIT_SUITES=(
   walletload_tests
   txdownload_tests
   txpackage_tests
+  txrequest_tests
   bip324_tests
   coins_tests
   blockencodings_tests
@@ -93,7 +94,7 @@ UNIT_SUITES_BDB=(
   walletdb_tests
 )
 
-# 33 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
+# 36 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
 FUNCTIONAL_TESTS_SQLITE=(
   "feature_block.py"
   "feature_coinstatsindex.py"
@@ -106,6 +107,7 @@ FUNCTIONAL_TESTS_SQLITE=(
   "mining_basic.py"
   "p2p_addr_relay.py"
   "p2p_feefilter.py"
+  "p2p_package_reconsiderable.py"
   "p2p_invalid_block.py --v1transport"
   "p2p_invalid_block.py --v2transport"
   "rpc_blockchain.py --v1transport"
@@ -115,6 +117,8 @@ FUNCTIONAL_TESTS_SQLITE=(
   "rpc_signrawtransactionwithkey.py"
   "tool_utxo_to_sqlite.py"
   "wallet_avoidreuse.py --descriptors"
+  "wallet_backup.py --descriptors"
+  "wallet_restore_cleanup.py"
   "wallet_create_tx.py --descriptors"
   "wallet_descriptor.py --descriptors"
   "wallet_listreceivedby.py --descriptors"
@@ -130,12 +134,13 @@ FUNCTIONAL_TESTS_SQLITE=(
   "p2p_seednode.py"
 )
 
-# 10 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (43 total with WITH_BDB=ON).
+# 11 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (47 total with WITH_BDB=ON).
 FUNCTIONAL_TESTS_BDB=(
   "feature_segwit.py --legacy-wallet"
   "rpc_psbt.py --legacy-wallet"
   "rpc_rawtransaction.py --legacy-wallet"
   "wallet_avoidreuse.py --legacy-wallet"
+  "wallet_backup.py --legacy-wallet"
   "wallet_create_tx.py --legacy-wallet"
   "wallet_migration.py"
   "wallet_sendall.py --legacy-wallet"

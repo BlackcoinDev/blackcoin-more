@@ -209,4 +209,50 @@ BOOST_AUTO_TEST_CASE(blockmanager_flush_block_file)
     BOOST_CHECK_EQUAL(read_block.nVersion, 2);
 }
 
+BOOST_AUTO_TEST_CASE(blockmanager_add_unlinked_dedup)
+{
+    const auto params{CreateChainParams(ArgsManager{}, ChainType::REGTEST)};
+    KernelNotifications notifications{Assert(m_node.shutdown_request), m_node.exit_status, *Assert(m_node.warnings)};
+    const BlockManager::Options blockman_opts{
+        .chainparams = *params,
+        .blocks_dir = m_args.GetBlocksDirPath(),
+        .notifications = notifications,
+        .block_tree_db_params = DBParams{
+            .path = m_args.GetDataDirNet() / "blocks" / "index",
+            .cache_bytes = 0,
+        },
+    };
+    BlockManager blockman{*Assert(m_node.shutdown_signal), blockman_opts};
+
+    CBlockIndex parent;
+    CBlockIndex child1;
+    CBlockIndex child2;
+
+    LOCK(::cs_main);
+    child1.pprev = &parent;
+    child1.nStatus = BLOCK_HAVE_DATA;
+    child2.pprev = &parent;
+    child2.nStatus = BLOCK_HAVE_DATA;
+    blockman.AddUnlinkedBlock(&child1);
+    blockman.AddUnlinkedBlock(&child1);
+    BOOST_CHECK_EQUAL(blockman.m_blocks_unlinked.size(), 1U);
+
+    blockman.AddUnlinkedBlock(&child2);
+    blockman.AddUnlinkedBlock(&child2);
+    BOOST_CHECK_EQUAL(blockman.m_blocks_unlinked.size(), 2U);
+
+    auto range = blockman.m_blocks_unlinked.equal_range(&parent);
+    bool seen1{false}, seen2{false};
+    for (auto it = range.first; it != range.second; ++it) {
+        if (it->second == &child1) {
+            BOOST_CHECK(!seen1);
+            seen1 = true;
+        } else if (it->second == &child2) {
+            BOOST_CHECK(!seen2);
+            seen2 = true;
+        }
+    }
+    BOOST_CHECK(seen1 && seen2);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

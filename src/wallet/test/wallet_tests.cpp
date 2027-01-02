@@ -1655,5 +1655,52 @@ BOOST_FIXTURE_TEST_CASE(commit_transaction_broadcast_result, ListCoinsTestingSet
     BOOST_CHECK(wallet->AbandonTransaction(tx_conflict->GetHash()));
 }
 
+BOOST_FIXTURE_TEST_CASE(remove_txs_preserves_conflicting_spends, TestChain100Setup)
+{
+    m_args.ForceSetArg("-unsafesqlitesync", "1");
+    WalletContext context;
+    context.args = &m_args;
+    context.chain = m_node.chain.get();
+    auto wallet = TestLoadWallet(context);
+    CKey key = GenerateRandomKey();
+    AddKey(*wallet, key);
+
+    m_coinbase_txns.push_back(CreateAndProcessBlock({}, GetScriptForRawPubKey(coinbaseKey.GetPubKey())).vtx[0]);
+    auto funding_tx = TestSimpleSpend(*m_coinbase_txns[0], 0, coinbaseKey, GetScriptForRawPubKey(key.GetPubKey()));
+    CreateAndProcessBlock({funding_tx}, GetScriptForRawPubKey(coinbaseKey.GetPubKey()));
+    m_node.validation_signals->SyncWithValidationInterfaceQueue();
+
+    const CTransaction funding_ct{funding_tx};
+    const COutPoint coin_outpoint{funding_ct.GetHash(), 0};
+    const CTransactionRef tx1 = MakeTransactionRef(TestSimpleSpend(funding_ct, 0, key, GetScriptForRawPubKey(GenerateRandomKey().GetPubKey())));
+    const CTransactionRef tx2 = MakeTransactionRef(TestSimpleSpend(funding_ct, 0, key, GetScriptForRawPubKey(GenerateRandomKey().GetPubKey())));
+    BOOST_REQUIRE(tx1->GetHash() != tx2->GetHash());
+
+    // Commit tx1 without broadcasting, then commit conflicting tx2 into the mempool.
+    wallet->SetBroadcastTransactions(false);
+    BOOST_REQUIRE(wallet->CommitTransaction(tx1, {}, {}));
+    wallet->SetBroadcastTransactions(true);
+    BOOST_REQUIRE(wallet->CommitTransaction(tx2, {}, {}));
+
+    {
+        LOCK(wallet->cs_wallet);
+        BOOST_CHECK(wallet->IsSpent(coin_outpoint));
+
+        // Removing tx1 must only erase tx1's mapTxSpends entry, leaving tx2's spend intact.
+        std::vector<uint256> to_remove{tx1->GetHash()};
+        BOOST_REQUIRE(wallet->RemoveTxs(to_remove));
+        BOOST_CHECK_EQUAL(wallet->mapWallet.count(tx1->GetHash()), 0U);
+        BOOST_CHECK_EQUAL(wallet->mapWallet.count(tx2->GetHash()), 1U);
+        BOOST_CHECK(wallet->IsSpent(coin_outpoint));
+
+        // Removing the remaining spend tx2 releases the outpoint.
+        to_remove = {tx2->GetHash()};
+        BOOST_REQUIRE(wallet->RemoveTxs(to_remove));
+        BOOST_CHECK(!wallet->IsSpent(coin_outpoint));
+    }
+
+    TestUnloadWallet(std::move(wallet));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 } // namespace wallet

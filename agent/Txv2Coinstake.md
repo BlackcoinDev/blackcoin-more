@@ -1,12 +1,12 @@
 # v2 Coinstake — TxID Collision Analysis
 
-**Last Updated:** 2026-12-20
-**Reference implementation:** `blackcoin-more` `v28.4.2`
-**Status:** COMPLETED. (The collision is fixed natively via Option E: embedding the masked timestamp in the OP_RETURN carrier.)
+**Last Updated:** 2027-01-02 (v29.5.0 audit)
+**Reference implementation:** `blackcoin-more` `v29.5.0` (`v29.x-dev` `741fda8c95`; line numbers updated from the original v28.4.2 audit)
+**Status:** COMPLETED in `v28.4.x`/`v29.x` via Option E (embedding the masked timestamp in the OP_RETURN carrier). Residual caveat: a retry from the same UTXO within the same 16-second window (e.g. after a tip change/reorg) can still reuse the same masked timestamp and therefore the same txid; the carrier prevents collisions across different windows, not same-window retries.
 
 ## The Root Cause
 
-Blackcoin v2 transactions drop `nTime` from serialization (`src/primitives/transaction.h:234-237, 279-280`, using signed `int32_t` comparison for `26.2` compatibility):
+Blackcoin v2 transactions drop `nTime` from serialization (`src/primitives/transaction.h:233-238, 278-281`, using signed `int32_t` comparison for `26.2` compatibility):
 
 ```cpp
 // transaction.h
@@ -19,7 +19,7 @@ else
 The same check exists across **all** sighash paths:
 
 - **Legacy sighash** (`src/script/interpreter.cpp:1334-1337`): `CTransactionSignatureSerializer` only serializes `nTime` if `static_cast<int32_t>(txTo.version) < 2`
-- **BIP143 (SegWit v0)** (`src/script/interpreter.cpp:1611-1615`): same — only includes `nTime` if `static_cast<int32_t>(txTo.version) < 2`
+- **BIP143 (SegWit v0)** (`src/script/interpreter.cpp:1652-1658`): same — only includes `nTime` if `static_cast<int32_t>(txTo.version) < 2`
 - **BIP341 (Taproot / SegWit v1)** (`src/script/interpreter.cpp:1490-1577`): does not serialize `nTime` at all
 
 Since `nTime` is excluded from the sighash, the message being signed is identical every time → RFC6979 deterministic signatures produce the **same signature** → `scriptSig` is the same → the serialized non-witness bytes are identical → **same txid**. _(For SegWit P2WPKH/P2TR inputs, signatures live in the witness stack and are excluded from the txid altogether, so even a varying signature would not change the txid without Option E.)_
@@ -59,7 +59,7 @@ Previous versions of this doc incorrectly claimed legacy (P2PKH) coinstakes avoi
 1. For v2, **both** legacy and BIP143 sighash exclude `nTime`
 2. Same transaction bytes → same sighash → RFC6979 → same signature → same `scriptSig` → same txid
 3. Wallet type (legacy BDB vs descriptor SQLite) is irrelevant
-4. `SignTransaction()` zeroing `nTime` at `src/script/sign.cpp:823-824` is redundant for the **v2 sighash** (the legacy `CTransactionSignatureSerializer` also skips it at `interpreter.cpp:1334`), though it still clears `mtx.nTime` in memory — which is why `CreateCoinStake()` saves and restores `txNew.nTime` around `wallet.SignTransaction()` (`src/wallet/staking.cpp:576, 583`).
+4. `SignTransaction()` zeroing `nTime` at `src/script/sign.cpp:823-824` is redundant for the **v2 sighash** (the legacy `CTransactionSignatureSerializer` also skips it at `interpreter.cpp:1334`), though it still clears `mtx.nTime` in memory — which is why `CreateCoinStake()` saves and restores `txNew.nTime` around `wallet.SignTransaction()` (`src/wallet/staking.cpp:583, 590`).
 
 ## When This Actually Happens
 
@@ -74,7 +74,7 @@ Previous versions of this doc incorrectly claimed legacy (P2PKH) coinstakes avoi
 
 Qtum has the same deterministic-txid issue — no `nTime` field in transactions, v2 default. But Qtum's consensus **doesn't rely on txid uniqueness** for staking.
 
-Qtum's block header includes `prevoutStake` (`COutPoint`), which identifies which UTXO is being staked. Combined with `block.nTime`, each stake has a unique `(prevoutStake, nTime)` pair at the block header level. Qtum's `setStakeSeen` (`validation.cpp:136, 6305`) is a `std::set<std::pair<COutPoint, unsigned int>>` that rejects duplicate `(prevoutStake, block.nTime)` before accepting a header.
+Qtum's block header includes `prevoutStake` (`COutPoint`), which identifies which UTXO is being staked. Combined with `block.nTime`, each stake has a unique `(prevoutStake, nTime)` pair at the block header level. Qtum's `setStakeSeen` (`validation.cpp:127`; header check remains around `:6192`) is a `std::set<std::pair<COutPoint, unsigned int>>` that rejects duplicate `(prevoutStake, block.nTime)` before accepting a header.
 
 |                                       | Blackcoin (before Option E) | Blackcoin (with Option E)                             | Qtum                                    |
 | ------------------------------------- | --------------------------- | ----------------------------------------------------- | --------------------------------------- |
@@ -118,7 +118,7 @@ Embed the block timestamp (the masked 16-second boundary) as a **3rd push** in `
 vout[1]: OP_RETURN <33-byte-pubkey> <4-byte-timestamp>
 ```
 
-`CheckBlockSignature()` (`src/validation.cpp:3668-3702`) reads exactly **2** `GetOp` calls — `OP_RETURN` + `pubkey`. The 3rd push is **ignored by the verifier** but **included in the serialized transaction** and therefore in both the sighash and the txid.
+`CheckBlockSignature()` (`src/validation.cpp:3705-3743`) reads exactly **2** `GetOp` calls — `OP_RETURN` + `pubkey`. The 3rd push is **ignored by the verifier** but **included in the serialized transaction** and therefore in both the sighash and the txid.
 
 Each retry after an orphan lands in a different 16-second window → different timestamp → different `vout[1]` → **different sighash/signature and different txid** (the kernel input's `SIGHASH_ALL` signature now cryptographically commits to the staking window timestamp).
 
@@ -130,7 +130,7 @@ Each retry after an orphan lands in a different 16-second window → different t
 
 ### Regtest Verification (June 25, 2026)
 
-_(Historical test run prior to the later P2PK → P2PKH reward auto-upgrade in `src/wallet/staking.cpp:417-420`.)_
+_(Historical test run prior to the later P2PK → P2PKH reward auto-upgrade in `src/wallet/staking.cpp:410-415`.)_
 
 Single example (legacy BDB wallet, height 664):
 
@@ -168,7 +168,7 @@ All demonstrate: timestamp varies per 16-second window, changing vout[1] bytes �
 
 **Cons:**
 
-- 5 bytes per coinstake for the timestamp push (1-byte push opcode + 4-byte LE timestamp); the `OP_RETURN` output itself is provably unspendable (`IsUnspendable() == true`) and is **never added to the UTXO set** (zero UTXO bloat, only ~43 bytes of serialized block data on disk)
+- 5 bytes per coinstake for the timestamp push (1-byte push opcode + 4-byte LE timestamp); the `OP_RETURN` output itself is provably unspendable (`IsUnspendable() == true`) and is **never added to the UTXO set** (zero UTXO bloat, about 49 bytes of serialized output data on disk (8-byte value + 1-byte script length + 40-byte script for a 33-byte compressed pubkey; larger for an uncompressed 65-byte SignKey))
 
 **Comparison with Option A (`setStakeSeen`)**: Option A prevents _acceptance_ of duplicates at runtime but not the collision itself. Option E prevents the collision at the **txid level**. Both can coexist; Option E is cleaner.
 
@@ -176,11 +176,16 @@ All demonstrate: timestamp varies per 16-second window, changing vout[1] bytes �
 
 ## Key Files
 
-- `src/primitives/transaction.h:234-237, 279-280` — `nTime` stripped for `static_cast<int32_t>(version) >= 2`
+- `src/primitives/transaction.h:233-238, 278-281` — `nTime` stripped for `static_cast<int32_t>(version) >= 2`
 - `src/script/interpreter.cpp:1334-1337` — legacy sighash strips `nTime` for v2+
 - `src/script/interpreter.cpp:1490-1577` — BIP341 Taproot/Tapscript sighash (never serializes `nTime`)
-- `src/script/interpreter.cpp:1611-1615` — BIP143 sighash strips `nTime` for v2+
-- `src/script/sign.cpp:823-824` — `SignTransaction()` zeroes `nTime` in memory (redundant for v2 sighash; restored by `CreateCoinStake()` at `src/wallet/staking.cpp:576, 583`)
-- `src/wallet/staking.cpp:414-439` — `OP_RETURN` carrier + 4-byte LE timestamp in `CreateCoinStake()`
-- `src/validation.cpp:3668-3702` — `CheckBlockSignature()` `OP_RETURN` path
+- `src/script/interpreter.cpp:1652-1658` — BIP143 sighash strips `nTime` for v2+
+- `src/script/sign.cpp:823-824` — `SignTransaction()` zeroes `nTime` in memory (redundant for v2 sighash; restored by `CreateCoinStake()` at `src/wallet/staking.cpp:583, 590`)
+- `src/wallet/staking.cpp:408-439` (carrier construction; `nTime` assignment `:426-434`) — `OP_RETURN` carrier + 4-byte LE timestamp in `CreateCoinStake()`
+- `src/validation.cpp:3705-3743` — `CheckBlockSignature()` `OP_RETURN` path
 - `agent/P2PKMigration.md` — combining-final description and on-chain audit
+
+
+## Test / evidence gap (v29.5.0 audit)
+
+- No dedicated unit or functional test was found for the third-push carrier timestamp/txid variation; add regression coverage for per-window txid variation and the same-window retry caveat.

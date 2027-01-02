@@ -1,5 +1,8 @@
 # Test Plan — Verifying `validations.md` Findings (`v28.4.2` vs `v26.2.x`)
 
+
+> **v29.5.0 audit note (2027-01-02):** This document is a **historical pre-fix / v28.4.2 vs v26.2.1 test record**. Re-verified against `v29.x-dev` `741fda8c95`: mainnet Taproot is now **active at height `6,165,000`** (`src/kernel/chainparams.cpp:197`; `defaultAssumeValid` `:133`), so Test 3A/3D's pre-activation window is closed and its remediation is complete. Current source line anchors differ from the v28.4.2 numbers below: `FutureDrift`/`CheckBlockHeader` in `src/validation.cpp:156-168`, `4117-4120` (contextual), `3986-4003` (`HasValidProofOfWork`); `GetBlockScriptFlags` `:2144-2203`; `VerifyWitnessProgram` Taproot branch `src/script/interpreter.cpp:1959-2008`; canonical compact-block check `src/blockencodings.cpp:237-239` invoked from `ProcessBlock()` (`src/net_processing.cpp:1780`); `IsStandard` witness rejection `src/policy/policy.cpp:99-103`; `PickBlock`/miner `src/node/miner.cpp:197-210,380`; `PreChecks` fee path `src/validation.cpp:842`; `ReadBlockFromDisk` was renamed `ReadBlock` (`src/node/blockstorage.h:382`, `src/node/blockstorage.cpp:813`). `SCRIPT_VERIFY_DERKEY` is fully absent from current source. `PartiallyDownloadedBlock::FillBlock()` now takes `bool segwit_active` (`src/blockencodings.h:156`) and its fuzz guard field is `m_check_block_mutated_mock` (`src/blockencodings.h:148`), with the canonical check at `src/blockencodings.cpp:237-239` and `IsBlockMutated()` at `src/validation.cpp:4005-4034`. Historical "CONFIRMED" findings below refer to the pre-fix baseline unless explicitly marked current.
+
 This plan provides falsifiable, reproducible tests for every edge case documented in `agent/validations.md` (§11) so each item can be definitively classified as **CONFIRMED (real)** or **DISPROVED (false alarm)** without risking live mainnet funds or poisoning production nodes.
 
 ---
@@ -41,7 +44,7 @@ for label in 284_MAIN 262_MAIN 284_TEST 262_TEST; do
 done
 ```
 
-> **Note:** On **testnet**, Taproot is already `active: true` (activated at height `2,865,000`), whereas on **mainnet**, Taproot is currently `active: false` (BIP-9 signaling, activating around `6,165,000`). Protocol V3.2 (`1796043600`) is active on both.
+> **Note (historical baseline):** On **testnet**, Taproot was already `active: true` at height `2,865,000`. On **mainnet** the historical baseline had Taproot `active: false` (BIP-9 signaling toward `6,165,000`); **current mainnet is active since `6,165,000`** (`src/kernel/chainparams.cpp:197`). Protocol V3.2 (`1796043600`) is active on both.
 
 ### Recorded Baseline Snapshot (`2026-12-07`)
 
@@ -278,8 +281,8 @@ Funded hybrid P2PKH txid=c649451070aa18af... in block=8133bc2ed87a1f8e...
 
 **Hypothesis:**
 
-- **3A:** Under Protocol V3.2 **before** BIP-9 Taproot activation (current mainnet state until `~6,165,000`), a 32-byte native `v1` (P2TR) output can be created in a block AND spent in a block with an **empty witness** (anyone-can-spend), despite `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM`.
-- **3B:** Once Taproot IS active (current testnet / post-`6,165,000` mainnet), the exact same empty-witness spend is **rejected**.
+- **3A (historical pre-activation baseline; closed on current mainnet):** Under Protocol V3.2 **before** BIP-9 Taproot activation, a 32-byte native `v1` (P2TR) output could be created in a block AND spent in a block with an **empty witness** (anyone-can-spend), despite `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM`.
+- **3B:** Once Taproot is active (testnet, regtest, and mainnet since `6,165,000`), the exact same empty-witness spend is **rejected**.
 - **3C:** A **non-32-byte `v1`** output (e.g., `OP_1 <0x4e73>`) is allowed to be created in a block under V3.2, and spending it is **rejected** (`DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM`) — permanently unspendable.
 - **3D:** Any **`v > 1`** output (e.g., `OP_16 <32 bytes>`) is rejected at block creation (`bad-unknown-witness-version`).
 
@@ -287,7 +290,7 @@ Funded hybrid P2PKH txid=c649451070aa18af... in block=8133bc2ed87a1f8e...
 
 - **Regtest (pre-Taproot simulation):** Start `28.4.2` and `26.2.2` with `-regtest -vbparams=taproot:1999999999:2000000000` (so Protocol V3.2 is active, `nProtocolV3_2Time = 0`, while `taproot.active == false` — exact mirror of current mainnet!).
 - **Regtest (post-Taproot):** Default `-regtest` (`taproot` is `ALWAYS_ACTIVE` — mirrors current testnet and post-`6,165,000` mainnet).
-- **Mainnet:** Read-only `getdeploymentinfo` check ONLY (`taproot.active == false`). **Do NOT send test funds to P2TR on mainnet before `6,165,000`.**
+- **Mainnet:** At the historical baseline, read-only `getdeploymentinfo` check ONLY (`taproot.active == false`) and do not send test funds to P2TR before `6,165,000`. **Current mainnet is active at `6,165,000`; this restriction is lifted (historical note only).**
 
 ### Procedure
 
@@ -671,14 +674,14 @@ Prioritized summary after full cross-verification against `v28.4.2`, `v26.2.x`, 
    - _(Intentionally kept in `v26.2.x`: `getnewaddress "" "bech32m"` remains blocked in `addresses.cpp:60` so Taproot wallet users upgrade to `v28.4.2`.)_
    - **PoS V3.2 Compatibility:** ✅ 100% compatible (all RPC / mempool / wallet parity with `v28.4.2`).
 
-3. **[LOW — `v28.4.2` & `v26.2.x`] Compact-block high-S `vchBlockSig` peer ban** (`src/net_processing.cpp:1929, 4040`, `src/blockencodings.cpp:240–242` / `262:224–226`, Test 4)
+3. **[HISTORICAL — fixed in `v28.4.2` & `v26.2.x`; current hardening supersedes] Compact-block high-S `vchBlockSig` peer ban** (current anchors `src/net_processing.cpp:1780`, `src/validation.cpp:4663-4686`, `src/blockencodings.cpp:230-239`, Test 4)
    - **Impact:** High-S `cmpctblock` passed `FillBlock()` (`CheckBlock()`), then disconnected the peer in `ProcessBlock()` with no `GETDATA(MSG_BLOCK)` fallback (exact same block with low-S was accepted).
-   - **PoS V3.2 Compatibility:** ✅ 100% compatible (P2P relay only). **Status:** ✅ Fixed & live-verified (2026-12-09) in both `v28.4.2` and `v26.2.x` (`CheckCanonicalBlockSignature(const CBlock&)` check added in `PartiallyDownloadedBlock::FillBlock()`, guarded by `!m_check_block_mock` for fuzz-target compatibility).
+   - **PoS V3.2 Compatibility:** ✅ 100% compatible (P2P relay only). **Status:** ✅ Fixed & live-verified (2026-12-09) in both `v28.4.2` and `v26.2.x` (`CheckCanonicalBlockSignature(const CBlock&)` check added in `PartiallyDownloadedBlock::FillBlock()`, guarded by `!m_check_block_mutated_mock` for fuzz-target compatibility (current field; `FillBlock` also takes `bool segwit_active`)).
 
 ### Confirmed Quirks & Code Cleanup
 
-4. **[MEDIUM — Self-Closing at Mainnet `~6,165,000`] Pre-Taproot `v1` (P2TR) & Non-32B `v1`** (`src/validation.cpp:2451–2459`, `src/script/interpreter.cpp:1920–1969`, Tests 3A–3D)
-   - Native 32B `v1` (`blk1p...`) is anyone-can-spend in blocks until Taproot activates (Test 3A; closes automatically at `~6,165,000`, verified safe in Test 3B). Non-32B `v1` (`OP_1 <2B>`) is creatable in blocks and permanently unspendable (Test 3C). Unknown `v > 1` (`v16`) is blocked (`bad-unknown-witness-version`, Test 3D).
+4. **[RESOLVED — Mainnet Taproot active at `6,165,000`] Pre-Taproot `v1` (P2TR) & Non-32B `v1`** (historical anchors `src/validation.cpp:2451–2459`, `src/script/interpreter.cpp:1920–1969`; current `GetBlockScriptFlags` `:2144-2203`, `VerifyWitnessProgram` `interpreter.cpp:1959-2008`, Tests 3A–3D)
+   - Native 32B `v1` (`blk1p...`) was anyone-can-spend in blocks until Taproot activated (Test 3A; **closed at `6,165,000`**; verified safe in Test 3B). Non-32B `v1` (`OP_1 <2B>`) is creatable in blocks and permanently unspendable (Test 3C). Unknown `v > 1` (`v16`) is blocked (`bad-unknown-witness-version`, Test 3D).
    - **Status:** ✅ Misleading comment fixed in both `v28.4.2` (`validation.cpp:2451–2457`) and `v26.2.x` (`validation.cpp:2153–2159`).
 
 5. **[CLEANUP — `v28.4.2` & `v26.2.x`] Dead `SCRIPT_VERIFY_DERKEY` flag** (`src/script/interpreter.h`, `src/validation.cpp`, `src/policy/policy.h`, Test 2)

@@ -1,7 +1,7 @@
 # Staker Timing and Wake/Sleep Design
 
-**Last Updated:** 2026-12-20
-**Reference implementation:** `blackcoin-more` `v28.4.2`
+**Last Updated:** 2027-01-02 (v29.5.0 audit)
+**Reference implementation:** `blackcoin-more` `v29.5.0` (`v29.x-dev` `741fda8c95`; line numbers verified against current source)
 
 This document describes the staking timing logic in Blackcoin More, which uses a single-responsibility design for computing sleep boundaries (applied via the Staker Timing Refactor).
 
@@ -37,7 +37,7 @@ void CWallet::updatedBlockTip()
             m_new_block_arrived.store(true);
         }
         cv_new_block.notify_one();
-        LogPrint(BCLog::COINSTAKE, "[%s] WakeOnBlock: staker notified to wake, mtp=%d\n",
+        LogDebug(BCLog::COINSTAKE, "[%s] WakeOnBlock: staker notified to wake, mtp=%d\n",
                  GetName(),
                  chain().getTip() ? chain().getTip()->GetMedianTimePast() : 0);
     }
@@ -53,7 +53,7 @@ void CWallet::updatedBlockTip()
 
 ## 2. Wake/Sleep Primitive
 
-**File:** `src/node/miner.cpp:642-674`
+**File:** `src/node/miner.cpp:649-680`
 
 ```cpp
 bool SleepStaker(CWallet *pwallet, uint64_t milliseconds) {
@@ -124,7 +124,7 @@ If the MTP is pushed far into the future (e.g. by a malicious peer), this functi
 
 ## 4. Timer Guard
 
-**File:** `src/node/miner.cpp:248-296`
+**File:** `src/node/miner.cpp:253-304`
 
 ```cpp
 int64_t nSearchTime = txCoinStake.nTime;
@@ -145,7 +145,7 @@ if (nSearchTime > pwallet->m_last_coin_stake_search_time ||
     (nSearchTime == pwallet->m_last_coin_stake_search_time &&
      currentTipHash != pwallet->m_last_coin_stake_search_tip)) {
     if (nSearchTime - pindexPrev->GetMedianTimePast() < 2) {
-        LogPrint(BCLog::COINSTAKE, "[%s] WARNING: Close MTP collision detected...\n", ...);
+        LogDebug(BCLog::COINSTAKE, "[%s] WARNING: Close MTP collision detected...\n", ...);
     }
 
     if (wallet::CreateCoinStake(*pwallet, pblock->nBits, 1, txCoinStake, nFees, destination)) {
@@ -215,7 +215,7 @@ These pauses happen _before_ any UTXOs are evaluated, ensuring the staker never 
 
 | File                                                  | Role                                                                                                                                                          |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/wallet/wallet.cpp:1617-1636`                     | `updatedBlockTip()` — pure wake signal                                                                                                                        |
-| `src/wallet/wallet.h:453-462, 747`                    | `cv_new_block`, `cv_block_mutex`, `m_new_block_arrived`, `m_last_coin_stake_search_time`, `m_last_coin_stake_search_tip`, `m_last_coin_stake_search_interval` |
-| `src/node/miner.cpp:54-68, 248-296, 642-674, 748-895` | `MsUntilNextWindow()`, `SleepStaker()`, `CreateNewBlock()` (timer guard), `PoSMiner()` (sleep paths)                                                          |
-| `src/node/miner.h:51`                                 | `DEFAULT_STAKETIMIO`                                                                                                                                          |
+| `src/wallet/wallet.cpp:1626-1645`                     | `updatedBlockTip()` — pure wake signal                                                                                                                        |
+| `src/wallet/wallet.h:459-468, 753`                    | `cv_new_block`, `cv_block_mutex`, `m_new_block_arrived`, `m_last_coin_stake_search_time`, `m_last_coin_stake_search_tip`, `m_last_coin_stake_search_interval` |
+| `src/node/miner.cpp:54-68, 253-304, 649-680, 755-908` | `MsUntilNextWindow()`, `SleepStaker()`, `CreateNewBlock()` (timer guard), `PoSMiner()` (sleep paths)                                                          |
+| `src/node/miner.h:53`                                 | `DEFAULT_STAKETIMIO` (line 51 is `DEFAULT_STAKE_CACHE`)                                                                                                                                          |

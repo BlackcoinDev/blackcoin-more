@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-30 (refreshed 2026-12-15)
 **Original Baseline:** `blackcoin-more-284` (`v28.x-dev` @ `cd19685662`, v28.4.1 — pre-fix line numbers in historical root-cause blocks below refer to this baseline unless marked current)
-**Last Verified Against:** `v28.x-dev` (`28.4.2`) and `26.x_bdev` (`26.2.2`) as of 2026-12-15
+**Last Verified Against:** historical `v28.x-dev` (`28.4.2`) and `26.x_bdev` (`26.2.2`) as of 2026-12-15; **v29.5.0 audit note (2027-01-02):** re-verified against current `v29.x-dev` `741fda8c95` (`29.5.0`) with key current line anchors/status changes below. Unannotated line references in historical blocks refer to the original 28.4.2/28.4.1 baseline.
 **Reference Baselines:**
 
 - `blackcoin-more` (`master` @ `v26.2.1-11-g9d3d65770f`, v26.2.1)
@@ -20,7 +20,7 @@
 | **F-02** | **CRITICAL** | 0-Block Coinbase/Coinstake Maturity & Minimum Fee Bypass (`Consensus::Params()` Typo)                      |      Yes       |      Yes       |               **Completed** (`c051adec3a` / `1e4114855a`)               | Premature Spend (Depth 0/1) & 0-Fee Bypass          |
 | **F-03** | **CRITICAL** | 28.4.1 vs. 26.2.1 Chain Split at Protocol V3.2 Activation (`IsPayToAnchor` / P2A)                          | Yes (Diverges) |  No (Rejects)  |                      **Completed** (`645cce07db`)                       | **Guaranteed Split** on First P2A Spend Post-V3.2   |
 | **F-04** |   **HIGH**   | v2 In-Memory `tx.nTime != 0` Corrupts Local `Coin.nTime` & PoS Kernel Hash                                 |      Yes       |      Yes       |               **Completed** (`55768746c0` / `1c833d3b3b`)               | Local Self-Fork / UTXO Divergence                   |
-| **F-05** |   **HIGH**   | Pre-Activation Mainnet Taproot (`blk1p...`) Remains Anyone-Can-Spend Post-V3.2                             |      Yes       |      Yes       |                  **Closed (Resolving at `6,165,000`)**                  | Theft of Pre-Activation Mainnet `blk1p...` Outputs  |
+| **F-05** |   **HIGH**   | Pre-Activation Mainnet Taproot (`blk1p...`) Remains Anyone-Can-Spend Post-V3.2                             | Historical only | Historical only | **Resolved — mainnet Taproot active at `6,165,000`** (`src/kernel/chainparams.cpp:197`) | Closed: theft window ended at activation |
 | **F-06** |   **HIGH**   | PoS Block Assembly DoS via v1 Timestamps (`bad-tx-time` / `bad-cs-time`) & Tight Coinstake Weight Headroom |      Yes       |      Yes       |               **Completed** (`9a20f60ed9` / `fcff422b42`)               | Staker Block-Production DoS                         |
 | **F-07** |  **MEDIUM**  | Wallet Send Change Reduction Can Produce Negative or Dust Change Output                                    |      Yes       |      Yes       |               **Completed** (`ab207d3b8c` / `1945b5557a`)               | Send Failure / Stuck Tx / Exception                 |
 | **F-08** |  **MEDIUM**  | `checkkernel` with `createblocktemplate=true` Always Fails on Mainnet                                      |      Yes       |      Yes       | **Completed** (`8efa77a43d`, `65e483c0fd` / `b04868c4a9`, `88ca2d4f9f`) | Broken RPC (`TestBlockValidity: reject-pow`)        |
@@ -306,23 +306,29 @@ Blackcoin More **Protocol V3.2** promoted `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_W
 
 ## High Severity Findings
 
+### F-03 residual note (v29.5.0 audit)
+
+Dead `PayToAnchor` / `TxoutType::ANCHOR` scaffolding has been removed on both `v29.x-dev` and `v28.x-dev` (`CTxDestination` variant size `9 → 8`; only the low-level `CScript::IsPayToAnchor()` predicate used by `#33105`'s `SpendsNonAnchorWitnessProg()` remains). `Solver()` never returns `ANCHOR` (`src/script/solver.cpp:155-172`) and `IsStandard()` rejects `WITNESS_UNKNOWN` (`src/policy/policy.cpp:101-103`).
+
+---
+
 ### F-04 [COMPLETED]: v2 In-Memory `tx.nTime != 0` Corrupts Local `Coin.nTime` & PoS Kernel Consensus
 
 **Status:** Completed — merged in `v28.x-dev` (`55768746c0`) and `26.x` (`1c833d3b3b`).
 
 **Locations:**
 
-- `src/primitives/transaction.cpp:68` (`CMutableTransaction::CMutableTransaction`)
-- `src/coins.cpp:122-132` (`AddCoins`)
-- `src/txmempool.cpp:1006, 1019` (`CCoinsViewMemPool`)
-- `src/pos.cpp:191, 229, 262` (`CheckProofOfStake`, `CheckKernel`, `CacheKernel`)
-- `src/validation.cpp:4136` (`CheckBlock` `bad-tx-time`)
+- current `src/primitives/transaction.cpp:67` (`CMutableTransaction::CMutableTransaction` now defaults `nTime(0)` after `a78abf542a`; historical pre-fix `:68` used `GetAdjustedTimeSeconds()`)
+- current `src/coins.cpp:122-134` (`AddCoins`, `coin_time` at `:128`)
+- current `src/txmempool.cpp:1046,1062` (`CCoinsViewMemPool`; historical `:1006,1019`)
+- current `src/pos.cpp:190,221,266` (`CheckProofOfStake`, `CheckKernel`, `CacheKernel`; historical `:191,229,262`)
+- current `src/validation.cpp:3928-3930` (`CheckBlock` `bad-tx-time` gated by `IsProtocolV3_2`; historical `:4136`)
 - `src/node/miner.cpp:202-296` (PoW coinbase creation + `UpdateTime`)
 - `src/wallet/staking.cpp:481-508` (`CreateCoinStake` preserves `txNew.nTime` for legacy wallets and explicitly restores `txNew.nTime = nTime` after `SignTransaction()` for descriptor wallets)
 - `src/index/coinstatsindex.cpp:164, 490` (passes raw `tx->nTime` into `Coin`; currently harmless because `TxOutSer` in `src/kernel/coinstats.cpp:51-60` omits `coin.nTime`, but worth normalizing for consistency)
 
-**Root Cause:**
-`CMutableTransaction()` defaults to `version = 2` and `nTime = GetAdjustedTimeSeconds()`. On the wire and on disk, v2+ transactions (`static_cast<int32_t>(tx.version) >= 2`) do **not** serialize `nTime`, so every peer deserializes them with `tx.nTime == 0`. However, `AddCoins()` writes `tx.nTime` verbatim into `Coin.nTime`, and `CheckBlock()` line 4136 checks `tx->nTime` without checking `static_cast<int32_t>(tx->version) < 2`.
+**Root Cause (historical pre-fix; root fix landed in `a78abf542a`):**
+Historically `CMutableTransaction()` defaulted to `version = 2` and `nTime = GetAdjustedTimeSeconds()`. On the wire and on disk, v2+ transactions (`static_cast<int32_t>(tx.version) >= 2`) do **not** serialize `nTime`, so every peer deserialized them with `tx.nTime == 0`. `AddCoins()` wrote `tx.nTime` verbatim into `Coin.nTime`, and historical `CheckBlock()` checked `tx->nTime` without a `version < 2` guard. **Current fix:** `CMutableTransaction()` defaults `nTime(0)` (`src/primitives/transaction.cpp:67`), `AddCoins()` normalizes v2+ coins to 0 (`src/coins.cpp:128`), `CCoinsViewMemPool` does the same (`src/txmempool.cpp:1046,1062`), and `CheckBlock()` gates `bad-tx-time` on v1 + Protocol V3.2 (`src/validation.cpp:3928-3930`).
 
 This affects **both** locally mined PoW coinbases (`miner.cpp:202` + `UpdateTime()`) and **every locally staked PoS block's coinstake (`vtx[1]`) and coinbase (`vtx[0]`)** (because `CreateCoinStake()` at `src/wallet/staking.cpp:500,507` explicitly saves and restores `txNew.nTime = nTime` _after_ `wallet.SignTransaction()`, and legacy `SignSignature()` never clears it), as well as any locally built unsigned/raw v2 transaction. Every such UTXO enters the local node's UTXO set with `coin.nTime != 0`, while every peer on the network deserializes the v2 transaction with `tx.nTime == 0` and stores `coin.nTime == 0`.
 
@@ -364,15 +370,13 @@ This affects **both** locally mined PoW coinbases (`miner.cpp:202` + `UpdateTime
 
 ---
 
-### F-05 [CLOSED — Resolving at Taproot Activation `6,165,000`]: Pre-Activation Mainnet Taproot (`blk1p...`) Remains Anyone-Can-Spend Even After Protocol V3.2
+### F-05 [RESOLVED — Mainnet Taproot Active at `6,165,000`]: Pre-Activation Mainnet Taproot (`blk1p...`) Anyone-Can-Spend Window
 
-**Status:** Closed — **live mainnet `getdeploymentinfo` observation** at height `6,150,220` (`2026-12-15`) confirms Taproot is **`locked_in` (`since: 6,150,000`, `221 / 221` = 100% signalling)** and activates permanently at height **`6,165,000`** (~11 days remaining; `chainparams.cpp:128-130` sets `nStartTime = 1783832400`, `NO_TIMEOUT`, `min_activation_height = 0`). No change to `interpreter.cpp` is warranted for the remaining pre-activation window. _(Policy note: `26.2.2` intentionally keeps `bech32m` blocked in both `getnewaddress` and `getrawchangeaddress` at `src/wallet/rpc/addresses.cpp:58, 107` — users wanting Taproot should upgrade to `v28.4.x`.)_
+**Status:** **Resolved/Closed.** At the historical audit date mainnet was `locked_in` and activated at height **`6,165,000`**; current mainnet has activation checkpoint `{6165000, a1964059...}` (`src/kernel/chainparams.cpp:197`) and `defaultAssumeValid` at `:133`. Current interpreter Taproot gate is `src/script/interpreter.cpp:1959-1961`, `IsStandard` witness handling `src/policy/policy.cpp:99-103`, `GetBlockScriptFlags` `src/validation.cpp:2144-2203`. (`chainparams.cpp:128-130` sets `nStartTime = 1783832400`, `NO_TIMEOUT`, `min_activation_height = 0`.) No change to `interpreter.cpp` is warranted for the remaining pre-activation window. _(Policy note: `26.2.2` intentionally keeps `bech32m` blocked in both `getnewaddress` and `getrawchangeaddress` at `src/wallet/rpc/addresses.cpp:58, 107` — users wanting Taproot should upgrade to `v28.4.x`.)_
 
 **Locations:**
 
-- `src/script/interpreter.cpp:1920-1922` (`VerifyWitnessProgram` — same in 26.2.x, 28.4.x, and Bitcoin 28.4.0)
-- `src/validation.cpp:2133-2193` (`GetBlockScriptFlags` — `cd19685662:2446-2458`)
-- `src/policy/policy.cpp:90` (`IsStandard`)
+- historical `src/script/interpreter.cpp:1920-1922` (`VerifyWitnessProgram`; current `:1959-1961`, Taproot active branch), historical `src/validation.cpp:2133-2193` (current `GetBlockScriptFlags` `:2144-2203`), historical `src/policy/policy.cpp:90` (current `IsStandard` `:99-103`)
 - `src/wallet/rpc/addresses.cpp:55-62, 105-108` (`getnewaddress` / `getrawchangeaddress`)
 
 **Root Cause:**
@@ -419,9 +423,9 @@ Meanwhile, `IsStandard()` (`src/policy/policy.cpp:90`) allows `TxoutType::WITNES
 **Locations:**
 
 - `src/node/miner.cpp:143-154` (`resetBlock`), `src/node/miner.cpp:186-278` (`BlockAssembler::CreateNewBlock`), `src/node/miner.cpp:327-354` (`TestPackage`, `TestPackageTransactions`)
-- `src/node/types.h:40-45` (`coinbase_max_additional_weight = 4000`, `coinbase_output_max_additional_sigops = 400`)
-- `src/policy/policy.h:23` (`DEFAULT_BLOCK_MAX_WEIGHT = MAX_BLOCK_WEIGHT - 4000`)
-- `src/validation.cpp:4136` (`CheckBlock` V3.2 `bad-tx-time` check)
+- current weight defaults: `src/policy/policy.h:23-30` (`DEFAULT_BLOCK_MAX_WEIGHT{MAX_BLOCK_WEIGHT}`, `DEFAULT_BLOCK_RESERVED_WEIGHT{8000}`, `MINIMUM_BLOCK_RESERVED_WEIGHT{2000}`); `src/node/types.h:41,46` (`block_reserved_weight`, `coinbase_output_max_additional_sigops`); historical `coinbase_max_additional_weight = 4000` was removed
+- current `src/node/miner.cpp:158-159` starts `nBlockWeight = block_reserved_weight`, `:197-204` adds `+12000` for PoS coinstake (~20,000 WU total reserved headroom; `ClampOptions` `:123-131`)
+- current `src/validation.cpp:3928-3930` (`CheckBlock` V3.2 `bad-tx-time` check; historical `:4136`)
 
 **Root Cause:**
 
@@ -562,7 +566,7 @@ Restore `if (nDepth < 0) continue;` immediately after `int nDepth = wallet.GetTx
 
 ### R-01 [COMPLETED — Test Suite]: Stale P2A Assertions After F-03 (`28.4` only)
 
-- **Locations:** `src/test/script_standard_tests.cpp:131-138`, `src/test/transaction_tests.cpp:1030-1034`, `src/test/script_tests.cpp:1280-1291`, `test/functional/mempool_accept.py:403-410`, `test/functional/rpc_decodescript.py:190-194`, `test/functional/rpc_signrawtransactionwithkey.py`
+- **Locations (current v29.5.0; historical baseline in parentheses):** `src/test/script_standard_tests.cpp:132-146` (hist `131-138`), `src/test/transaction_tests.cpp:1147-1151` (hist `1030-1034`), `src/test/script_tests.cpp:1283-1294` (hist `1280-1291`), `test/functional/mempool_accept.py:392-399` (hist `403-410`), `test/functional/rpc_decodescript.py:193-197` (hist `190-194`), `test/functional/rpc_signrawtransactionwithkey.py:134`
 - **Resolution:** Updated unit tests to assert `Solver(OP_1 <0x4e73>) == TxoutType::WITNESS_UNKNOWN`, `CheckIsNotStandard(..., "scriptpubkey")`, and `!SignSignature(...)` for P2A; updated functional tests (`mempool_accept.py`, `rpc_decodescript.py`, `rpc_signrawtransactionwithkey.py`) accordingly. Note: `test/functional/feature_anchors.py` tests P2P `anchors.dat` (not P2A) and was left untouched.
 
 ### R-02 [COMPLETED — RPC]: `checkkernel` Template Misses F-06 Masked-Time & Weight Guard (`28.4` & `26.x`)
@@ -591,13 +595,13 @@ Cross-checking findings against each other reveals several compounding exploit p
 
 The following attack vectors were specifically audited and confirmed properly mitigated in `28.4.2`:
 
-- **Fee double-counting & block-level inflation invariant:** Fixed under Protocol V3.2 (`src/validation.cpp:2456, 2469-2489`), with overflow-safe `CAmount` arithmetic (`MAX_MONEY == INT64_MAX`) across `tx_check.cpp`, `tx_verify.cpp`, `transaction.cpp`, and `validation.cpp` (with **F-01** fixed so PoW subsidy cannot be claimed past `nLastPOWBlock`).
+- **Fee double-counting & block-level inflation invariant:** Fixed under Protocol V3.2 (current `src/validation.cpp:2427-2435, 2449-2507`; historical `:2456,2469-2489`), with overflow-safe `CAmount` arithmetic (`MAX_MONEY == INT64_MAX`) across `tx_check.cpp`, `tx_verify.cpp`, `transaction.cpp`, and `validation.cpp` (with **F-01** fixed so PoW subsidy cannot be claimed past `nLastPOWBlock`).
 - **Duplicate inputs (CVE-2018-17144):** Checked in `CheckTransaction()` prior to `ConnectBlock()`.
 - **PoS coinbase output emptiness:** `CheckBlock()` (`src/validation.cpp:3849-3858`) enforces `vout[0].IsEmpty()` and either 1 output (no witness commitment) or 2 outputs with `vout[1].nValue == 0` (witness commitment `OP_RETURN`).
-- **Multiple coinbases / coinstakes:** `CheckBlock()` (`src/validation.cpp:3834-3836`, `3865-3868`) rejects coinbase at index `>= 1` and coinstake at index `>= 2` in both PoS and PoW blocks; `PreChecks()` (`src/validation.cpp:778-811`) rejects loose coinbases and coinstakes from mempool.
+- **Multiple coinbases / coinstakes:** `CheckBlock()` rejects coinbase at index `>= 1` and coinstake at index `>= 2` in both PoS and PoW blocks; `PreChecks()` (`src/validation.cpp:815-817` current) rejects loose coinbases and coinstakes from mempool.
 - **`block.fChecked` caching:** Requires `fCheckPOW && fCheckMerkleRoot && fCheckSig` (`src/validation.cpp:3899`).
 - **Undo/reorg coinbase & coinstake handling:** `undo.h` serializes both `fCoinBase` and `fCoinStake`; `DisconnectBlock()` verifies both flags; `UpdateForReorg()` skips re-adding coinbase/coinstake to mempool and evicts immature coinbase/coinstake spends on reorg.
-- **Staking-only wallet unlock (`m_wallet_unlock_staking_only`):** Centrally enforced in `EnsureWalletIsUnlocked()` (`src/wallet/rpc/util.cpp:102`), guarding `send`, `sendall`, `sendtoaddress`, `signrawtransactionwithwallet`, `burn`, `burnwallet`, `optimizeutxoset`, and key export RPCs.
+- **Staking-only wallet unlock (`m_wallet_unlock_staking_only`):** **Correction (v29.5.0 audit):** `EnsureWalletIsUnlocked()` (`src/wallet/rpc/util.cpp:81-90`) is not the central guard and has no `cs_wallet` lock; `send`/`sendall` are protected through `FinishTransaction()` → `CWallet::FillPSBT()` (`src/wallet/rpc/spend.cpp:84-85`, `src/wallet/wallet.cpp:2318-2319`) plus RPC-level guards. Cross-reference `agent/audits/DeepInvestigator.md` H1.
 - **Wallet `burn` / `burnwallet` `OP_RETURN` preservation:** `ExtractDestination()` stores `CNoDestination(scriptPubKey)` which preserves the `OP_RETURN` script via `CScriptVisitor::operator()(const CNoDestination&)` (`src/addresstype.cpp:113, 130-133`).
 - **`GetBalance` immature coinbase vs. stake credit:** Mutually exclusive (`IsTxImmatureCoinBase` vs. `IsTxImmatureCoinStake`); no double-counting.
 
@@ -610,14 +614,14 @@ The following attack vectors were specifically audited and confirmed properly mi
    - [x] **F-02** (`tx_verify.cpp` maturity & min-fee enforcement using `nBlockTime` under V3.2) — `v28.x-dev` (`c051adec3a`), `26.x` (`1e4114855a`).
    - [x] **F-03** (`IsPayToAnchor` removal in `interpreter.cpp` and `solver.cpp`) — `v28.x-dev` (`645cce07db`); `26.x` unaffected.
    - [x] **F-04** (`AddCoins` / `CCoinsViewMemPool` v2 `coin.nTime = 0` + `CheckBlock` `version < 2` guard) — `v28.x-dev` (`55768746c0`), `26.x` (`1c833d3b3b`).
-   - [x] **F-05** closed — mainnet Taproot is **`locked_in`** (`since: 6,150,000`, live `getdeploymentinfo` at `6,150,220` = `221/221` signalling) and activates at height **`6,165,000`**.
+   - [x] **F-05** resolved — mainnet Taproot activated at height **`6,165,000`** (`src/kernel/chainparams.cpp:197`).
    - [x] **F-06** (`miner.cpp` PoS timestamp mask before `addPackageTxs()`, `txCoinStake.nTime` reuse, `+12,000` weight headroom, and `26.x` `!IsProofOfStake()` guard) — `v28.x-dev` (`9a20f60ed9`), `26.x` (`fcff422b42`).
    - [x] **F-07 & F-09** (`spend.cpp` change dust/negative guard + `AvailableCoins()` `nDepth < 0` guard) — `v28.x-dev` (`ab207d3b8c`), `26.x` (`1945b5557a`).
    - [x] **F-08 & R-02** (`checkkernel` `options.test_block_validity = false` + `options.pos_block_time = nTime`) — `v28.x-dev` (`8efa77a43d`, `65e483c0fd`), `26.x` (`b04868c4a9`, `88ca2d4f9f`).
    - [x] Post-V3.2 checkpoints, `defaultAssumeValid`, `nMinimumChainWork`, and `chainTxData` updated — `v28.x-dev` (`ba5eab933e`), `26.x` (`7099db129f`).
 2. **Remaining Pre-Release & Post-Activation Follow-Ups:**
    - [x] **R-01 (`28.4` only):** updated stale P2A assertions in `src/test/script_standard_tests.cpp`, `src/test/transaction_tests.cpp`, `src/test/script_tests.cpp`, `test/functional/mempool_accept.py`, `test/functional/rpc_decodescript.py`, and `test/functional/rpc_signrawtransactionwithkey.py` (`feature_anchors.py` is P2P `anchors.dat`, untouched).
-   - [ ] **Branch sync before release:** cherry-pick/merge `F-04`, `F-06`, `F-07`, `F-08`, `F-09`, and `R-02` into release branch `28.x` (keeping `g_relax_network_mask = false`) and merge `26.x` into `master`.
+   - [x] **Branch sync before release (historical):** `28.4.3` already contains these fixes (`agent/cross_review_26.x_28.x_29.x.md`); `26.2.3` remains deferred/EOL per the cross-review. `29.5.0` includes all fixes and `g_relax_network_mask` was fully removed in `27a6d189f3`.
    - [x] **Taproot policy (`26.x`):** `bech32m` remains intentionally blocked in `26.2.2` (`addresses.cpp:58, 107`) — users wanting Taproot should upgrade to `v28.4.x`.
 3. **Follow-Up Regression Tests:**
    - Header `nFlags` mismatch in both PoW→PoS and PoS→PoW directions, plus bogus-body header-poisoning resilience (`CheckMerkleRoot` before `BLOCK_FAILED_VALID`).

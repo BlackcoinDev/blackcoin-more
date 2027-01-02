@@ -1,12 +1,12 @@
 # Blackcoin More Proof-of-Stake (PoS v3 / V3.2) Protocol Security Audit
 
-**Date:** 2026-12-15 (refreshed from 2026-12-10 / 2026-12-05 / 2026-12-01 baseline)
-**Target Repository:** `blackcoin-more` (`v28.x-dev`, `28.4.2`)  
-**Cross-Checked Against:** `blackcoin-more` (`26.x`, `26.2.2`)
+**Date:** 2026-12-15 (refreshed from 2026-12-10 / 2026-12-05 / 2026-12-01 baseline; **v29.5.0 audit note 2027-01-02:** re-verified against `v29.x-dev` `741fda8c95`, current line anchors updated below)
+**Target Repository:** `blackcoin-more` (`v29.x-dev`, `29.5.0`; originally `v28.x-dev`, `28.4.2`)
+**Cross-Checked Against:** `blackcoin-more` (`26.x`, `26.2.2`; historical)
 
 **Audit Scope:** PoS v3 kernel hash & target math (`src/pos.cpp`), stake modifier computation & persistence (`src/pos.cpp`, `src/validation.cpp`, `src/chain.h`), difficulty retargeting (`src/pow.cpp`), block signature & coinstake validation (`src/validation.cpp`), headers-first PoS DoS & spam defenses (`src/net_processing.cpp`, `src/headerssync.cpp`, `src/node/blockstorage.cpp`), rolling checkpoints & reorg finality, and wallet staking (`src/wallet/staking.cpp`, `src/node/miner.cpp`).
 
-> **Note:** Findings already covered in [`security_audit_28.4.2.md`](./security_audit_28.4.2.md) (**F-01–F-04**, **F-06–F-09** fixed; **F-05** closed — resolving at Taproot activation height `6,165,000`) are not duplicated here. P2P and DB/IBD follow-ups (**NET-4–NET-9** fixed; **MEM-1** deferred) are tracked in [`v2842_network_audit_report.md`](./v2842_network_audit_report.md).
+> **Note:** Findings already covered in [`security_audit_28.4.2.md`](./security_audit_28.4.2.md) (**F-01–F-04**, **F-06–F-09** fixed; **F-05** resolved — mainnet Taproot active at height `6,165,000` (`src/kernel/chainparams.cpp:197`)) are not duplicated here. P2P and DB/IBD follow-ups (**NET-4–NET-9** fixed; **MEM-1** deferred) are tracked in [`v2842_network_audit_report.md`](./v2842_network_audit_report.md).
 
 ---
 
@@ -39,7 +39,7 @@
 **Implemented Remediation (Verified in Current Source):**
 
 * **`CheckProofOfStake()` kernel penalty (`src/pos.cpp:191-192`; `26.2`: `src/pos.cpp:184-185`):** Changed `stake-check-kernel-failed` to return `BlockValidationResult::BLOCK_INVALID_HEADER`, triggering immediate peer discouragement and disconnection via `MaybePunishNodeForBlock()`.
-* **`MaybePunishNodeForBlock()` (`src/net_processing.cpp:2258-2270`; `26.2`: `src/net_processing.cpp:2041-2043`):** `28.4.2` calls `Misbehaving(*peer, message)` on `BLOCK_HEADER_SYNC` (`L2268-2270`, matching Qtum; Bitcoin Core 28 discourages at `100` in one step), while `26.2.2` keeps a `+1` DoS score (`Misbehaving(*peer, 1, message)`). *(Watch item in `v2842_network_audit_report.md`: monitor fresh `28.4` IBD logs to ensure benign `older-than-checkpoint` overlaps do not falsely discourage honest peers.)*
+* **`MaybePunishNodeForBlock()` (current `src/net_processing.cpp:2055+`; historical v28.4.2 `:2258-2270`; `26.2`: `:2041-2043`):** Historical v28.4.2 called plain `Misbehaving(*peer, message)` on `BLOCK_HEADER_SYNC` (instant disconnect), while `26.2.2` kept a `+1` score. **Current v29.5.0** uses per-peer scoring `MisbehavingForHeaderSync()` with `HEADER_SYNC_DISCOURAGEMENT_THRESHOLD = 100` (`src/net_processing.cpp:183-184,2037-2053`; dispatch `:2095-2097`, commit `b0c6aa4b3f`), matching 26.x scoring semantics and avoiding instant-disconnect for benign checkpoint overlaps.
 * **`CNodeHeaders::updateState()` (`src/net_processing.cpp:544-579`, ban term at `L568`; `26.2`: `src/net_processing.cpp:525-550`):** Added `maxCount >= maxAvg * 2` (`20`) to block single-height header flooding regardless of `size`.
 * **Hardened checkpoint pre-filter (`src/validation.cpp:4201-4227`; `26.2`: `src/validation.cpp:4113-4139`):** `AcceptBlockHeader()` enforces `GetLastCheckpoint()` (`<= pcheckpoint->nHeight`, returning `BLOCK_CHECKPOINT` / `bad-fork-prior-to-checkpoint` / `bad-fork-hardened-checkpoint`) both inside the `BLOCK_FAILED_MASK` cache branch and on new headers before the rolling-checkpoint timestamp check.
 
@@ -51,8 +51,8 @@
 
 **Locations (Verified in Current Source):**
 
-* `src/validation.cpp:3944-3961` (`26.2`: `src/validation.cpp:3874-3891`) — `HasValidProofOfWork()`
-* `src/pow.cpp:90-120` (`26.2`: `src/pow.cpp:89-119`) — `PermittedDifficultyTransition()`
+* current `src/validation.cpp:3986-4003` (historical v28.4.2 `:3944-3961`; `26.2`: `:3874-3891`) — `HasValidProofOfWork()`
+* current `src/pow.cpp:91-125` (historical `:90-120`; `26.2`: `:89-119`) — `PermittedDifficultyTransition()`
 * `src/headerssync.cpp:190, 238` — `HeadersSyncState` `PRESYNC` / `REDOWNLOAD` callers
 * `src/test/headers_sync_chainwork_tests.cpp:29-34` — updated `FindProofOfWork` to mine against `GetPoWHash()`
 
@@ -66,7 +66,7 @@
    * Validates compact decoding of both `old_nbits` and `new_nbits` and bounds `new_target <= pos_limit`.
    * Bounds single-block difficulty increases during `PRESYNC`/`REDOWNLOAD` (blocking forged jumps such as `0x03000001`):
      * When `old_target <= pos_limit_v2` (compact-rounded via `pos_limit_v2.SetCompact(pos_limit_v2.GetCompact())` matching block `319,002`'s `0x1b00ffff` encoding): requires `new_target >= old_target - (old_target >> 2)` (`0.75 * old_target` — intentionally looser than the exact `14/16 = 0.875` retarget bound to avoid compact-rounding false rejections during presync while still blocking forged jumps such as `0x03000001`; exact `nBits` is enforced during full header validation).
-     * When `old_target > pos_limit_v2` (Protocol V1): requires `new_target >= min(old_target >> 3, pos_limit_v2)`, preserving both pre-V1-fix drops and the single V1→V2 clamp down to `posLimitV2` at block `319,002`.
+     * **Correction (v29.5.0 audit):** Current `src/pow.cpp:113-122` applies the `min(old_target >> 3, pos_limit_v2)` clamp **only at exact height `319,002`** (the V1→V2 transition); at all other heights it requires `new_target >= old_target >> 3`. Historical description above conflated these cases.
 
 > **Residual IBD Note:** Separately, the P2P `INV` `HeadersSyncState` fan-out / Scrypt `REDOWNLOAD` CPU issue (**NET-9**) is now fixed in `559b6217e5` (`28.4.2`) and `63cbc72762` (`26.2.2`) — see [`v2842_network_audit_report.md`](./v2842_network_audit_report.md).
 
@@ -78,7 +78,7 @@
 
 **Locations:**
 
-* `src/pos.cpp:78-97` (`28.4.2`: `nValueIn == 0` at `L91`, `bnTarget *= bnWeight` at `L96`)
+* current `src/pos.cpp:77-126` (`nValueIn == 0` at `:90`, `bnTarget *= bnWeight` at `:95`; historical `28.4.2`: `L91`/`L96`)
 * `26.2.2`: `src/pos.cpp:78-93` (`nValueIn = 0` at `L89`, `bnTarget *= bnWeight` at `L92`)
 
 **Root Cause:**
@@ -128,7 +128,7 @@ if (bnTarget > max_target / bnWeight) {
 **Locations:**
 
 * `src/node/blockstorage.cpp:455-463` (`AutoSelectSyncCheckpoint`; `26.2.2` at `src/node/blockstorage.cpp:439-447`)
-* `src/validation.cpp:4056` (`ContextualCheckBlockHeader`: `CheckSyncCheckpoint`)
+* current `src/validation.cpp:4098` (historical v28.4.2 `:4056`) (`ContextualCheckBlockHeader`: `CheckSyncCheckpoint`)
 
 **Root Cause:**
 
@@ -144,7 +144,7 @@ const CBlockIndex* BlockManager::AutoSelectSyncCheckpoint(const CBlockIndex *pin
 }
 ```
 
-On mainnet, `nCoinbaseMaturity` and `nMaxReorganizationDepth` both happen to be `500` (`src/kernel/chainparams.cpp:105, 142`). On **testnet** (`L225, 262`) and **signet** (`L475, 509`), `nMaxReorganizationDepth = 500` while `nCoinbaseMaturity = 10`; on **regtest** (`L555, 588`), `nMaxReorganizationDepth = 50` while `nCoinbaseMaturity = 10`.
+On mainnet, `nCoinbaseMaturity` and `nMaxReorganizationDepth` both happen to be `500` (`src/kernel/chainparams.cpp:105, 142`). On **testnet** (current `src/kernel/chainparams.cpp:226,263`; historical `L225,262`) `nMaxReorganizationDepth = 500` while `nCoinbaseMaturity = 10`; **signet** (`:475,509` historical/scaffolding) similar; on **regtest** (current `:550,583`; historical `L555,588`), `nMaxReorganizationDepth = 50` while `nCoinbaseMaturity = 10`. `AutoSelectSyncCheckpoint()` now uses `GetConsensus().nMaxReorganizationDepth` (`src/node/blockstorage.cpp:456-465`).
 Consequently, `CheckSyncCheckpoint()` rejects any fork deeper than **10 blocks** on testnet/signet/regtest with `bad-fork-prior-to-synch-checkpoint` — causing permanent network splits on testnet whenever a temporary >10-block partition occurs.
 
 **Recommended Fix:**
@@ -157,13 +157,13 @@ Use `Params().GetConsensus().nMaxReorganizationDepth` (not `nCoinbaseMaturity`) 
 **Locations:**
 
 * `src/pos.cpp:33-41` (`ComputeStakeModifier`)
-* `src/validation.cpp:144-151` (`FutureDrift` = `+15s` post-V2 on mainnet/testnet/signet; `+24h` on regtest since `nLastPOWBlock = 0x7fffffff`)
-* `src/validation.cpp:2508-2512` (`pindex->nStakeModifier = ComputeStakeModifier(pindex->pprev, block.IsProofOfStake() ? block.vtx[1]->vin[0].prevout.hash.ToUint256() : block.GetHash())`)
+* current `src/validation.cpp:156-163` (public overload `:165-168`) (`FutureDrift` = `+15s` post-V2 on mainnet/testnet/signet; `+24h` on regtest since `nLastPOWBlock = 0x7fffffff`; historical `:144-151`)
+* current `src/validation.cpp:2529-2534` (historical `:2508-2512`) (`pindex->nStakeModifier = ComputeStakeModifier(pindex->pprev, block.IsProofOfStake() ? block.vtx[1]->vin[0].prevout.hash.ToUint256() : block.GetHash())`)
 
 **Analysis:**
 
 * **What is strong:**
-  * `FutureDrift` bounds future timestamps to **`+15s`** post-V2 on mainnet/testnet/signet (`validation.cpp:150`, vs `+24h` / ~5,400 slots on regtest) and `nStakeTimestampMask` is **`0xf` (`16s`)** (`chainparams.cpp:141`).
+  * `FutureDrift` bounds future timestamps to **`+15s`** post-V2 on mainnet/testnet/signet (`validation.cpp:156-163`; historical `:150`), vs `+24h` / ~5,400 slots on regtest) and `nStakeTimestampMask` is **`0xf` (`16s`)** (`chainparams.cpp:141`).
   * Combined with `GetMedianTimePast() == GetBlockTime()` post-V2 (`src/chain.h:315-316`), the valid candidate timestamp set is every 16-second slot in **`(prevBlockTime, now + 15]`** — ~4 candidate slots at nominal 64s spacing (past slots after `prevBlockTime` plus at most 1 future slot).
   * `ComputeStakeModifier` depends **only** on `pindexPrev->nStakeModifier` and `vtx[1]->vin[0].prevout.hash` — it does **not** depend on `nNonce`, `hashMerkleRoot`, `vchBlockSig`, `vout`, or `nTime`, so non-stake grinding (hashpower grinding) is impossible.
   * `GetMedianTimePast()` returns `GetBlockTime()` post-V2 (`src/chain.h:315-316`), forcing strictly increasing block timestamps (at least +16s per block).
@@ -195,7 +195,7 @@ Use `Params().GetConsensus().nMaxReorganizationDepth` (not `nCoinbaseMaturity`) 
 
 **Locations (Verified in Current Source):**
 
-* `28.4.2`: `src/validation.cpp:2504-2512` (`ConnectBlock`: `pindex->nStakeModifier` now computed after `if (fJustCheck) return true;` with `m_dirty_blockindex.insert(pindex)` on change); dead `fInstantBan` variable already removed from `ProcessNewBlockHeaders()` in both `28.4.2` and `26.2.2`.
+* current `src/validation.cpp:2525-2534` (historical v28.4.2 `:2504-2512`) (`ConnectBlock`: `pindex->nStakeModifier` now computed after `if (fJustCheck) return true;` with `m_dirty_blockindex.insert(pindex)` on change); dead `fInstantBan` variable already removed from `ProcessNewBlockHeaders()` in both `28.4.2` and `26.2.2`.
 
 **Recommended Fix:**
 

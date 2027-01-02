@@ -1,18 +1,22 @@
 # Blackcoin Transaction `nTime` Default Constructor Bug
 
-**Date:** 2026-12-28  
+**Date:** 2026-12-28 (fixed in `a78abf542a`, 2026-12-29; **v29.5.0 audit:** 2027-01-02 against `v29.x-dev` `741fda8c95`)
 **Relevant files:** `src/primitives/transaction.cpp`, `src/primitives/transaction.h`, `src/test/fuzz/`, `src/wallet/`, `src/rpc/rawtransaction_util.cpp`
 
 ## Summary
 
 Bitcoin has no transaction timestamp. Blackcoin inherited Peercoin's v1 transaction `nTime` field for historical consensus compatibility, and v2+ transactions omit `nTime` from serialization.
 
-The problem is that `CMutableTransaction::CMutableTransaction()` still initializes `nTime` from wall-clock time even though `CTransaction::CURRENT_VERSION` is now `2`:
+The historical problem was that `CMutableTransaction::CMutableTransaction()` initialized `nTime` from wall-clock time even though `CTransaction::CURRENT_VERSION` is `2`:
 
 ```cpp
-// src/primitives/transaction.cpp:68 (v29.x-dev, v28.4.2, v26.2.2)
+// Historical pre-fix form (v29.x-dev before a78abf542a; v28.4.2, v26.2.2)
 CMutableTransaction::CMutableTransaction()
     : version(CTransaction::CURRENT_VERSION), nTime(GetAdjustedTimeSeconds()), nLockTime(0) {}
+
+// Current v29.5.0 form (src/primitives/transaction.cpp:67)
+CMutableTransaction::CMutableTransaction()
+    : version(CTransaction::CURRENT_VERSION), nTime(0), nLockTime(0) {}
 ```
 
 In `v13.2.3`, the equivalent constructor uses the older `GetAdjustedTime()` helper:
@@ -23,7 +27,7 @@ CMutableTransaction::CMutableTransaction()
     : nVersion(CTransaction::CURRENT_VERSION), nTime(GetAdjustedTime()), nLockTime(0) {}
 ```
 
-That means a newly constructed v2 transaction is:
+Before `a78abf542a`, a newly constructed v2 transaction was:
 
 ```text
 in memory:      version = 2, nTime = current wall-clock time
@@ -37,7 +41,7 @@ because `SerializeTransaction()` omits `nTime` for legacy versions and `Unserial
 - A default-constructed v2 transaction violates the intended invariant that v2+ transactions have `nTime == 0`.
 - It introduces a wall-clock read into a primitive constructor, making transaction construction non-deterministic for tests and fuzzing.
 - It was the original root cause behind audit finding **F-04**: v2 in-memory `tx.nTime != 0` could corrupt local `Coin.nTime` and PoS kernel hashing.
-- Existing mitigations in `AddCoins()`, `CCoinsViewMemPool` / package mempool paths, and `CheckBlock()` normalize v2+ coin times to zero and guard timestamp checks by version. Those prevent the known consensus divergence, but the constructor remains a latent hazard for any new code that reads `tx.nTime` without checking `tx.version`.
+- Existing mitigations in `AddCoins()` and `CCoinsViewMemPool` / package mempool paths normalize v2+ coin times to zero, while `CheckBlock()` only guards the v1 `bad-tx-time` check by version (`src/validation.cpp:3929`). Those prevent the known consensus divergence, but the constructor remains a latent hazard for any new code that reads `tx.nTime` without checking `tx.version`.
 
 ## History
 
@@ -59,7 +63,7 @@ because `SerializeTransaction()` omits `nTime` for legacy versions and `Unserial
 | `v13.2.3` (`blackcoin-more-132`) | `transaction.cpp:65`, `nTime(GetAdjustedTime())` | **Yes** — `transaction.cpp:83`, `nTime(GetAdjustedTime())` | `2` (`transaction.h:251`) | `tx.nVersion < 2` (`int32_t`) |
 | `v26.2.2` (`blackcoin-more-262`) | `transaction.cpp:68`, `nTime(GetAdjustedTimeSeconds())` | No | `2` (`transaction.h:318`) | `tx.nVersion < 2` (`int32_t`) |
 | `v28.4.2` (`blackcoin-more-284`) | `transaction.cpp:68`, `nTime(GetAdjustedTimeSeconds())` | No | `2` (`transaction.h:319`) | `static_cast<int32_t>(tx.version) < 2` |
-| `v29.x-dev` (this tree — **fixed**) | `transaction.cpp:67`, `nTime(0)` _(was `:68`, `GetAdjustedTimeSeconds()`)_ | No | `2` (`transaction.h:328`) | `static_cast<int32_t>(tx.version) < 2` |
+| `v29.x-dev` / `v29.5.0` (this tree — **fixed** in `a78abf542a`) | `transaction.cpp:67`, `nTime(0)` _(was `:68`, `GetAdjustedTimeSeconds()`)_ | No | `2` (`transaction.h:328`) | `static_cast<int32_t>(tx.version) < 2` |
 
 ### What is `CTransaction::CTransaction()` in `v13.2.3`?
 
@@ -73,7 +77,7 @@ CTransaction::CTransaction()
 
 It creates an empty transaction with the default version and initializes `nTime` from wall-clock time. That constructor existed because `CTransaction` in that era was populated by assignment/deserialization (e.g. a default-constructed object followed by `operator=` from a parsed transaction or `CMutableTransaction`). The assignment operator at line 89 copies `nTime` and copies `tx.hash` directly (it does not call `UpdateHash()`).
 
-By `v26.2.2`, `v28.4.2`, and `v29.x-dev`, `CTransaction` has no default constructor: it is immutable with a precomputed hash and is constructed only from `CMutableTransaction` (see `src/primitives/transaction.cpp:97-98` in `v29.x-dev`). In those versions, `CMutableTransaction()` is the only default-constructed transaction path affected. If the root fix is ever backported to `v13.2.3`, both `CMutableTransaction()` and the default `CTransaction()` constructor must be updated.
+By `v26.2.2`, `v28.4.2`, and `v29.x-dev`, `CTransaction` has no default constructor: it is immutable with a precomputed hash and is constructed only from `CMutableTransaction` (see `src/primitives/transaction.cpp:96-97` in `v29.x-dev`). In those versions, `CMutableTransaction()` is the only default-constructed transaction path affected. If the root fix is ever backported to `v13.2.3`, both `CMutableTransaction()` and the default `CTransaction()` constructor must be updated.
 
 ### Is the older tree safer?
 
@@ -96,7 +100,7 @@ The bug appeared in two stages:
 
 `CheckGlobalsImpl` (in `src/test/fuzz/util/check_globals.cpp`) resets mock time to `0` before every fuzz input and aborts if the target accesses system time. Before the root fix, `CMutableTransaction()` called `GetAdjustedTimeSeconds()`, so targets that default-constructed or deserialized into a default-constructed transaction aborted unless they set mock time first.
 
-Workaround previously applied in affected fuzz targets (now removed everywhere except `coins_view.cpp:48`, which still calls `Consensus::CheckTxInputs()`):
+Workaround previously applied in affected fuzz targets (now removed everywhere except `coins_view.cpp:49`, which still calls `Consensus::CheckTxInputs()`; line 48 is the explanatory comment):
 
 ```cpp
 FUZZ_TARGET(...)
@@ -199,10 +203,10 @@ Recommended regression coverage:
 
 Verified against the current `v29.x-dev` tree:
 
-- **PoW coinbase construction:** `src/node/miner.cpp:218-226` does not assign `coinbaseTx.nTime` on the PoW path (only the PoS branches assign it). With the default constructor changed to `nTime(0)`, v2 PoW coinbases will have `nTime == 0` in memory as intended.
-- **`src/bitcoin-tx.cpp` (implemented):** `MutateTxVersion()` (`:210-229`), `MutateTx()` (`:704-715`), and `CommandLineRawTx()` (`:815,846`) track `std::optional<uint32_t> explicit_time`. An explicit `time=N` (including `0`) or decoded transaction timestamp is preserved regardless of argument order and across `1 → 2 → 1` version toggles; wall-clock time is filled only for a blank v1 transaction without an explicit time, and switching to v2 clears `tx.nTime = 0` without discarding `explicit_time`.
+- **PoW coinbase construction:** `src/node/miner.cpp:218-236` does not assign `coinbaseTx.nTime` on the PoW path (only the PoS branches assign it). With the default constructor changed to `nTime(0)`, v2 PoW coinbases will have `nTime == 0` in memory as intended.
+- **`src/bitcoin-tx.cpp` (implemented):** `MutateTxVersion()` (`:212-233`), `MutateTx()` (`:711-723`), and `CommandLineRawTx()` (`:810-855`) track `std::optional<uint32_t> explicit_time`. An explicit `time=N` (including `0`) or decoded transaction timestamp is preserved regardless of argument order and across `1 → 2 → 1` version toggles; wall-clock time is filled only for a blank v1 transaction without an explicit time, and switching to v2 clears `tx.nTime = 0` without discarding `explicit_time`.
 - **Wallet coinstake `nTime` recovery (verified safe):** `src/wallet/wallet.cpp:1112-1117` (assignment on `1115`) and `:1237-1242` (assignment on `1240`) explicitly repopulate `nTime` for v2 coinstakes loaded from disk/wallet threads. Both are gated by `IsCoinStake() && nTime == 0 && version == 2` and only affect wallet-local `CWalletTx` in-memory state (coinstakes are block-only and are not accepted as loose mempool transactions). `AddCoins()` and `CCoinsViewMemPool` still clamp `coin_time = 0` for v2+, so these assignments do not reintroduce the F-04 consensus-path divergence. Minor note: the checks use `version == 2` rather than `static_cast<int32_t>(version) >= 2`, harmless while `TX_MAX_STANDARD_VERSION == 2`.
-- **No default `CTransaction()` constructor in v26.2.2/v28.4.2/v29.5:** `src/primitives/transaction.cpp:97-98` in `v29.x-dev` (and the equivalent only-converting constructors in `v26.2.2`/`v28.4.2`) defines `CTransaction` only from `CMutableTransaction`; unlike `v13.2.3` (`blackcoin-more-132`, line 83), there is no default `CTransaction()` to update in the newer trees.
+- **No default `CTransaction()` constructor in v26.2.2/v28.4.2/v29.5:** `src/primitives/transaction.cpp:96-97` in `v29.x-dev` (and the equivalent only-converting constructors in `v26.2.2`/`v28.4.2`) defines `CTransaction` only from `CMutableTransaction`; unlike `v13.2.3` (`blackcoin-more-132`, line 83), there is no default `CTransaction()` to update in the newer trees.
 - **Genesis block:** `src/kernel/chainparams.cpp:60-61` already sets `txNew.nTime = nTime` explicitly for the v1 genesis transaction.
 - **Existing F-04 defenses verified:**
   - `AddCoins()` (`src/coins.cpp`): stores `coin_time = 0` for version >= 2.
@@ -210,7 +214,7 @@ Verified against the current `v29.x-dev` tree:
   - `CheckBlock()` (`src/validation.cpp`): v1 timestamp check gated on `static_cast<int32_t>(tx->version) < 2`.
   - `GetMaxTransactionTime()` and `TestPackageTransactions()` (`src/node/miner.cpp`): v1-only handling.
   - `PreChecks()` and `CheckTxInputs()` already fall back correctly when a v2 transaction has `nTime == 0`.
-- **Fuzz workaround status:** Previously applied across 6 target-level calls in 5 fuzz files (`2c2552709f` added `transaction`; `a723da1a30` added the other 5). After applying the `CMutableTransaction()` `nTime(0)` fix, 5 calls (4 files) were removed; only `src/test/fuzz/coins_view.cpp:48` retains `SetMockTime(1610000000)` because `Consensus::CheckTxInputs()` falls back to `GetAdjustedTimeSeconds()` when `nTime == 0` for v2 transactions.
+- **Fuzz workaround status:** Previously applied across 6 target-level calls in 5 fuzz files (`2c2552709f` added `transaction`; `a723da1a30` added the other 5). After applying the `CMutableTransaction()` `nTime(0)` fix, 5 calls (4 files) were removed; only `src/test/fuzz/coins_view.cpp:49` retains `SetMockTime(1610000000)` (line 48 is the explanatory comment) because `Consensus::CheckTxInputs()` falls back to `GetAdjustedTimeSeconds()` when `nTime == 0` for v2 transactions.
 
 ## Workaround inventory
 
@@ -226,7 +230,7 @@ Verified against the current `v29.x-dev` tree:
 
 ### Previously affected non-CI targets (6 targets)
 
-None of these are in the 17-target CI `FUZZ_TARGETS` list (`ci/blackcoin/run-tests.sh:151-169`). With the root `CMutableTransaction()` `nTime(0)` fix applied, they no longer hit `CheckGlobalsImpl` from the default constructor itself (targets calling `CheckTxInputs()` or other clock APIs may still need mock time independently):
+None of these are in the 19-target CI `FUZZ_TARGETS` list (`ci/blackcoin/run-tests.sh:162-183`). With the root `CMutableTransaction()` `nTime(0)` fix applied, they no longer hit `CheckGlobalsImpl` from the default constructor itself (targets calling `CheckTxInputs()` or other clock APIs may still need mock time independently):
 
 - `src/test/fuzz/decode_tx.cpp` — constructs `CMutableTransaction mtx` and `no_witness_mtx` directly.
 - `src/test/fuzz/bloom_filter.cpp` — calls `ConsumeDeserializable<CMutableTransaction>()`, which default-constructs `T obj` before deserialization.
@@ -254,7 +258,7 @@ The correct model is:
 
 `-txversion` is a wallet option (`src/wallet/init.cpp:69`) read by:
 
-- `CreateTransactionInternal()` (`src/wallet/spend.cpp:993`) after
+- `CreateTransactionInternal()` (`src/wallet/spend.cpp:1104`) after
   `coin_control.m_version` overrides, covering wallet spends and
   `FundTransaction()`.
 - `ConstructTransaction()` (`src/rpc/rawtransaction_util.cpp:147`), covering
@@ -276,11 +280,11 @@ v1 consequences:
 - `nTime` is serialized after the version field, is covered by the txid and
   legacy signature hashes, and adds 4 bytes to size/fee estimation.
 - BIP68 relative locktimes are disabled for v1
-  (`src/consensus/tx_verify.cpp:52`), and `OP_CHECKSEQUENCEVERIFY` fails for
+  (`src/consensus/tx_verify.cpp:53`), and `OP_CHECKSEQUENCEVERIFY` fails for
   version `< 2` (`src/script/interpreter.cpp:1802`). Absolute `nLockTime`
   still works.
 - v1 outputs retain `coin.nTime = tx.nTime` instead of normalizing it to zero
-  (`src/coins.cpp:124-126`), so later spends remain subject to the
+  (`src/coins.cpp:122-134` (coin_time at `:128`)), so later spends remain subject to the
   `coin.nTime > nTimeTx` check.
 - `fundrawtransaction` takes the version from its supplied raw transaction;
   PSBT workflows preserve/merge PSBT versions instead of force-applying
@@ -295,17 +299,17 @@ v1 consequences:
   `nTime` is explicitly set to the masked block time
   (`src/node/miner.cpp:247`) for kernel search and block construction, and
   `CreateCoinStake()` saves/restores it around signing
-  (`src/wallet/staking.cpp:561-568`). For v2 it is omitted on the wire;
+  (`src/wallet/staking.cpp:583,590`). For v2 it is omitted on the wire;
   validation falls back to the block timestamp.
 - **Coinbase (PoW, including testnet/regtest):** the PoW coinbase is
   default-constructed and remains version 2. It does not assign `nTime`, so
   after the constructor fix it has `nTime == 0` in memory and on the wire.
   Testnet/regtest permit PoW blocks (`nLastPOWBlock = 0x7fffffff`) and
   use this same path for `generatetoaddress`.
-- **Coinbase (PoS):** default-constructed version 2; the PoS template path
-  explicitly assigns `coinbaseTx.nTime = pblock->nTime` and success propagates
-  `txCoinStake.nTime` into both the coinbase and block time
-  (`src/node/miner.cpp:229-234`, `277-282`).
+- **Coinbase (PoS):** default-constructed version 2; the wallet PoS path
+  propagates `txCoinStake.nTime` into both coinbase and block time
+  (`src/node/miner.cpp:277-282`, assignment at `:281`; `:229-234` is the
+  external template branch).
 - **Genesis coinbase:** explicitly version 1 with `nTime = nTime` for every
   network, including testnet and regtest (`src/kernel/chainparams.cpp:39-87`).
 
@@ -320,14 +324,14 @@ transactions.
 - [x] **Fix the constructor** (`src/primitives/transaction.cpp:67`): defaulted `CMutableTransaction::CMutableTransaction()` to `nTime(0)` and dropped unused `<util/time.h>`.
 - [x] **Add `SetLegacyTransactionTime()` helper** (`src/primitives/transaction.h:460-465`) using signed `static_cast<int32_t>(tx.version) < 2`.
 - [x] **Set explicit time only behind `static_cast<int32_t>(version) < 2` guards:**
-  - `CreateTransactionInternal()` (`src/wallet/spend.cpp:999-1001`, covering `-txversion`, `coin_control.m_version`, and `FundTransaction()` at `:1472`)
+  - `CreateTransactionInternal()` (`src/wallet/spend.cpp:1115-1122`, covering `-txversion`, `coin_control.m_version`, and `FundTransaction()` at `:1592` (version assignment `:1602`))
   - `ConstructTransaction()` (`src/rpc/rawtransaction_util.cpp:148-150`, `-txversion`)
-  - `joinpsbts()` (`src/rpc/rawtransaction.cpp:1721-1752,1786`, tracking `bool has_legacy_input` and preserving the max input v1 `nTime` including all-zero `0`, falling back to `GetAdjustedTimeSeconds()` only when `!has_legacy_input`, and copying `nTime` onto `shuffled_psbt.tx`)
-  - `blackmore-tx` (`src/bitcoin-tx.cpp:210-229,704-715,815,846`) with `std::optional<uint32_t> explicit_time`
+  - `joinpsbts()` (`src/rpc/rawtransaction.cpp:1722-1752,1786-1790` (copy at `:1789`), tracking `bool has_legacy_input` and preserving the max input v1 `nTime` including all-zero `0`, falling back to `GetAdjustedTimeSeconds()` only when `!has_legacy_input`, and copying `nTime` onto `shuffled_psbt.tx`)
+  - `blackmore-tx` (`src/bitcoin-tx.cpp:212-233,711-723,810-855`) with `std::optional<uint32_t> explicit_time`
   - Existing explicit `coinbaseTx.nTime` / `txCoinStake.nTime` assignments in mining/staking kept unchanged.
 - [x] **Keep F-04 defenses unchanged** (`AddCoins()`, `CCoinsViewMemPool`, version-gated `CheckBlock()`/`GetMaxTransactionTime()`/`TestPackageTransactions()`, `PreChecks()`/`CheckTxInputs()` fallback).
 - [x] **Add regression tests:** `transaction_default_time` (`src/test/transaction_tests.cpp`), `create_tx_v1_sets_legacy_time_v2_stays_zero` (`src/wallet/test/spend_tests.cpp`), and `joinpsbts()` non-zero + all-zero v1 `nTime` preservation (`test/functional/rpc_psbt.py:694-729`). _(Automated harness for `ConstructTransaction(-txversion=1)` and `blackmore-tx` remains optional; `blackmore-tx` manual checks passed.)_
-- [x] **Remove unnecessary fuzz mock-time workarounds:** dropped `SetMockTime(1610000000)` + unused `<util/time.h>` from `transaction`, `primitives_transaction`, `script_interpreter` (both targets), and `psbt`; kept in `coins_view.cpp:48` for `Consensus::CheckTxInputs()`.
+- [x] **Remove unnecessary fuzz mock-time workarounds:** dropped `SetMockTime(1610000000)` + unused `<util/time.h>` from `transaction`, `primitives_transaction`, `script_interpreter` (both targets), and `psbt`; kept in `coins_view.cpp:49` for `Consensus::CheckTxInputs()`.
 
 ### B. `v28.4.2` and `v26.2.2` — same fix, adapted to old field names
 
@@ -348,13 +352,13 @@ transactions.
 4. Add regression tests for default constructors, v2 round-trip, and `CCoins::FromTx` normalization.
 5. No fuzz `CheckGlobals` exists here; test with unit/functional checks instead.
 
-### D. Remaining verification
+### D. Post-fix verification (current tree)
 
-- Rebuild `build-asan/` (stale `Dec 29 16:33` binary predated `joinpsbts()` fix) and run full unit/functional suite.
-- Commit the 14 modified files and verify CI `fuzz-asan-ubsan` passes on `transaction`, `primitives_transaction`, `script_interpreter`, `sighash_cache`, `psbt`, and `coins_view` without mock time on the first 5 targets.
+- `a78abf542a` is committed (14 files); local `transaction_tests`, `v2_transaction_tests`, `spend_tests` (16/16) and `rpc_psbt.py --descriptors` passed.
+- CI `fuzz-asan-ubsan` coverage remains governed by the 19-target `FUZZ_TARGETS` list (`ci/blackcoin/run-tests.sh:162-183`).
 
 ## Status
 
 - The `CMutableTransaction()` `nTime(0)` root fix, guarded v1 creation paths (`wallet/spend.cpp`, `rpc/rawtransaction_util.cpp`, `joinpsbts()` `has_legacy_input`, `blackmore-tx` `explicit_time`), and regression tests (`transaction_tests`, `spend_tests`, `rpc_psbt.py`) are committed in `a78abf542a`.
-- 5 of 6 `SetMockTime(1610000000)` fuzz workarounds were removed (`transaction`, `primitives_transaction`, `script_interpreter`/`sighash_cache`, `psbt`); only `coins_view.cpp:48` retains it for `Consensus::CheckTxInputs()`.
-- Verified locally against `build/` (`transaction_tests`, `v2_transaction_tests`, `spend_tests` 16/16; `rpc_psbt.py --descriptors` passed; `blackmore-tx` order-independence passed). Pending `build-asan/` rebuild, commit, and CI `fuzz-asan-ubsan` verification.
+- 5 of 6 `SetMockTime(1610000000)` fuzz workarounds were removed (`transaction`, `primitives_transaction`, `script_interpreter`/`sighash_cache`, `psbt`); only `coins_view.cpp:49` retains it for `Consensus::CheckTxInputs()` (which since `e81518f389` takes an explicit `const Consensus::Params&` in its 7-argument signature at `src/consensus/tx_verify.h:31`).
+- Verified locally against the pre-audit build (`transaction_tests`, `v2_transaction_tests`, `spend_tests` 16/16; `rpc_psbt.py --descriptors` passed; `blackmore-tx` order-independence passed). The fix is committed; no further pending commit step.

@@ -1,8 +1,9 @@
 # P2P Service-Bit Filtering (`-blockunknownservices`)
 
-> **Status:** **IMPLEMENTED & VERIFIED (v2)** on both Blackcoin More `28.4.2` (commit `652198e65a` + cleanup `27a6d189f3`; `denialofservice_tests` `6/6`, `addrman_tests` `23/23`, `p2p_addr_relay.py`, and `rpc_net.py` v1+v2 all passed) and `26.2.2` (backport commit `3ee19313f6` + harness fix `0f40f781fa`; unit tests passed, `p2p_addr_relay.py` and `rpc_net.py` passed, Test Framework Modules `17/17` passed).  
-> **DNS seeds:** Already handled — `blackcoin-seeder` verifies peers via Protocol V3.2 `getheaders` checkpoints and marks incompatible fork nodes `good=0`.  
-> **Test coverage:** Full unit test coverage in `src/test/denialofservice_tests.cpp` (`block_unknown_services` + `stale_tip_peer_management` fix) and `addrman_tests` + functional harness fixes on both `28.4.2` and `26.2.2` (verified on both).
+> **v29.5.0 audit (2027-01-02):** Verified against `v29.x-dev` `741fda8c95`. v2 is present in current `29.5.0` source (`src/protocol.h:373-385`, `src/init.cpp:555-560,1923`, `src/net_processing.cpp:3749-3763,4179-4228,5022-5034`, `src/net.cpp:3511-3538,3540-3567`, `src/addrman.cpp:812-852`); `denialofservice_tests` still has 6 cases at `src/test/denialofservice_tests.cpp:437` (stale-tip test at `:144`). The v1/v2 backport plan below is historical (`28.4.2`/`26.2.2`); current line references for `29.5.0` are in the mapping below.
+> **Status:** **IMPLEMENTED & VERIFIED (v2)** on both Blackcoin More `28.4.2` (commit `652198e65a` + cleanup `27a6d189f3`; `denialofservice_tests` `6/6`, `addrman_tests` `23/23`, `p2p_addr_relay.py`, and `rpc_net.py` v1+v2 all passed) and `26.2.2` (backport commit `3ee19313f6` + harness fix `0f40f781fa`; unit tests passed, `p2p_addr_relay.py` and `rpc_net.py` passed, Test Framework Modules `17/17` passed).
+> **DNS seeds:** Already handled — `blackcoin-seeder` verifies peers via Protocol V3.2 `getheaders` checkpoints and marks incompatible fork nodes `good=0`.
+> **Test coverage:** Full unit test coverage in `src/test/denialofservice_tests.cpp` (`block_unknown_services` at `:437`, `stale_tip_peer_management` at `:144`) and `addrman_tests` + functional harness fixes on both `28.4.2` and `26.2.2` (verified on both).
 
 ## Context
 
@@ -58,7 +59,9 @@ static bool HasForbiddenServiceBits(ServiceFlags services)
 }
 ```
 
-## Implemented Changes (v1 — commit `1ab5f9bf4a`)
+## Historical v1 Implementation (commit `1ab5f9bf4a`)
+
+> The following describes the original v1 behavior only. Current v2 behavior supersedes it: the `VERSION` check runs **after** `SetServices()` and calls `Discourage()` plus disconnect (`src/net_processing.cpp:3754-3762`), `GETADDR` filters forbidden entries (`:5022-5034`), and feeler/outbound selection filters them in `src/net.cpp:3511-3538`. Current `29.5.0` line mappings: `src/protocol.h:373-385`, `src/init.cpp:555-560,1923`, `src/net.h:1083,1121,1534`, `src/net_processing.h:97`, `src/node/peerman_args.cpp:27-28`, `src/net.cpp:2783,2833,3511-3567`, `src/addrman.cpp:812-852`, `src/net_processing.cpp:3749-3763,4179-4228,5022-5034`.
 
 | File                        | Implementation                                                                                                                                          |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -147,7 +150,7 @@ Reviewing commit `1ab5f9bf4a` against both `blackcoin-more-284` and `blackcoin-m
    - **Problem in v1:** Pre-existing polluted `peers.dat` entries (and `anchors.dat` entries) with bit 24 set still pass `HasAllDesirableServiceFlags()`, so `ThreadOpenConnections()` keeps opening TCP + BIP324 v2 connections to them only to drop them at `VERSION`. Likewise, returning _before_ `m_addrman.SetServices()` prevents `addrman` from ever learning that an outbound address advertises forbidden bits.
    - **Fix:**
      - In `CConnman::ThreadOpenConnections()` (`28.4`: `src/net.cpp:2681, 2700, 2729`; `26.2`: `src/net.cpp:2647, 2666, 2713`), skip any `addr` where `m_block_unknown_services && HasForbiddenServiceBits(addr.nServices)` for anchors, full-relay, block-relay, and feeler connections.
-     - **Feeler tried-table collision safety (`CConnman::SelectFeelerAddress()`):** Extracted into a private helper (`28.4`: `src/net.cpp:3434-3461`) so unit tests can exercise it directly. When `addrman.SelectTriedCollision()` returns a forbidden tried-table incumbent, check `m_block_unknown_services && HasForbiddenServiceBits(addr.nServices)` **before** `AlreadyConnectedToAddress(addr)` — do **not** call `addrman.Good(addr)` (even if an exempt manual/`NoBan` connection shares that IP) and do **not** `continue` (which would leave `m_tried_collisions` unresolved and dead-loop up to `nTries == 100`). Instead fall back immediately to `addrman.Select(true)` so the feeler probes a new-table address while `ResolveCollisions_()` (`src/addrman.cpp:904-965`) evicts the untested forbidden incumbent.
+     - **Feeler tried-table collision safety (`CConnman::SelectFeelerAddress()`):** Extracted into a private helper (current `29.5.0`: `src/net.cpp:3511-3538`; historical `28.4`: `src/net.cpp:3434-3461`) so unit tests can exercise it directly. When `addrman.SelectTriedCollision()` returns a forbidden tried-table incumbent, check `m_block_unknown_services && HasForbiddenServiceBits(addr.nServices)` **before** `AlreadyConnectedToAddress(addr)` — do **not** call `addrman.Good(addr)` (even if an exempt manual/`NoBan` connection shares that IP) and do **not** `continue` (which would leave `m_tried_collisions` unresolved and dead-loop up to `nTries == 100`). Instead fall back immediately to `addrman.Select(true, networks)` (`src/net.cpp:3511-3538`) so the feeler probes a new-table address while `ResolveCollisions_()` (`src/addrman.cpp:915-978`) evicts the untested forbidden incumbent.
      - **Do NOT modify `HasAllDesirableServiceFlags()`:** `ExpectServicesFromConn() && !HasAllDesirableServiceFlags(nServices)` runs in `VERSION` even for `NoBan` outbound peers, so overloading `HasAllDesirableServiceFlags()` would break the `NoBan` exemption.
      - In `VERSION` handling (`28.4`: `src/net_processing.cpp:4084-4094`; `26.2`: `src/net_processing.cpp:3713-3723`), call `m_addrman.SetServices(pfrom.addr, nServices)` for outbound peers **before** disconnecting so `addrman` records the forbidden bits (when the address is present in `addrman`) and stops re-selecting that address.
 
@@ -247,12 +250,12 @@ Below is the exact line-by-line placement for every change across both branches:
 
 - **Pre-quota `GETADDR` filtering (`src/addrman.h`, `src/addrman_impl.h`, `src/addrman.cpp`, `src/net.h`, `src/net.cpp`):**
   - Add `const bool exclude_forbidden_services = false` to `AddrMan::GetAddr()`, `AddrManImpl::GetAddr()`, `AddrManImpl::GetAddr_()`, and both `CConnman::GetAddresses()` overloads (default `false` preserves unfiltered `getnodeaddresses` RPC diagnostics).
-  - Inside `AddrManImpl::GetAddr_()` (`28.4.2`: `src/addrman.cpp:840`), skip before `addresses.push_back(ai)`:
+  - Inside `AddrManImpl::GetAddr_()` (`28.4.2`: `src/addrman.cpp:812-852`), skip before `addresses.push_back(ai)`:
     ```cpp
     // blackcoin: filter forbidden experimental service bits before counting toward the reply quota
     if (exclude_forbidden_services && HasForbiddenServiceBits(ai.nServices)) continue;
     ```
-  - In `CConnman::GetAddresses(CNode&, ...)` (`28.4.2`: `src/net.cpp:3483`), include `.Write(static_cast<uint64_t>(exclude_forbidden_services))` in `cache_id` and forward `exclude_forbidden_services` when populating `cache_entry.m_addrs_response_cache`.
+  - In `CConnman::GetAddresses(CNode&, ...)` (`29.5.0`: `src/net.cpp:3540-3567`; historical `28.4.2`: `:3483`), include `.Write(static_cast<uint64_t>(exclude_forbidden_services))` in `cache_id` and forward `exclude_forbidden_services` when populating `cache_entry.m_addrs_response_cache`.
 - **Anchor selection in `CConnman::ThreadOpenConnections()`:**
   - `28.4.2`: `:2680-2682` (add alongside `!m_msgproc->HasAllDesirableServiceFlags(addr.nServices)`).
   - `26.2.2`: `:2646-2648` (add alongside `!HasAllDesirableServiceFlags(addr.nServices)`).
@@ -266,16 +269,16 @@ Below is the exact line-by-line placement for every change across both branches:
   - Place the forbidden-bits check **before** `AlreadyConnectedToAddress(addr)` so an existing manual/`NoBan` connection on a polluted tried incumbent cannot refresh it via `addrman.Good(addr)`:
   ```cpp
   if (!addr.IsValid()) {
-      return addrman.Select(true);
+      return addrman.Select(true, networks);
   } else if (m_block_unknown_services && HasForbiddenServiceBits(addr.nServices)) {
       // blackcoin: check forbidden service bits before AlreadyConnectedToAddress() so an
       // existing manual/NoBan connection to a polluted incumbent cannot refresh it
       // via addrman.Good(). Leave the collision unresolved for ResolveCollisions_()
       // to evict and fall back to a new-table address for this feeler.
-      return addrman.Select(true);
+      return addrman.Select(true, networks);
   } else if (AlreadyConnectedToAddress(addr)) {
       addrman.Good(addr);
-      return addrman.Select(true);
+      return addrman.Select(true, networks);
   }
   return {addr, addr_last_try};
   ```
@@ -320,7 +323,7 @@ _(Do **not** modify `HasAllDesirableServiceFlags()` — `ExpectServicesFromConn(
    }
    ```
    _(Runs **after** outbound `m_addrman.SetServices()` so `addrman` records the forbidden bits when the address is already present in `addrman`, and **before** `PushNodeVersion()`, `VERACK`, `GETADDR`, `AddTimeData()`, and `m_addrman.Good()`.)_
-2. **`ADDR` / `ADDRV2` handler (`28.4.2`: `:4511-4562`; `26.2.2`: `:4126-4172`):**
+2. **`ADDR` / `ADDRV2` handler (`29.5.0`: `src/net_processing.cpp:4179-4228`; historical `28.4.2`: `:4511-4562`; `26.2.2`: `:4126-4172`):**
    - Declare `uint64_t num_forbidden_services = 0;` next to `num_proc` and `num_rate_limit`.
    - Inside the loop (after rate-limiting, before `MayHaveUsefulAddressDB`):
      ```cpp
@@ -334,7 +337,7 @@ _(Do **not** modify `HasAllDesirableServiceFlags()` — `ExpectServicesFromConn(
      LogPrint(BCLog::NET, "Received addr: %u addresses (%u processed, %u rate-limited, %u forbidden-services) from peer=%d\n",
               vAddr.size(), num_proc, num_rate_limit, num_forbidden_services, pfrom.GetId());
      ```
-3. **`GETADDR` handler (`28.4.2`: `:5458-5470`; `26.2.2`: `:5071-5077`):**
+3. **`GETADDR` handler (`29.5.0`: `src/net_processing.cpp:5022-5034`; historical `28.4.2`: `:5458-5470`; `26.2.2`: `:5071-5077`):**
    ```cpp
    // blackcoin: pass block_unknown_services into GetAddresses() to filter before 23% quota
    if (pfrom.HasPermission(NetPermissionFlags::Addr)) {
@@ -404,7 +407,7 @@ Both `addnode <ip> add` and `addnode <ip> onetry` create a `ConnectionType::MANU
 
 ### Pre-Implementation Audit
 
-- Audited `src/test/` and `test/functional/` in `28.4.2`: **zero** existing tests inject service bits in `24–31` expecting acceptance under defaults (`test/functional/rpc_net.py:275` tests bits `4` and `63`, both outside `24–31`).
+- Audited `src/test/` and `test/functional/` in `28.4.2`: **zero** existing tests inject service bits in `24–31` expecting acceptance under defaults (`test/functional/rpc_net.py:274-276` tests bits `4` and `63`, both outside `24–31`).
 
 ### Unit Test Coverage (`./src/test/test_blackmore -t denialofservice_tests -l test_suite`)
 
@@ -431,9 +434,9 @@ All **6/6** cases in `denialofservice_tests` passed (`*** No errors detected`) o
 
 ### Incidental Findings Fixed During Verification (`28.4.2` & `26.2.2`)
 
-- **`denialofservice_tests/stale_tip_peer_management` (`28.4.2` `:154`; `26.2.2` `:156`):** Failed pre-existing because `time_later` advanced by `3 * nTargetSpacing + 1s` (`193s`), which is less than `STALE_CHECK_INTERVAL` (`10min` = `600s`, restored in `1bf443bbb0`), causing `CheckForStaleTipAndEvictPeers()` to return early. Fixed to `std::max(3 * nTargetSpacing, 10min) + 1s` (`601s`) on both branches.
+- **`denialofservice_tests/stale_tip_peer_management` (`29.5.0` `src/test/denialofservice_tests.cpp:144`; historical `28.4.2` `:154`; `26.2.2` `:156`):** Failed pre-existing because `time_later` advanced by `3 * nTargetSpacing + 1s` (`193s`), which is less than `STALE_CHECK_INTERVAL` (`10min` = `600s`, restored in `1bf443bbb0`), causing `CheckForStaleTipAndEvictPeers()` to return early. Fixed to `std::max(3 * nTargetSpacing, 10min) + 1s` (`601s`) on both branches.
 - **`g_relax_network_mask` (`28.4.2` `src/netgroup.{h,cpp}` only):** Removed the unused dev-only `/32` & `/128` subnet toggle completely, restoring upstream `/16` & `/32` grouping and fixing 6 bucketing/collision/eviction tests in `addrman_tests`. (`26.2.2` never had this toggle.)
-- **`addrman_tests` port-`15714` bucket IDs (`28.4.2` `:465, 593`; `26.2.2` `:446, 574`):** Updated the 2 stale Bitcoin port-`8333` bucket IDs (`40` → `120`, `236` → `53`) for Blackcoin port `15714` on both branches.
+- **`addrman_tests` port-`15714` bucket IDs (`29.5.0` `src/test/addrman_tests.cpp:481,609`; historical `28.4.2` `:465,593`; `26.2.2` `:446,574`):** Updated the 2 stale Bitcoin port-`8333` bucket IDs (`40` → `120`, `236` → `53`) for Blackcoin port `15714` on both branches.
 - **`DecodeTxDoc()` optional `"time"` (`28.4.2` `src/rpc/rawtransaction.cpp:106`; `26.2.2` `:105`):** Marked `"time"` as `/*optional=*/true` (`"The transaction time (for legacy transactions with signed version < 2) or the block time (for confirmed transactions)"`) so `decoderawtransaction` passes `-rpcdoccheck=1` on v2 transactions while accurately documenting `getrawtransaction` confirmed v2 results.
 - **Regtest functional test harness (`test/functional/`):** Fixed `MAGIC_BYTES` (including `26.2.2`'s `0x70 0x32` mainnet typo), `CTransaction._has_legacy_time()` on `28.4.2` (`26.2.2` already unpacked `<i`), `P2P_SERVICES`, Blackcoin bech32 HRPs, cached Taproot `MiniWallet` coinbases, and `rpc_net.py` (`minfeefilter` & port-`15714` assertions) on both branches.
 - **`TestNode` `v2transport` initialization (`26.2.2` commit `0f40f781fa`):** Added the missing `v2transport=False` parameter to `TestNode.__init__()`, passed `v2transport=self.options.v2transport` when creating test nodes, and ignored the option for pre-26 binaries to match 28.4 behavior; this fixes the functional-runner `NameError` during cache setup.

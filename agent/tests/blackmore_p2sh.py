@@ -20,7 +20,7 @@ TESTNET_WIF_PREFIX = 0xEF   # 239
 class RPCClient:
     def __init__(self, url: str, user: str, password: str, wallet: str | None = None):
         if not url or "<" in url:
-            raise SystemExit("Set --rpc-url (or RPC_URL env var) to your node RPC URL, e.g. http://127.0.0.1:25715/")
+            raise SystemExit("Set --rpc-url (or RPC_URL env var) to your node RPC URL, e.g. http://127.0.0.1:15715/ (mainnet) or :25715/ (testnet)")
         self.url = url.rstrip("/")
         self.user = user
         self.password = password

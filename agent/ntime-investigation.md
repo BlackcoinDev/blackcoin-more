@@ -1,8 +1,8 @@
 # nTime / Block Time / nTimeSmart Investigation
 
-**Last updated:** 2026-12-17
-**Status:** Original block 5944947 regression is fixed on current `26.2.2` (`26.x`) and `28.4.2` (`28.x` / `v28.x-dev`). This document was updated because the earlier July 2026 version still described the intermediate reverted state and no longer matched the current code.
-**Scope:** Current `26.2.2`, current `28.4.2`, and relevant historical July 2026 changes.
+**Last updated:** 2027-01-02 (v29.5.0 audit)
+**Status:** Original block 5944947 regression is fixed on current `29.5.0` (`v29.x-dev` `741fda8c95`), `v28.4.3`/`v28.x-dev`, and `26.2.2` (`26.x`). This document was updated because the earlier July 2026 version still described the intermediate reverted state; the `e81518f389` kernel Params refactor also changed `CheckTxInputs()` and `CTxMemPool::check()` signatures.
+**Scope:** Current `29.5.0`, `v28.4.3`/`28.x-dev`, `26.2.2`, and relevant historical July 2026 changes.
 
 ---
 
@@ -16,7 +16,7 @@ The original failure was a v2 transaction spending a v2 output in the same block
 
 Current code resolves this by keeping the consensus UTXO representation deterministic while using deterministic block time where the current protocol requires it:
 
-1. `AddCoins()` stores `Coin.nTime = 0` for all v2+ transactions in both branches.
+1. `AddCoins()` stores `Coin.nTime = 0` for all v2+ transactions in current code (`src/coins.cpp:122-134`, `coin_time` at `:128`).
 2. `CCoinsViewMemPool::GetCoin()` and `PackageAddTransaction()` likewise use `0` for v2+ coins.
 3. `CheckTxInputs()` accepts an optional `int64_t nBlockTime` parameter on both branches.
 4. Block validation passes `pindex->GetBlockTime()` for Protocol V3.2 blocks; mempool validation passes the next-block timestamp; `CTxMemPool::check()` receives the same timestamp.
@@ -113,7 +113,7 @@ This is also why `const uint32_t coin_time = ... ? 0 : tx.nTime` matters for loc
 
 ## 4. Current `CheckTxInputs()` Behavior
 
-Both current branches have the same six-argument `CheckTxInputs()` signature:
+Current `29.5.0` has the seven-argument `CheckTxInputs()` signature (the `const Consensus::Params& consensus` parameter was added by `e81518f389`):
 
 ```cpp
 bool Consensus::CheckTxInputs(
@@ -122,6 +122,7 @@ bool Consensus::CheckTxInputs(
     const CCoinsViewCache& inputs,
     int nSpendHeight,
     CAmount& txfee,
+    const Consensus::Params& consensus,
     int64_t nBlockTime = 0);
 ```
 
@@ -132,7 +133,6 @@ int64_t nTimeTx = tx.nTime;
 if (!nTimeTx && static_cast<int32_t>(tx.version) >= 2)
     nTimeTx = nBlockTime ? nBlockTime : GetAdjustedTimeSeconds();
 
-const Consensus::Params& consensus = ::Params().GetConsensus();
 const bool is_v3_2 = nBlockTime && consensus.IsProtocolV3_2(nBlockTime);
 const int64_t nRuleTime = is_v3_2 ? nBlockTime : nTimeTx;
 const int nMaturity = (is_v3_2 || consensus.IsProtocolV3_1(nTimeTx))
@@ -164,11 +164,11 @@ const int64_t nMempoolBlockTime = tip
 
 **Mempool consistency check (`CTxMemPool::check`)**
 
-Both branches pass `nBlockTime` into `CheckTxInputs()` from `CTxMemPool::check()`; the timestamp is supplied by the validation callers (`ActivateBestChainStep()` and `ProcessTransaction()`).
+`CTxMemPool::check(coins_tip, spendheight, const Consensus::Params& consensus, nBlockTime)` passes both `consensus` and `nBlockTime` into `CheckTxInputs()` (`src/txmempool.h:455`, `src/txmempool.cpp:695,784`); the timestamp is supplied by the validation callers (`ActivateBestChainStep()` and `ProcessTransaction()` at `src/validation.cpp:3176,4621`).
 
 ### 4.2 What remains true for v2 inputs
 
-The `coin.nTime > nTimeTx` check is still present, but for v2+ inputs:
+The `coin.nTime > nTimeTx` check is still present (`src/consensus/tx_verify.cpp:203`, currently marked `// blackcoin: todo remove or change dead code.`), but for v2+ inputs:
 
 - `coin.nTime == 0`
 - `nTimeTx` is either the supplied block time or the wall-clock fallback
@@ -178,7 +178,7 @@ Therefore the timestamp check remains effectively a v1-input check. This is the 
 
 ### 4.3 Maturity and fee rule selection
 
-The deterministic `nBlockTime` path is also used to select Protocol V3.2 maturity and minimum-fee rules in block validation. The pre-V3.1 maturity behavior is preserved as `0` in the current code comment and logic.
+The deterministic `nBlockTime` path is also used to select Protocol V3.2 maturity and minimum-fee rules in block validation (`src/consensus/tx_verify.cpp:182-192,228`, with `GetMinFee(..., consensus)` in `src/consensus/minfee.cpp:18-45`). The pre-V3.1 maturity behavior is preserved as `0` in the current code comment and logic.
 
 ---
 
@@ -186,7 +186,7 @@ The deterministic `nBlockTime` path is also used to select Protocol V3.2 maturit
 
 ### 5.1 `CheckBlock()`
 
-Current code gates `bad-tx-time` on Protocol V3.2 and applies it only to v1 transactions (28.4.2 shown; 26.2.2 uses `tx->nVersion`):
+Current `29.5.0` gates `bad-tx-time` on Protocol V3.2 and applies it only to v1 transactions (`src/validation.cpp:3929`; historical 26.2.2 used `tx->nVersion`):
 
 ```cpp
 if (consensusParams.IsProtocolV3_2(block.GetBlockTime()) &&
@@ -212,7 +212,7 @@ This keeps v2+ transactions from influencing block timestamps through an in-memo
 
 Wallet code uses `nTimeSmart` for transaction-time heuristics and for constructing `Coin` objects passed to signing. It is not the consensus UTXO `Coin.nTime`.
 
-- Current `28.4.2` forces `nTimeSmart = blocktime` for confirmed coinstakes and includes v2-coinstake `nTime` recovery in wallet loading.
+- Current `29.5.0`/`28.4.3` forces `nTimeSmart = blocktime` for confirmed coinstakes and includes v2-coinstake `nTime` recovery/recomputation in wallet loading and confirmation (`src/wallet/wallet.cpp:1112-1117,1130-1134,1237-1242`).
 - Current `26.2.2` retains the older generic `ComputeTimeSmart()` behavior and does not contain those later v28-specific coinstake recovery additions.
 
 Do **not** document the old invariant:
@@ -233,7 +233,7 @@ Those are separate concepts and should remain separate.
 
 ## 6. Coinstatsindex / Muhash Notes
 
-Current `28.4.2` coinstatsindex work is coinstake-aware:
+Current `29.5.0`/`28.4.3` coinstatsindex work is coinstake-aware:
 
 - `TxOutSer()` encodes `fCoinBase` and `fCoinStake` in separate low bits: `(height << 2) | coinbase_bit | coinstake_bit`
 - `nTime` is intentionally excluded from the muhash serialization
@@ -265,7 +265,7 @@ Policy rejects `WITNESS_UNKNOWN` outputs from standard mempool acceptance. `WITN
 
 ### 7.3 Consensus creation and spending rules
 
-Current branches use Protocol V3.2 gating rather than chain-type-specific Taproot/SegWit activation branches:
+Current `29.5.0` uses Protocol V3.2 gating rather than chain-type-specific Taproot/SegWit activation branches:
 
 ```cpp
 if (chainman.GetConsensus().IsProtocolV3_2(block.GetBlockTime())) {

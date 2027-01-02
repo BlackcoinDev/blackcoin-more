@@ -1,8 +1,10 @@
-# Blackcoin More v28.4.0 Release Notes
+# Blackcoin More v28.4.0 Release Notes (Historical — current release is 29.5.0)
 
-**Release Date:** 2026-07-29
+> **v29.5.0 audit note (2027-01-02):** This file contains **historical v28.4.0 release notes**, not current release notes for `v29.5.0` (see `CHANGELOG.md` and `agent/cross_review_26.x_28.x_29.x.md`). Factual/version claims below have been corrected for historical accuracy where source disproved them, and current-tree status is noted inline.
+
+**Release Date:** 2026-09-21 (tag `v28.4.0`, commit `5756950731`; historical record; previous text incorrectly said 2026-07-29)
 **Base Version:** Bitcoin Core 28.4.0 + Blackcoin extensions
-**Previous Version:** Blackcoin More v262 (June 2026)
+**Previous Blackcoin line:** `v26.2.x` (see `CHANGELOG.md`; historical record; earlier text incorrectly dated v26.2.0 to June 2026)
 
 ---
 
@@ -24,8 +26,8 @@ This release represents a major architectural upgrade from v262, building on Bit
 
 ### 2. Network Security Enhancements
 
-- **Anti-sybil protection:** `g_relax_network_mask` defaults to `true` (intentional testing choice; should be `false` in production builds)
-- **Header spam protection:** Added Qtum-style header spam filter (avg > 2 blocks/sec triggers disconnect)
+- **Anti-sybil protection:** Historical `g_relax_network_mask` was `false` in tag `v28.4.0` (`src/netgroup.cpp:15` in that tag) and the toggle was **removed entirely** in `27a6d189f3`; current source has no such symbol.
+- **Header spam protection:** Added Qtum-style header spam filter using `CNodeHeaders::updateState()` thresholds (`DEFAULT_HEADER_SPAM_FILTER_MAX_SIZE=2000`, `MAX_AVG=10`; current `src/net_processing.h:46-49`, `src/net_processing.cpp:545-554`), not an “avg > 2 blocks/sec” heuristic.
 - **Peer management:** Increased protected outbound peers from 4 to 8
 - **Rolling checkpoints:** Added rolling checkpoint validation for enhanced security
 
@@ -38,12 +40,12 @@ This release represents a major architectural upgrade from v262, building on Bit
   - `SCRIPT_VERIFY_TAPROOT` added to `STANDARD_SCRIPT_VERIFY_FLAGS`
   - `SCRIPT_VERIFY_CHECKSEQUENCEVERIFY` and `SCRIPT_VERIFY_WITNESS` moved to `MANDATORY_SCRIPT_VERIFY_FLAGS`
   - Enhanced `VerifyScript` with proper `PrecomputedTransactionData`
-- **Stake kernel caching:** New `stakeCache` mechanism reduces coinstake creation time from ~100s to <100ms
+- **Stake kernel caching:** The ~100s→<100ms comment in `src/wallet/staking.cpp:364-366` refers to using `CWalletTx`/`mapWallet` instead of `g_txindex->FindTx`; `-stakecache` is an optional optimization defaulting to **false** (`src/node/miner.h:51`, `src/wallet/staking.cpp:345-350`) and should not be credited for that speedup.
 
 #### Transaction Version Handling
 
 - **V2 transaction support:** Proper handling of `tx.version >= 2` (was `tx.nVersion`)
-- **Time serialization:** Uses `GetAdjustedTimeSeconds()` for v2 txs (was `GetAdjustedTime()`)
+- **Time serialization:** v2+ transactions **omit** `nTime` on the wire and deserialize to `nTime == 0` (`src/primitives/transaction.h:233-238,278-281`); `GetAdjustedTimeSeconds()` is used only as a fallback `nTimeTx` in mempool/pre-V3.2 evaluation (`src/validation.cpp:802-805`, `src/consensus/tx_verify.cpp:178-180`). The earlier claim was incorrect.
 - **COutPoint modernization:** `COutPoint::hash` now typed as `Txid` (was `uint256`)
 - **Script validation:** Enhanced P2SH and witness script handling
 
@@ -61,7 +63,7 @@ This release represents a major architectural upgrade from v262, building on Bit
 - **Input combining:** Fixed COutPoint comparison (was comparing only tx hash, now full `COutPoint`)
 - **P2PK legacy support:** Automatic upgrade of P2PK kernels to P2PKH rewards
 - **Staking thresholds:** Reduced `GetStakeCombineThreshold` from 500 to 250 BLK
-- **Time validation:** Prevents coinstakes with `nTime <= MTP` (bad-txns-time-earlier-than-input)
+- **Time validation:** Rejects coinstakes with timestamp not after MTP (`CreateCoinStake` `src/wallet/staking.cpp:442-446`; block/tx time checks use distinct reasons). `bad-txns-time-earlier-than-input` (`src/consensus/tx_verify.cpp:203-204`) is the input coin-vs-tx timestamp check, not the MTP/coinstake check.
 - **Cache management:** Automatic stake cache clearing when size grows too large
 
 #### Key Pool Management
@@ -72,7 +74,7 @@ This release represents a major architectural upgrade from v262, building on Bit
 
 #### Address Type Support
 
-- **New address types:** Added `PayToAnchor` (ANCHOR) support
+- **New address types:** P2A/`PayToAnchor` is **not** supported: `Solver()` returns `WITNESS_UNKNOWN` (`src/script/solver.cpp:155-172`) and `IsStandard()` rejects it (`src/policy/policy.cpp:101-103`); `DecodeDestination()` rejects non-32-byte v1/P2A (`src/key_io.cpp:191-201`; tests assert P2A is disabled, `src/test/script_standard_tests.cpp:132-136`). Dead `PayToAnchor`/`TxoutType::ANCHOR` scaffolding has been removed on both `v29.x-dev` and `v28.x-dev` (only low-level `CScript::IsPayToAnchor()` remains for `#33105`'s `SpendsNonAnchorWitnessProg()`).
 - **Witness types:** Full P2WPKH, P2WSH, P2TR support
 - **ExtractDestination hack:** Reinterpretation of P2PK scripts for display consistency
 
@@ -80,9 +82,9 @@ This release represents a major architectural upgrade from v262, building on Bit
 
 #### Transaction Sending
 
-- **Burn RPC modernization:** Migrated to native `SendMoney` (Bitcoin Core 28.x style)
+- **Burn RPC modernization:** `burnwallet()` still calls `CreateTransaction` directly (`src/wallet/rpc/spend.cpp:237-317`; send call at `:311`); it was **not** migrated to `SendMoney` (used by other RPCs at `:138`).
 - **Fee handling:** Enhanced fee estimation and relay fee logic
-- **OptimizeUTXO:** Fixed weight checking to prevent oversized transactions
+- **OptimizeUTXO:** Historical v28.4.0 did **not** contain the max-vsize guard (the fix landed in `f6327747d3`, 2026-12-15, after v28.4.0); current `optimizeutxoset` rejects oversized/fee-impossible plans (`src/wallet/rpc/spend.cpp:458-466`).
 - **SendMoneyToScript:** Replaced with modern Bitcoin Core transaction building
 
 #### Blockchain RPCs
@@ -207,8 +209,8 @@ This release represents a major architectural upgrade from v262, building on Bit
 
 ### Protocol Parameters
 
-- **SegWit activation:** Activated at block 5,805,000 (June 20, 2025)
-- **Taproot activation:** Framework implemented, deployment pending
+- **SegWit activation:** Activated at block `5,805,000` on **2026-03-21 19:38:24 UTC**; signaling began 2025-06-20 (`CHANGELOG.md:290`).
+- **Taproot activation:** Framework was implemented in v28.4.0; **current** mainnet Taproot is active at height `6,165,000` (`src/kernel/chainparams.cpp:197`), testnet at `2,865,000`.
 - **Difficulty adjustment:** Enhanced difficulty retargeting algorithms
 
 ### Mempool Policy
@@ -235,7 +237,7 @@ This release represents a major architectural upgrade from v262, building on Bit
 
 ### Known Issues
 
-1. **OptimizeUTXO weight check:** Large amounts may produce oversized transactions (batching needed)
+1. **OptimizeUTXO weight check:** Historical issue; current `optimizeutxoset` rejects oversized/fee-impossible plans (`src/wallet/rpc/spend.cpp:458-466`) with an error rather than constructing an oversized transaction — very large amounts must be batched manually.
 2. **Duplicate staking:** Same wallet on multiple nodes produces different coinstakes (user education needed)
 3. **nSearchInterval edge case:** Low-difficulty PoS may have rejected blocks (all versions affected)
 

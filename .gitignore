@@ -71,6 +71,7 @@ src/qt/bitcoin-qt.includes
 *.pb.cc
 *.pb.h
 *.dat
+!test/functional/data/*.dat
 
 *.log
 *.trs

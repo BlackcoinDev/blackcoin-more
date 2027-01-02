@@ -40,7 +40,7 @@ RECORD_OVERFLOW_DATA = 3
 
 # Some magic numbers for sanity checking
 BTREE_MAGIC = 0x053162
-DB_VERSION = 9
+DB_VERSIONS = (9, 10)  # Blackcoin: v9 = BDB 5.3 (v1.2.x) / upstream BDB 4.8; v10 = BDB 6.2.38
 SUBDATABASE_NAME = b'main'
 
 # Deserializes an internal, leaf or overflow page into a dict.
@@ -125,7 +125,7 @@ def dump_meta_page(page):
 
     assert magic == BTREE_MAGIC, 'bdb magic does not match bdb btree magic'
     assert pg_type == BTREE_META, 'Metadata page is not a btree metadata page'
-    assert version == DB_VERSION, 'Database too new'
+    assert version in DB_VERSIONS, f'Unsupported database version {version}'
 
     # btree metadata
     btree_meta_page = page[72:512]

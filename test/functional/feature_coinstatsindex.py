@@ -11,6 +11,7 @@ the index.
 
 from decimal import Decimal
 import platform
+import shutil
 
 from test_framework.blocktools import (
     COINBASE_MATURITY,
@@ -58,6 +59,7 @@ class CoinStatsIndexTest(BitcoinTestFramework):
         self._test_index_rejects_hash_serialized()
         self._test_init_index_after_reorg()
         self._test_rewind_after_kill()
+        self._test_restart_after_chainstate_reset()
 
     def block_sanity_check(self, block_info, block_subsidy=POW_SUBSIDY):
         assert_equal(
@@ -366,6 +368,36 @@ class CoinStatsIndexTest(BitcoinTestFramework):
         res_indexed = index_node.gettxoutsetinfo(hash_type='muhash', use_index=True)
         res_live = index_node.gettxoutsetinfo(hash_type='muhash', use_index=False)
         assert_equal(res_indexed['muhash'], res_live['muhash'])
+
+    def _test_restart_after_chainstate_reset(self):
+        self.log.info("Test BaseIndex restart after blocks/chainstate reset with persisted txindex (non-BDB Rewind(nullptr) regression)")
+        index_node = self.nodes[1]
+        # Ensure txindex is active and synced beyond genesis before reset.
+        self.restart_node(1, extra_args=["-txindex", "-coinstatsindex"])
+        self.wait_until(lambda: index_node.getindexinfo()['txindex']['synced'] is True)
+        self.wait_until(lambda: index_node.getindexinfo()['coinstatsindex']['synced'] is True)
+        self.stop_node(1)
+
+        # Wipe blocks/ and chainstate/ while keeping indexes/txindex intact.
+        # On restart, BaseIndex::Init() falls back to height 0 (genesis) and
+        # BlockConnected() is invoked for genesis (pindex->pprev == nullptr),
+        # which previously crashed with SIGSEGV in BaseIndex::Rewind(..., nullptr).
+        shutil.rmtree(index_node.blocks_path)
+        shutil.rmtree(index_node.chain_path / 'chainstate')
+        shutil.rmtree(index_node.chain_path / 'indexes' / 'coinstats', ignore_errors=True)
+
+        self.start_node(1, extra_args=["-txindex", "-coinstatsindex"])
+        assert_equal(index_node.getblockcount(), 0)
+        self.wait_until(lambda: index_node.getindexinfo()['txindex']['synced'] is True)
+        self.wait_until(lambda: index_node.getindexinfo()['coinstatsindex']['synced'] is True)
+        assert_equal(index_node.getindexinfo()['txindex']['best_block_height'], 0)
+        assert_equal(index_node.getindexinfo()['coinstatsindex']['best_block_height'], 0)
+
+        blocks = self.generatetoaddress(index_node, 2, getnewdestination()[2], sync_fun=self.no_op)
+        self.wait_until(lambda: index_node.getindexinfo()['txindex']['best_block_height'] == 2)
+        self.wait_until(lambda: index_node.getindexinfo()['coinstatsindex']['best_block_height'] == 2)
+        coinbase_txid = index_node.getblock(blocks[-1])['tx'][0]
+        assert_equal(index_node.getrawtransaction(coinbase_txid, True)['blockhash'], blocks[-1])
 
 
 if __name__ == '__main__':

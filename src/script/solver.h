@@ -22,7 +22,6 @@ class CPubKey;
 enum class TxoutType {
     NONSTANDARD,
     // 'standard' transaction types:
-    ANCHOR, //!< anyone can spend script
     PUBKEY,
     PUBKEYHASH,
     SCRIPTHASH,

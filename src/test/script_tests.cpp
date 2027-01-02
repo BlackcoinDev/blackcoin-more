@@ -1286,7 +1286,7 @@ BOOST_AUTO_TEST_CASE(sign_paytoanchor)
     FillableSigningProvider keystore;
     SignatureData sig_data;
     CMutableTransaction prev, curr;
-    prev.vout.emplace_back(0, GetScriptForDestination(PayToAnchor{}));
+    prev.vout.emplace_back(0, CScript() << OP_1 << std::vector<unsigned char>{0x4e, 0x73});
 
     curr.vin.emplace_back(COutPoint{prev.GetHash(), 0});
 

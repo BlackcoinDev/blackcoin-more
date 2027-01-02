@@ -3,8 +3,10 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <blockencodings.h>
+#include <chain.h>
 #include <chainparams.h>
 #include <consensus/merkle.h>
+#include <key.h>
 #include <pow.h>
 #include <streams.h>
 #include <test/util/random.h>
@@ -51,7 +53,7 @@ static CBlock BuildBlockTestCase(FastRandomContext& ctx) {
     bool mutated;
     block.hashMerkleRoot = BlockMerkleRoot(block, &mutated);
     assert(!mutated);
-    while (!CheckProofOfWork(block.GetHash(), block.nBits, Params().GetConsensus())) ++block.nNonce;
+    while (!CheckProofOfWork(block.GetPoWHash(), block.nBits, Params().GetConsensus())) ++block.nNonce;
     return block;
 }
 
@@ -287,7 +289,7 @@ BOOST_AUTO_TEST_CASE(EmptyBlockRoundTripTest)
     bool mutated;
     block.hashMerkleRoot = BlockMerkleRoot(block, &mutated);
     assert(!mutated);
-    while (!CheckProofOfWork(block.GetHash(), block.nBits, Params().GetConsensus())) ++block.nNonce;
+    while (!CheckProofOfWork(block.GetPoWHash(), block.nBits, Params().GetConsensus())) ++block.nNonce;
 
     // Test simple header round-trip with only coinbase
     {
@@ -426,6 +428,165 @@ BOOST_AUTO_TEST_CASE(TransactionsRequestDeserializationOverflowTest) {
     } catch(std::ios_base::failure &) {
         // deserialize should fail
         BOOST_CHECK(true); // Needed to suppress "Test case [...] did not check any assertions"
+    }
+}
+
+static CBlock BuildPoSBlockTestCase(FastRandomContext& ctx, bool include_mempool_txs)
+{
+    CBlock block;
+    block.nVersion = 7;
+    block.hashPrevBlock = ctx.rand256();
+    block.nTime = 1609334080;
+    block.nBits = 0x207fffff;
+    block.nFlags = CBlockIndex::BLOCK_PROOF_OF_STAKE;
+
+    CKey key;
+    key.MakeNewKey(true);
+
+    // vtx[0]: empty coinbase marker (valid coinbase scriptSig length: 2..100 bytes)
+    CMutableTransaction marker;
+    marker.vin.resize(1);
+    marker.vin[0].prevout.SetNull();
+    marker.vin[0].scriptSig = CScript() << OP_1 << OP_1;
+    marker.vout.resize(1);
+    marker.vout[0].SetEmpty();
+    block.vtx.push_back(MakeTransactionRef(marker));
+
+    // vtx[1]: coinstake transaction (non-null vin[0], empty vout[0], P2PK vout[1] matching block sig key)
+    CMutableTransaction coinstake;
+    coinstake.vin.resize(1);
+    coinstake.vin[0].prevout.hash = Txid::FromUint256(ctx.rand256());
+    coinstake.vin[0].prevout.n = 0;
+    coinstake.vout.resize(2);
+    coinstake.vout[0].SetEmpty();
+    coinstake.vout[1].nValue = 100 * COIN;
+    coinstake.vout[1].scriptPubKey = CScript() << ToByteVector(key.GetPubKey()) << OP_CHECKSIG;
+    block.vtx.push_back(MakeTransactionRef(coinstake));
+
+    if (include_mempool_txs) {
+        CMutableTransaction tx = BuildTransactionTestCase();
+        tx.vin[0].prevout.hash = Txid::FromUint256(ctx.rand256());
+        tx.vin[0].prevout.n = 0;
+        block.vtx.push_back(MakeTransactionRef(tx));
+
+        tx.vin.resize(3);
+        for (size_t i = 0; i < tx.vin.size(); ++i) {
+            tx.vin[i].prevout.hash = Txid::FromUint256(ctx.rand256());
+            tx.vin[i].prevout.n = 0;
+        }
+        block.vtx.push_back(MakeTransactionRef(tx));
+    }
+
+    bool mutated;
+    block.hashMerkleRoot = BlockMerkleRoot(block, &mutated);
+    assert(!mutated);
+
+    const bool signed_ok = key.Sign(block.GetHash(), block.vchBlockSig);
+    assert(signed_ok);
+    assert(block.IsProofOfStake());
+    return block;
+}
+
+BOOST_AUTO_TEST_CASE(PosBlockRoundTripTest)
+{
+    CTxMemPool& pool = *Assert(m_node.mempool);
+    ChainstateManager& chainman = *Assert(m_node.chainman);
+    TestMemPoolEntryHelper entry;
+    auto rand_ctx(FastRandomContext(uint256{99}));
+    CBlock block(BuildPoSBlockTestCase(rand_ctx, /*include_mempool_txs=*/true));
+
+    LOCK2(cs_main, pool.cs);
+    pool.addUnchecked(entry.FromTx(block.vtx[2]));
+
+    CBlockHeaderAndShortTxIDs shortIDs{block, rand_ctx.rand64()};
+    BOOST_CHECK(shortIDs.header.nFlags & CBlockIndex::BLOCK_PROOF_OF_STAKE);
+    BOOST_CHECK_EQUAL(shortIDs.BlockTxCount(), 4U);
+    BOOST_CHECK(shortIDs.vchBlockSig == block.vchBlockSig);
+
+    // Serialize/deserialize over SER_NETWORK (nFlags is not on the wire without SER_POSMARKER).
+    CDataStream stream(SER_NETWORK);
+    stream << shortIDs;
+    CBlockHeaderAndShortTxIDs shortIDs2;
+    stream >> shortIDs2;
+    BOOST_CHECK(shortIDs2.vchBlockSig == block.vchBlockSig);
+    BOOST_CHECK_EQUAL(shortIDs2.BlockTxCount(), 4U);
+
+    PartiallyDownloadedBlock partialBlock(&pool, &chainman);
+    BOOST_CHECK_EQUAL(partialBlock.InitData(shortIDs2, empty_extra_txn), READ_STATUS_OK);
+    // Both marker (vtx[0]) and coinstake (vtx[1]) must be prefilled for PoS blocks.
+    BOOST_CHECK(partialBlock.IsTxAvailable(0));
+    BOOST_CHECK(partialBlock.IsTxAvailable(1));
+    BOOST_CHECK(partialBlock.IsTxAvailable(2));
+    BOOST_CHECK(!partialBlock.IsTxAvailable(3));
+
+    CBlock reconstructed;
+    BOOST_CHECK_EQUAL(partialBlock.FillBlock(reconstructed, {block.vtx[3]}), READ_STATUS_OK);
+    BOOST_CHECK(reconstructed.IsProofOfStake());
+    BOOST_CHECK_EQUAL(reconstructed.GetHash().ToString(), block.GetHash().ToString());
+    BOOST_CHECK_EQUAL(reconstructed.hashMerkleRoot.ToString(), block.hashMerkleRoot.ToString());
+    BOOST_CHECK(reconstructed.vchBlockSig == block.vchBlockSig);
+}
+
+BOOST_AUTO_TEST_CASE(PosEmptyBlockRoundTripTest)
+{
+    CTxMemPool& pool = *Assert(m_node.mempool);
+    ChainstateManager& chainman = *Assert(m_node.chainman);
+    auto rand_ctx(FastRandomContext(uint256{100}));
+    CBlock block(BuildPoSBlockTestCase(rand_ctx, /*include_mempool_txs=*/false));
+
+    CBlockHeaderAndShortTxIDs shortIDs{block, rand_ctx.rand64()};
+    BOOST_CHECK_EQUAL(shortIDs.BlockTxCount(), 2U);
+
+    CDataStream stream(SER_NETWORK);
+    stream << shortIDs;
+    CBlockHeaderAndShortTxIDs shortIDs2;
+    stream >> shortIDs2;
+
+    PartiallyDownloadedBlock partialBlock(&pool, &chainman);
+    BOOST_CHECK_EQUAL(partialBlock.InitData(shortIDs2, empty_extra_txn), READ_STATUS_OK);
+    BOOST_CHECK(partialBlock.IsTxAvailable(0));
+    BOOST_CHECK(partialBlock.IsTxAvailable(1));
+
+    CBlock reconstructed;
+    BOOST_CHECK_EQUAL(partialBlock.FillBlock(reconstructed, {}), READ_STATUS_OK);
+    BOOST_CHECK(reconstructed.IsProofOfStake());
+    BOOST_CHECK_EQUAL(reconstructed.GetHash().ToString(), block.GetHash().ToString());
+    BOOST_CHECK(reconstructed.vchBlockSig == block.vchBlockSig);
+}
+
+BOOST_AUTO_TEST_CASE(PosBlockSignatureValidationTest)
+{
+    CTxMemPool& pool = *Assert(m_node.mempool);
+    ChainstateManager& chainman = *Assert(m_node.chainman);
+    auto rand_ctx(FastRandomContext(uint256{101}));
+    CBlock block(BuildPoSBlockTestCase(rand_ctx, /*include_mempool_txs=*/false));
+
+    // Oversized vchBlockSig (> 73 bytes) must be rejected during InitData().
+    {
+        TestHeaderAndShortIDs tampered(block, rand_ctx);
+        tampered.vchBlockSig.assign(74, 0x30);
+        CDataStream stream(SER_NETWORK);
+        stream << tampered;
+        CBlockHeaderAndShortTxIDs cmpct;
+        stream >> cmpct;
+
+        PartiallyDownloadedBlock partialBlock(&pool, &chainman);
+        BOOST_CHECK_EQUAL(partialBlock.InitData(cmpct, empty_extra_txn), READ_STATUS_INVALID);
+    }
+
+    // Non-canonical DER vchBlockSig (<= 73 bytes) must pass InitData() and fail FillBlock().
+    {
+        TestHeaderAndShortIDs tampered(block, rand_ctx);
+        tampered.vchBlockSig = {0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01, 0x00};
+        CDataStream stream(SER_NETWORK);
+        stream << tampered;
+        CBlockHeaderAndShortTxIDs cmpct;
+        stream >> cmpct;
+
+        PartiallyDownloadedBlock partialBlock(&pool, &chainman);
+        BOOST_CHECK_EQUAL(partialBlock.InitData(cmpct, empty_extra_txn), READ_STATUS_OK);
+        CBlock reconstructed;
+        BOOST_CHECK_EQUAL(partialBlock.FillBlock(reconstructed, {}), READ_STATUS_FAILED);
     }
 }
 

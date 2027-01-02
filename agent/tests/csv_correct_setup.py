@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Set up a minimal-encoding CSV P2SH test address on Blackcoin More (mainnet/testnet/regtest)."""
 import argparse
-import json
 from blackmore_p2sh import (
     MAX_CSV_BLOCK_DELAY,
     add_rpc_args,
@@ -10,6 +9,7 @@ from blackmore_p2sh import (
     p2sh_address,
     push_data,
     validate_csv_block_delay,
+    write_private_json,
 )
 
 
@@ -34,7 +34,7 @@ def main():
         help=f"Relative CSV block delay, 0..{MAX_CSV_BLOCK_DELAY} (default: 1)",
     )
     parser.add_argument("--label", default="csv_correct", help="Address book label (default: csv_correct)")
-    parser.add_argument("--out", default="/tmp/blackmore_csv_correct_setup.json", help="Output setup JSON path")
+    parser.add_argument("--out", default=None, help="Output setup JSON path (default: private mkstemp file, mode 0600)")
     args = parser.parse_args()
 
     rpc = client_from_args(args)
@@ -56,7 +56,8 @@ def main():
     print(f"Decoded asm:       {dec['asm']}")
 
     p2sh = p2sh_address(redeem_hex, mainnet=mainnet)
-    assert p2sh == dec["p2sh"], f"Computed P2SH {p2sh} != decodescript {dec['p2sh']}"
+    if p2sh != dec["p2sh"]:
+        raise RuntimeError(f"Computed P2SH {p2sh} != decodescript {dec['p2sh']}")
     print(f"P2SH funding addr: {p2sh} ({'mainnet' if mainnet else 'testnet/regtest'})")
 
     rpc.wallet_call("importaddress", [p2sh, args.label, False])
@@ -75,10 +76,9 @@ def main():
             "note": f"Minimal Script encoding for delay={args.delay}. Spend with nSequence={args.delay} after at least {wait_confs} confirmation(s).",
         },
     }
-    with open(args.out, "w") as f:
-        json.dump(output, f, indent=2)
+    out_path = write_private_json(args.out, output, prefix="blackmore_csv_correct_setup_")
 
-    print(f"\nSetup saved to {args.out}")
+    print(f"\nSetup saved to {out_path} (mode 0600)")
     print(f"Fund {p2sh}, wait at least {wait_confs} confirmation(s), then run spend_csv_correct.py.")
 
 

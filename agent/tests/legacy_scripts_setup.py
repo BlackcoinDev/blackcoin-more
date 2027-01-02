@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Set up legacy-wallet CLTV, CSV (historical flawed), and 2-of-3 multisig P2SH test data."""
 import argparse
-import json
 from blackmore_p2sh import (
     add_rpc_args,
     client_from_args,
     encode_script_num,
     p2sh_address,
     push_data,
+    write_private_json,
 )
 
 
@@ -48,13 +48,14 @@ def build_multisig_redeem(pubkeys: list[str]) -> bytes:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     add_rpc_args(parser)
-    parser.add_argument("--lock-height", type=parse_lock_height, default=5900000, help="CLTV lock height (default: 5900000)")
+    parser.add_argument("--lock-height", type=parse_lock_height, default=None, help="CLTV lock height (default: current chain height from getblockcount)")
     parser.add_argument("--label", default="scripttest", help="Address book label prefix (default: scripttest)")
-    parser.add_argument("--out", default="/tmp/blackmore_scripttest_legacy_setup.json", help="Output setup JSON path")
+    parser.add_argument("--out", default=None, help="Output setup JSON path (default: private mkstemp file, mode 0600)")
     args = parser.parse_args()
 
     rpc = client_from_args(args)
     mainnet = rpc.is_mainnet()
+    lock_height = rpc.call("getblockcount") if args.lock_height is None else args.lock_height
 
     cltv_addr, cltv_pubkey = new_legacy_pubkey(rpc, f"{args.label}_cltv")
     csv_addr, csv_pubkey = new_legacy_pubkey(rpc, f"{args.label}_csv")
@@ -65,7 +66,7 @@ def main() -> None:
         multisig_addrs.append(addr)
         multisig_pubkeys.append(pubkey)
 
-    cltv_redeem = build_cltv_redeem(cltv_pubkey, args.lock_height)
+    cltv_redeem = build_cltv_redeem(cltv_pubkey, lock_height)
     csv_redeem = build_legacy_csv_redeem(csv_pubkey)
     multisig_redeem = build_multisig_redeem(multisig_pubkeys)
 
@@ -88,7 +89,7 @@ def main() -> None:
         "wallet": args.wallet,
         "node": rpc.url + "/",
         "cltv": {
-            "lock_height": args.lock_height,
+            "lock_height": lock_height,
             "pubkey": cltv_pubkey,
             "pubkey_address": cltv_addr,
             "redeem_script_hex": cltv_redeem.hex(),
@@ -110,10 +111,9 @@ def main() -> None:
             "p2sh_address": p2sh_addresses["multisig"],
         },
     }
-    with open(args.out, "w") as f:
-        json.dump(output, f, indent=2)
+    out_path = write_private_json(args.out, output, prefix="blackmore_scripttest_legacy_setup_")
 
-    print(f"Legacy script setup saved to {args.out}")
+    print(f"Legacy script setup saved to {out_path} (mode 0600)")
     print(f"  CLTV P2SH:     {p2sh_addresses['cltv']}")
     print(f"  CSV P2SH:      {p2sh_addresses['csv']} (historical non-minimal script; rejected by mempool policy)")
     print(f"  Multisig P2SH: {p2sh_addresses['multisig']}")

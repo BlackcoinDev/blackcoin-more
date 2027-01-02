@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Manually sign a P2SH custom redeem-script spend (CLTV/CSV style) on Blackcoin."""
-import sys, json, hashlib, requests
-from ecdsa import SigningKey, SECP256k1
+"""DEPRECATED historical script (do not use — see sign_p2sh_custom_v2.py).
+
+Retained only as a record of the first manual-signing attempt, which produced
+non-canonical high-S signatures, assumed no v1 nTime, hardcoded mainnet WIF
+prefix 0x99, and used compact-size varint instead of Script PUSHDATA.
+"""
+import hashlib
+from blackmore_p2sh import push_data
 
 NODE = {"url": "http://<NODE>:<PORT>/", "user": "<RPCUSER>", "pass": "<RPCPASS>"}
 WALLET = "<WALLET_NAME>"
@@ -11,6 +16,7 @@ AMOUNT = 1.0 - FEE
 SIGHASH_ALL = 0x01
 
 def rpc(method, params=[], wallet=None):
+    import requests
     url = NODE["url"] if not wallet else f"{NODE['url'].rstrip('/')}/wallet/{wallet}"
     r = requests.post(url, auth=(NODE["user"], NODE["pass"]),
                       json={"jsonrpc":"1.0","id":"1","method":method,"params":params},
@@ -18,7 +24,7 @@ def rpc(method, params=[], wallet=None):
     r.raise_for_status()
     j = r.json()
     if j.get("error"):
-        raise RuntimeError(f"{method} {params}: {j['error']}")
+        raise RuntimeError(f"{method} ({len(params)} params, redacted): {j['error']}")
     return j["result"]
 
 def rpc_wallet(method, params=[]):
@@ -42,8 +48,10 @@ def wif_to_privkey(wif):
     data = b58decode(wif)
     # last 4 bytes checksum
     payload = data[:-4]
-    assert data[-4:] == hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4], "WIF checksum failed"
-    assert payload[0] == 0x99, f"WIF version {payload[0]:02x} != 0x99 (Blackcoin mainnet)"
+    if data[-4:] != hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]:
+        raise ValueError("WIF checksum failed")
+    if payload[0] != 0x99:
+        raise ValueError(f"WIF version {payload[0]:02x} != 0x99 (Blackcoin mainnet)")
     if payload[-1] == 0x01:
         return payload[1:-1], True
     return payload[1:], False
@@ -157,75 +165,29 @@ def der_sig(r, s):
     return bytes([0x30, len(total)]) + total
 
 def sign_with_privkey(wif, tx, input_idx, redeem_hex):
+    from ecdsa import SECP256k1, SigningKey
+    # Intentionally historical non-low-S encoding (do not use; use sign_p2sh_custom_v2.py).
     privkey, compressed = wif_to_privkey(wif)
     sk = SigningKey.from_string(privkey, curve=SECP256k1)
     digest = legacy_sighash(tx, input_idx, redeem_hex)
     sig = sk.sign_digest(digest, sigencode=lambda r,s,order: der_sig(r, s))
-    # ecdsa sign_digest appends hash type? No, it returns DER only.
-    # Append SIGHASH_ALL
     sig_with_hashtype = sig + bytes([SIGHASH_ALL])
     return sig_with_hashtype.hex()
 
 def build_signed_tx(tx, input_idx, sig_hex, redeem_hex):
     tx2 = dict(tx)
     tx2["inputs"] = [dict(inp) for inp in tx["inputs"]]
-    sig = bytes.fromhex(sig_hex)
-    redeem = bytes.fromhex(redeem_hex)
-    scriptSig = varint(len(sig)) + sig + varint(len(redeem)) + redeem
+    scriptSig = push_data(bytes.fromhex(sig_hex)) + push_data(bytes.fromhex(redeem_hex))
     tx2["inputs"][input_idx]["scriptSig"] = scriptSig.hex()
     return serialize_tx(tx2).hex()
 
 def main():
-    setup = json.load(open("/tmp/blackmore_scripttest_legacy_setup.json"))
-    tests = {
-        "cltv": {
-            "txid": "<CLTV_FUNDING_TXID>",
-            "vout": 0,
-            "redeem": setup["cltv"]["redeem_script_hex"],
-            "sequence": 0xFFFFFFFE,
-            "locktime": setup["cltv"]["lock_height"],
-            "wif": rpc_wallet("dumpprivkey", [setup["cltv"]["pubkey_address"]]),
-        },
-        "csv": {
-            "txid": "<CSV_FUNDING_TXID>",
-            "vout": 0,
-            "redeem": setup["csv"]["redeem_script_hex"],
-            "sequence": 0,
-            "locktime": 0,
-            "wif": rpc_wallet("dumpprivkey", [setup["csv"]["pubkey_address"]]),
-        },
-    }
+    raise SystemExit(
+        "DEPRECATED: sign_p2sh_custom.py is disabled (historical high-S signatures, "
+        "missing v1 nTime, hardcoded mainnet WIF prefix 0x99). "
+        "Use agent/tests/sign_p2sh_custom_v2.py instead."
+    )
 
-    final_txs = {}
-
-    for name, cfg in tests.items():
-        print(f"\n=== {name.upper()} ===")
-        inputs = [{"txid": cfg["txid"], "vout": cfg["vout"], "sequence": cfg["sequence"]}]
-        outputs = [{RETURN_ADDR: AMOUNT}]
-        raw_hex = rpc_wallet("createrawtransaction", [inputs, outputs, cfg["locktime"]])
-        print(f"Raw tx: {raw_hex}")
-
-        tx = parse_tx(raw_hex)
-        sig_hex = sign_with_privkey(cfg["wif"], tx, 0, cfg["redeem"])
-        print(f"Signature: {sig_hex}")
-
-        signed_hex = build_signed_tx(tx, 0, sig_hex, cfg["redeem"])
-        print(f"Signed tx: {signed_hex}")
-
-        test = rpc("testmempoolaccept", [[signed_hex]])
-        print(f"Mempool accept: {test[0]['allowed']}")
-        if not test[0]['allowed']:
-            print(f"  reject-reason: {test[0].get('reject-reason', 'unknown')}")
-        else:
-            print(f"  vsize: {test[0]['vsize']}, fees: {test[0]['fees']}")
-            final_txs[name] = signed_hex
-
-    with open("/tmp/blackmore_scripttest_manual_signed.json", "w") as f:
-        json.dump(final_txs, f, indent=2)
-
-    print("\n=== Ready to broadcast ===")
-    for name, hextx in final_txs.items():
-        print(f"{name}: {hextx}")
 
 if __name__ == "__main__":
     main()

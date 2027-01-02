@@ -308,6 +308,12 @@ PackageMempoolAcceptResult ProcessNewPackage(Chainstate& active_chainstate, CTxM
  */
 bool CheckFinalTxAtTip(const CBlockIndex& active_chain_tip, const CTransaction& tx) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
+/** Evict mempool entries (and descendants) that violate V3.1/V3.2 fee or coinbase maturity rules at nMempoolBlockTime. */
+size_t EvictMempoolEntriesInvalidAtProtocolTime(CTxMemPool& pool, const CCoinsViewCache& coins,
+                                                const Consensus::Params& consensus,
+                                                int64_t nMempoolBlockTime, int nSpendHeight)
+    EXCLUSIVE_LOCKS_REQUIRED(pool.cs);
+
 /**
  * Calculate LockPoints required to check if transaction will be BIP68 final in the next block
  * to be created on top of tip.

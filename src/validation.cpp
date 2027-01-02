@@ -296,6 +296,55 @@ static void LimitMempoolSize(CTxMemPool& pool, CCoinsViewCache& coins_cache)
         coins_cache.Uncache(removed);
 }
 
+size_t EvictMempoolEntriesInvalidAtProtocolTime(CTxMemPool& pool, const CCoinsViewCache& coins,
+                                                const Consensus::Params& consensus,
+                                                int64_t nMempoolBlockTime, int nSpendHeight)
+{
+    AssertLockHeld(pool.cs);
+    if (pool.size() == 0) {
+        return 0;
+    }
+
+    const bool is_v3_2 = consensus.IsProtocolV3_2(nMempoolBlockTime);
+    std::vector<CTransactionRef> to_remove;
+    for (const CTxMemPoolEntry& entry : pool.mapTx) {
+        const CTransaction& tx = entry.GetTx();
+        int64_t nTimeTx = tx.nTime;
+        if (!nTimeTx && static_cast<int32_t>(tx.version) >= 2) {
+            nTimeTx = nMempoolBlockTime;
+        }
+        const int64_t nRuleTime = is_v3_2 ? nMempoolBlockTime : nTimeTx;
+        const int nMaturity = (is_v3_2 || consensus.IsProtocolV3_1(nTimeTx))
+            ? consensus.nCoinbaseMaturity
+            : 0;
+
+        bool invalid = false;
+        if (consensus.IsProtocolV3_1(nRuleTime) && entry.GetFee() < GetMinFee(tx, static_cast<uint32_t>(nRuleTime))) {
+            invalid = true;
+        }
+        if (!invalid && nMaturity > 0) {
+            for (const CTxIn& txin : tx.vin) {
+                const Coin& coin = coins.AccessCoin(txin.prevout);
+                if (!coin.IsSpent() && (coin.IsCoinBase() || coin.IsCoinStake()) && nSpendHeight - coin.nHeight < nMaturity) {
+                    invalid = true;
+                    break;
+                }
+            }
+        }
+        if (invalid) {
+            to_remove.push_back(entry.GetSharedTx());
+        }
+    }
+
+    const size_t size_before = pool.size();
+    for (const CTransactionRef& tx : to_remove) {
+        if (pool.exists(GenTxid::Txid(tx->GetHash()))) {
+            pool.removeRecursive(*tx, MemPoolRemovalReason::REORG);
+        }
+    }
+    return size_before - pool.size();
+}
+
 static bool IsCurrentForFeeEstimation(Chainstate& active_chainstate) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
 {
     AssertLockHeld(cs_main);
@@ -2971,6 +3020,21 @@ bool Chainstate::ConnectTip(BlockValidationState& state, CBlockIndex* pindexNew,
     }
     // Update m_chain & related variables.
     m_chain.SetTip(*pindexNew);
+    if (m_mempool && m_mempool->size() > 0) {
+        const auto& consensus{m_chainman.GetConsensus()};
+        const int64_t prev_time{pindexNew->pprev ? pindexNew->pprev->GetBlockTime() : 0};
+        const int64_t new_time{pindexNew->GetBlockTime()};
+        if (consensus.IsProtocolV3_1(prev_time) != consensus.IsProtocolV3_1(new_time) ||
+            consensus.IsProtocolV3_2(prev_time) != consensus.IsProtocolV3_2(new_time)) {
+            const int64_t nMempoolBlockTime{std::max<int64_t>(new_time + 1, GetAdjustedTimeSeconds())};
+            const size_t evicted{EvictMempoolEntriesInvalidAtProtocolTime(
+                *m_mempool, CoinsTip(), consensus, nMempoolBlockTime, pindexNew->nHeight + 1)};
+            if (evicted > 0) {
+                LogPrintf("ConnectTip: evicted %zu mempool tx(s) after protocol time transition at height=%d\n",
+                          evicted, pindexNew->nHeight);
+            }
+        }
+    }
     UpdateTip(pindexNew);
 
     const auto time_6{SteadyClock::now()};

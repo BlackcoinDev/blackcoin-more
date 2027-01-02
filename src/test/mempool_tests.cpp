@@ -2,11 +2,14 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <coins.h>
 #include <common/system.h>
+#include <consensus/params.h>
 #include <policy/policy.h>
 #include <test/util/txmempool.h>
 #include <txmempool.h>
 #include <util/time.h>
+#include <validation.h>
 
 #include <test/util/setup_common.h>
 
@@ -809,6 +812,91 @@ BOOST_AUTO_TEST_CASE(MempoolAncestryTestsDiamond)
     pool.GetTransactionAncestry(td->GetHash(), ancestors, descendants);
     BOOST_CHECK_EQUAL(ancestors, 4ULL);
     BOOST_CHECK_EQUAL(descendants, 4ULL);
+}
+
+BOOST_AUTO_TEST_CASE(evict_invalid_on_protocol_transition)
+{
+    CTxMemPool& pool = *Assert(m_node.mempool);
+    TestMemPoolEntryHelper entry;
+
+    Consensus::Params consensus;
+    consensus.nProtocolV3_1Time = 1000;
+    consensus.nProtocolV3_2Time = 2000;
+    consensus.nCoinbaseMaturity = 10;
+
+    CCoinsView coins_dummy;
+    CCoinsViewCache coins(&coins_dummy);
+
+    // Mature coinbase at height 10 (spend height 100 -> depth 90 >= 10)
+    CMutableTransaction cb_mature;
+    cb_mature.vin.resize(1);
+    cb_mature.vin[0].prevout.SetNull();
+    cb_mature.vout.emplace_back(10 * COIN, CScript() << OP_TRUE);
+    cb_mature.vout.emplace_back(10 * COIN, CScript() << OP_TRUE);
+    const CTransaction tx_cb_mature(cb_mature);
+    coins.AddCoin(COutPoint{tx_cb_mature.GetHash(), 0}, Coin(tx_cb_mature.vout[0], /*nHeightIn=*/10, /*fCoinBaseIn=*/true, /*fCoinStakeIn=*/false, /*nTimeIn=*/100), false);
+    coins.AddCoin(COutPoint{tx_cb_mature.GetHash(), 1}, Coin(tx_cb_mature.vout[1], /*nHeightIn=*/10, /*fCoinBaseIn=*/true, /*fCoinStakeIn=*/false, /*nTimeIn=*/100), false);
+
+    // Immature coinbase at height 95 (spend height 100 -> depth 5 < 10)
+    CMutableTransaction cb_immature;
+    cb_immature.vin.resize(1);
+    cb_immature.vin[0].prevout.SetNull();
+    cb_immature.vout.emplace_back(10 * COIN, CScript() << OP_TRUE);
+    const CTransaction tx_cb_immature(cb_immature);
+    coins.AddCoin(COutPoint{tx_cb_immature.GetHash(), 0}, Coin(tx_cb_immature.vout[0], /*nHeightIn=*/95, /*fCoinBaseIn=*/true, /*fCoinStakeIn=*/false, /*nTimeIn=*/100), false);
+
+    // 1. Valid v2 tx paying well above GetMinFee
+    CMutableTransaction mtx_valid;
+    mtx_valid.version = 2;
+    mtx_valid.nTime = 0;
+    mtx_valid.vin.emplace_back(tx_cb_mature.GetHash(), 0);
+    mtx_valid.vout.emplace_back(9 * COIN, CScript() << OP_TRUE);
+    const CTransactionRef tx_valid = MakeTransactionRef(mtx_valid);
+
+    // 2. Backdated v1 tx paying below GetMinFee + its child descendant
+    CMutableTransaction mtx_lowfee;
+    mtx_lowfee.version = 1;
+    mtx_lowfee.nTime = 500;
+    mtx_lowfee.vin.emplace_back(tx_cb_mature.GetHash(), 1);
+    mtx_lowfee.vout.emplace_back(10 * COIN - 100, CScript() << OP_TRUE);
+    const CTransactionRef tx_lowfee = MakeTransactionRef(mtx_lowfee);
+
+    CMutableTransaction mtx_child;
+    mtx_child.version = 2;
+    mtx_child.nTime = 0;
+    mtx_child.vin.emplace_back(tx_lowfee->GetHash(), 0);
+    mtx_child.vout.emplace_back(9 * COIN, CScript() << OP_TRUE);
+    const CTransactionRef tx_child = MakeTransactionRef(mtx_child);
+
+    // 3. Backdated v1 tx spending an immature coinbase
+    CMutableTransaction mtx_immature;
+    mtx_immature.version = 1;
+    mtx_immature.nTime = 500;
+    mtx_immature.vin.emplace_back(tx_cb_immature.GetHash(), 0);
+    mtx_immature.vout.emplace_back(9 * COIN, CScript() << OP_TRUE);
+    const CTransactionRef tx_immature = MakeTransactionRef(mtx_immature);
+
+    LOCK2(::cs_main, pool.cs);
+    pool.addUnchecked(entry.Fee(1 * COIN).FromTx(tx_valid));
+    pool.addUnchecked(entry.Fee(100).FromTx(tx_lowfee));
+    pool.addUnchecked(entry.Fee(1 * COIN).FromTx(tx_child));
+    pool.addUnchecked(entry.Fee(1 * COIN).FromTx(tx_immature));
+    BOOST_CHECK_EQUAL(pool.size(), 4U);
+
+    // Pre-V3.2: backdated v1 txs bypass V3.1 fee & maturity rules -> nothing evicted.
+    BOOST_CHECK_EQUAL(EvictMempoolEntriesInvalidAtProtocolTime(pool, coins, consensus, /*nMempoolBlockTime=*/1500, /*nSpendHeight=*/100), 0U);
+    BOOST_CHECK_EQUAL(pool.size(), 4U);
+
+    // Crossing V3.2: tx_lowfee (+ tx_child) and tx_immature are evicted; tx_valid remains.
+    BOOST_CHECK_EQUAL(EvictMempoolEntriesInvalidAtProtocolTime(pool, coins, consensus, /*nMempoolBlockTime=*/2500, /*nSpendHeight=*/100), 3U);
+    BOOST_CHECK_EQUAL(pool.size(), 1U);
+    BOOST_CHECK(pool.exists(GenTxid::Txid(tx_valid->GetHash())));
+    BOOST_CHECK(!pool.exists(GenTxid::Txid(tx_lowfee->GetHash())));
+    BOOST_CHECK(!pool.exists(GenTxid::Txid(tx_child->GetHash())));
+    BOOST_CHECK(!pool.exists(GenTxid::Txid(tx_immature->GetHash())));
+
+    // Re-running post-V3.2 is a no-op.
+    BOOST_CHECK_EQUAL(EvictMempoolEntriesInvalidAtProtocolTime(pool, coins, consensus, /*nMempoolBlockTime=*/2600, /*nSpendHeight=*/101), 0U);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

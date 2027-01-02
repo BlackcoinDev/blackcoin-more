@@ -572,6 +572,31 @@ public:
         }
     }
 
+    void ForgetTxHashOfType(const GenTxid& gtxid)
+    {
+        const uint256& txhash = gtxid.GetHash();
+        const bool is_wtxid = gtxid.IsWtxid();
+        std::vector<NodeId> matching_peers;
+        auto it = m_index.get<ByTxHash>().lower_bound(ByTxHashView{txhash, State::CANDIDATE_DELAYED, 0});
+        while (it != m_index.get<ByTxHash>().end() && it->m_txhash == txhash) {
+            if (it->m_is_wtxid == is_wtxid) {
+                matching_peers.push_back(it->m_peer);
+            }
+            ++it;
+        }
+        for (NodeId peer : matching_peers) {
+            auto peer_it = m_index.get<ByPeer>().find(ByPeerView{peer, true, txhash});
+            if (peer_it == m_index.get<ByPeer>().end()) {
+                peer_it = m_index.get<ByPeer>().find(ByPeerView{peer, false, txhash});
+            }
+            if (peer_it != m_index.get<ByPeer>().end() && peer_it->m_is_wtxid == is_wtxid) {
+                if (MakeCompleted(m_index.project<ByTxHash>(peer_it))) {
+                    Erase<ByPeer>(peer_it);
+                }
+            }
+        }
+    }
+
     void ReceivedInv(NodeId peer, const GenTxid& gtxid, bool preferred,
         std::chrono::microseconds reqtime)
     {
@@ -714,6 +739,7 @@ TxRequestTracker::TxRequestTracker(bool deterministic) :
 TxRequestTracker::~TxRequestTracker() = default;
 
 void TxRequestTracker::ForgetTxHash(const uint256& txhash) { m_impl->ForgetTxHash(txhash); }
+void TxRequestTracker::ForgetTxHashOfType(const GenTxid& gtxid) { m_impl->ForgetTxHashOfType(gtxid); }
 void TxRequestTracker::DisconnectedPeer(NodeId peer) { m_impl->DisconnectedPeer(peer); }
 size_t TxRequestTracker::CountInFlight(NodeId peer) const { return m_impl->CountInFlight(peer); }
 size_t TxRequestTracker::CountCandidates(NodeId peer) const { return m_impl->CountCandidates(peer); }

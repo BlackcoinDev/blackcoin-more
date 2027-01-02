@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <arith_uint256.h>
 #include <blockencodings.h>
 #include <chain.h>
 #include <chainparams.h>
@@ -13,6 +14,7 @@
 #include <test/util/txmempool.h>
 
 #include <test/util/setup_common.h>
+#include <validation.h>
 
 #include <boost/test/unit_test.hpp>
 
@@ -554,6 +556,47 @@ BOOST_AUTO_TEST_CASE(PosEmptyBlockRoundTripTest)
     BOOST_CHECK(reconstructed.vchBlockSig == block.vchBlockSig);
 }
 
+static std::vector<unsigned char> MakeHighSDER(const std::vector<unsigned char>& sig)
+{
+    static const arith_uint256 SECP256K1_N = UintToArith256(uint256{"fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"});
+    BOOST_REQUIRE(sig.size() >= 8 && sig[0] == 0x30 && sig[2] == 0x02);
+    const size_t r_len = sig[3];
+    const size_t s_tag = 4 + r_len;
+    BOOST_REQUIRE(s_tag + 2 <= sig.size() && sig[s_tag] == 0x02);
+    const size_t s_len = sig[s_tag + 1];
+    BOOST_REQUIRE(s_tag + 2 + s_len == sig.size());
+
+    size_t s_off = s_tag + 2;
+    size_t s_copy_len = s_len;
+    if (s_copy_len > 0 && sig[s_off] == 0x00) {
+        ++s_off;
+        --s_copy_len;
+    }
+    BOOST_REQUIRE(s_copy_len > 0 && s_copy_len <= 32);
+    uint256 s_u256;
+    for (size_t i = 0; i < s_copy_len; ++i) {
+        s_u256.data()[s_copy_len - 1 - i] = sig[s_off + i];
+    }
+    const uint256 s_high_u256 = ArithToUint256(SECP256K1_N - UintToArith256(s_u256));
+    std::vector<unsigned char> s_high_be(32);
+    for (size_t i = 0; i < 32; ++i) {
+        s_high_be[i] = s_high_u256.data()[31 - i];
+    }
+    size_t first = 0;
+    while (first + 1 < s_high_be.size() && s_high_be[first] == 0) ++first;
+    std::vector<unsigned char> s_der(s_high_be.begin() + first, s_high_be.end());
+    if (s_der[0] & 0x80) s_der.insert(s_der.begin(), 0x00);
+
+    std::vector<unsigned char> out;
+    out.push_back(0x30);
+    out.push_back(static_cast<unsigned char>(2 + r_len + 2 + s_der.size()));
+    out.insert(out.end(), sig.begin() + 2, sig.begin() + s_tag);
+    out.push_back(0x02);
+    out.push_back(static_cast<unsigned char>(s_der.size()));
+    out.insert(out.end(), s_der.begin(), s_der.end());
+    return out;
+}
+
 BOOST_AUTO_TEST_CASE(PosBlockSignatureValidationTest)
 {
     CTxMemPool& pool = *Assert(m_node.mempool);
@@ -574,10 +617,17 @@ BOOST_AUTO_TEST_CASE(PosBlockSignatureValidationTest)
         BOOST_CHECK_EQUAL(partialBlock.InitData(cmpct, empty_extra_txn), READ_STATUS_INVALID);
     }
 
-    // Non-canonical DER vchBlockSig (<= 73 bytes) must pass InitData() and fail FillBlock().
+    // Valid signature re-encoded as high-S DER (<= 73 bytes) passes CheckBlock(fCheckSig=true)
+    // and InitData(), fails CheckCanonicalBlockSignature(), and must fail FillBlock().
     {
-        TestHeaderAndShortIDs tampered(block, rand_ctx);
-        tampered.vchBlockSig = {0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01, 0x00};
+        CBlock high_s_block = block;
+        high_s_block.vchBlockSig = MakeHighSDER(block.vchBlockSig);
+        BOOST_REQUIRE(high_s_block.vchBlockSig.size() <= 73);
+        BlockValidationState state;
+        BOOST_CHECK(CheckBlock(high_s_block, state, Params().GetConsensus(), chainman.ActiveChainstate(), /*fCheckPoW=*/true, /*fCheckMerkleRoot=*/true, /*fCheckSig=*/true));
+        BOOST_CHECK(!CheckCanonicalBlockSignature(high_s_block));
+
+        TestHeaderAndShortIDs tampered(high_s_block, rand_ctx);
         CDataStream stream(SER_NETWORK);
         stream << tampered;
         CBlockHeaderAndShortTxIDs cmpct;

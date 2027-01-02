@@ -144,6 +144,13 @@ public:
      */
     void ForgetTxHash(const uint256& txhash);
 
+    /** Deletes all announcements matching both the hash and type (txid vs wtxid) of gtxid.
+     *
+     * Use this when rejecting a wtxid of a witnessless transaction (txid == wtxid) so
+     * txid-typed parent-fetch requests from other peers are not cancelled.
+     */
+    void ForgetTxHashOfType(const GenTxid& gtxid);
+
     /** Find the txids to request now from peer.
      *
      * It does the following:

@@ -3611,7 +3611,7 @@ void PeerManagerImpl::ProcessInvalidTx(NodeId nodeid, const CTransactionRef& ptx
             // witnessed mempool parent has wtxid == txid and would poison parent txid lookups).
             RecentRejectsFilter().insert(ptx->GetWitnessHash().ToUint256());
         }
-        m_txrequest.ForgetTxHash(ptx->GetWitnessHash());
+        m_txrequest.ForgetTxHashOfType(GenTxid::Wtxid(ptx->GetWitnessHash()));
         // If the transaction failed for TX_INPUTS_NOT_STANDARD,
         // then we know that the witness was irrelevant to the policy
         // failure, since this check depends only on the txid
@@ -3706,6 +3706,12 @@ void PeerManagerImpl::ProcessPackageResult(const PackageToValidate& package_to_v
                 }
                 case MempoolAcceptResult::ResultType::INVALID:
                 {
+                    // Skip ProcessInvalidTx() for TX_RECONSIDERABLE package failures:
+                    // package-feerate failure is a property of this (parent, child) pair,
+                    // not the child itself, so keep the child eligible for another parent.
+                    if (tx_result.m_state.GetResult() == TxValidationResult::TX_RECONSIDERABLE) {
+                        break;
+                    }
                     // Don't add to vExtraTxnForCompact, as these transactions should have already been
                     // added there when added to the orphanage or rejected for TX_RECONSIDERABLE.
                     // This should be updated if package submission is ever used for transactions

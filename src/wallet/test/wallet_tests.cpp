@@ -1530,5 +1530,49 @@ BOOST_FIXTURE_TEST_CASE(avoid_reuse_disables_staking, TestChain100Setup)
     BOOST_CHECK_EQUAL(reason, "The wallet is blank");
 }
 
+BOOST_FIXTURE_TEST_CASE(commit_transaction_broadcast_result, ListCoinsTestingSetup)
+{
+    const CTxDestination dest{PKHash(coinbaseKey.GetPubKey())};
+
+    // Build three distinct spends of the same confirmed coin before committing any of them.
+    CCoinControl cc;
+    auto res1 = CreateTransaction(*wallet, {{dest, 1 * COIN, false}}, /*change_pos=*/std::nullopt, cc);
+    BOOST_REQUIRE(res1);
+    const COutPoint coin_outpoint{res1->tx->vin[0].prevout};
+    cc.Select(coin_outpoint);
+    auto res2 = CreateTransaction(*wallet, {{dest, 2 * COIN, false}}, /*change_pos=*/std::nullopt, cc);
+    BOOST_REQUIRE(res2);
+    auto res3 = CreateTransaction(*wallet, {{dest, 3 * COIN, false}}, /*change_pos=*/std::nullopt, cc);
+    BOOST_REQUIRE(res3);
+
+    const CTransactionRef tx_nobroadcast{res1->tx};
+    const CTransactionRef tx_ok{res2->tx};
+    const CTransactionRef tx_conflict{res3->tx};
+
+    // 1. -walletbroadcast=0: returns true with no error, persisted in wallet, not in mempool.
+    wallet->SetBroadcastTransactions(false);
+    std::string err;
+    BOOST_CHECK(wallet->CommitTransaction(tx_nobroadcast, {}, {}, &err));
+    BOOST_CHECK(err.empty());
+    WITH_LOCK(wallet->cs_wallet, BOOST_CHECK_EQUAL(wallet->mapWallet.count(tx_nobroadcast->GetHash()), 1U));
+    BOOST_CHECK(!m_node.mempool->exists(GenTxid::Txid(tx_nobroadcast->GetHash())));
+
+    // 2. Happy path: returns true with no error, persisted in wallet and accepted into mempool.
+    wallet->SetBroadcastTransactions(true);
+    BOOST_CHECK(wallet->CommitTransaction(tx_ok, {}, {}, &err));
+    BOOST_CHECK(err.empty());
+    WITH_LOCK(wallet->cs_wallet, BOOST_CHECK_EQUAL(wallet->mapWallet.count(tx_ok->GetHash()), 1U));
+    BOOST_CHECK(m_node.mempool->exists(GenTxid::Txid(tx_ok->GetHash())));
+
+    // 3. Mempool rejection: returns false with non-empty error, remains persisted and abandonable.
+    BOOST_CHECK(!wallet->CommitTransaction(tx_conflict, {}, {}, &err));
+    BOOST_CHECK(!err.empty());
+    BOOST_CHECK(!m_node.mempool->exists(GenTxid::Txid(tx_conflict->GetHash())));
+    LOCK(wallet->cs_wallet);
+    BOOST_CHECK_EQUAL(wallet->mapWallet.count(tx_conflict->GetHash()), 1U);
+    BOOST_CHECK(wallet->TransactionCanBeAbandoned(tx_conflict->GetHash()));
+    BOOST_CHECK(wallet->AbandonTransaction(tx_conflict->GetHash()));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 } // namespace wallet

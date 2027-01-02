@@ -1,7 +1,7 @@
 # Pre-Header Sync (`HeadersSyncState`) Diagnosis & Optimization Plan
 
-**Last Updated:** 2027-01-02 (v29.5.0 audit refreshed against `v29.x-dev` `ddace50e82`)
-**Status:** Diagnosis complete; **none of Options 1–3 are implemented yet** in `v29.5.0` (line numbers and constants verified against `v29.x-dev` `ddace50e82` — unprefixed line anchors refer to `v29.x-dev`, not `v28.x-dev`; historical live evidence below was collected on `v28.4.2`/`v26.2.2` and heights/checkpoints updated for current chainparams).
+**Last Updated:** 2027-01-02 (v29.5.0 audit refreshed through `v29.x-dev` `9fc4eb061d`)
+**Status:** Diagnosis complete; **none of Options 1–3 are implemented yet** in `v29.5.0` (line numbers and constants verified against `v29.x-dev` `9fc4eb061d` — unprefixed line anchors refer to `v29.x-dev`, not `v28.x-dev`; upstream lagging-clock guard `58dfcf29f6`/`ff3e2e4ebd` is backported in `54955da7eb` / `v28.x-dev` `34d140319a`; historical live evidence below was collected on `v28.4.2`/`v26.2.2` and heights/checkpoints updated for current chainparams).
 **Target:** `blackcoin-more-295` (`v29.x-dev`, `29.5.0`) — with backport notes for `blackcoin-more-262` (`26.x`, `v26.2.2`)
 **Scope:** Initial header pre-synchronization (`PRESYNC` → `REDOWNLOAD`), peer eviction/timeout interactions, V1 Scrypt header hashing cost, and sync speed across **Mainnet** (PoW `1..10,000`, V1/transition around `10,001..319,001`, V2+ PoS from the V1→V2 transition; hardened checkpoint at `319,002`), **Testnet** (PoW + PoS active), and **Regtest** (PoW + PoS active).
 
@@ -113,6 +113,7 @@ Three live fresh runs on `v28.4.2` (release build, macOS arm64, `arm_shani`) dir
 ### 4.7 Secondary Items
 
 - **`m_max_commitments` bound (`headerssync.cpp:44`):** Uses Bitcoin's `6 blocks/sec` formula (`~4.0M` commitments with `{617}`; re-measure memory before relying on byte estimates) vs. Qtum's PoS 16s-mask bound (`~44k` commitments = ~5.5 KB/peer on Mainnet).
+- **Lagging-clock `m_max_commitments` underflow guard (fixed):** Upstream `58dfcf29f6` / `ff3e2e4ebd` (#35351) was backported in `v29.x-dev` `54955da7eb` and `v28.x-dev` `34d140319a`: `HeadersSyncState` now validates signed `int64_t max_seconds_since_start` and throws `SystemClockError` (handled with `std::abort()` in `TryLowWorkHeadersSync()` at `src/net_processing.cpp:2956`) rather than wrapping a lagging system clock into a huge `uint64_t` commitment bound. Covered by `headers_sync_chainwork_tests/system_clock_lagging_behind_chain_start`.
 - **UX jump (`99.75% → 0.03%`):** `headerssync.cpp:173` logs `Initial headers sync transition` at `BCLog::NET` (invisible by default), so operators only see `Pre-synchronizing ... 99.75%` followed by `Synchronizing ... 0.03%`.
 - **Post-fork checkpoints (`src/kernel/chainparams.cpp:197`; also `6132000` at `:196`):** Hardened checkpoints at **`6,132,000`** (`ee039f51…`, Protocol V3.2) and **`6,165,000`** (`a1964059…`, Taproot activated) reject forked `30.1.x`/`26.2.0`/`28.4.0` headers at header validation (`AcceptBlockHeader: forked chain older than last checkpoint`) instead of waiting for full-block validation. Current mainnet `nMinimumChainWork`/`defaultAssumeValid` (`src/kernel/chainparams.cpp:132-133`) are at `6,165,000`. Fixing Bug 6 ensures slow/straggler forked peers reach the hardened checkpoint in ~2 seconds instead of ~40 minutes.
 

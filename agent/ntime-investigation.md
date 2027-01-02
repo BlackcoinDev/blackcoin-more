@@ -212,7 +212,7 @@ This keeps v2+ transactions from influencing block timestamps through an in-memo
 
 Wallet code uses `nTimeSmart` for transaction-time heuristics and for constructing `Coin` objects passed to signing. It is not the consensus UTXO `Coin.nTime`.
 
-- Current `29.5.0`/`28.4.3` forces `nTimeSmart = blocktime` for confirmed coinstakes and includes v2-coinstake `nTime` recovery/recomputation in wallet loading and confirmation (`src/wallet/wallet.cpp:1112-1117,1130-1134,1237-1242`).
+- Current `29.5.0`/`28.4.3` forces `nTimeSmart = blocktime` for confirmed coinstakes and includes v2-coinstake `nTime` recovery/recomputation in wallet loading and confirmation (`src/wallet/wallet.cpp:1142-1147,1160-1165,1267-1273`).
 - Current `26.2.2` retains the older generic `ComputeTimeSmart()` behavior and does not contain those later v28-specific coinstake recovery additions.
 
 Do **not** document the old invariant:

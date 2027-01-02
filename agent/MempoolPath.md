@@ -686,6 +686,8 @@ After selecting transactions:
 | **M-09** | **Info / Low**               | Robustness (`SubmitPackage`)        | `validation.cpp:1150-1187`                                                                | `SubmitPackage()` continues after assumed-impossible failures (M-09c; obsolete in `v29.x-dev` changeset path). _(M-09a comparator fix `cf32f171aa`/`f35b60429c` and M-09b `m_unbroadcast_txids` accounting `e08cf9596e`/`439194e58b` are committed in both `28.4.2` and `26.2.2`.)_ |
 
 > **Adjacent `2027-01-02` fixes on `v28.x-dev`:** Finding 5 `RestoreWallet()` sidecar cleanup (`d4cf2418d4`, covered by standalone `wallet_restore_cleanup.py` `773f3966c0`), reversed `CoinStatsIndex::CustomInit()` `DB_MUHASH` log args (`9367dab4ef`), high-S PoS compact-block signature test (`9367dab4ef`), `BaseIndex::Rewind(..., nullptr)` `SIGSEGV` guard (`773f3966c0`, caught by ported `wallet_backup.py --legacy-wallet`; non-BDB restart test noted as follow-up), and dead P2A scaffolding removal (`3063b08cb0`, keeping `CScript::IsPayToAnchor()`). Detailed M-01..M-09 write-ups below are kept as the historical `28.4.2` baseline.
+>
+> **Hard `30.x` requirement (`#28710`, `04a7a7a28c`):** upstream `30.x` removes BDB completely and **must NOT be merged as-is**. Retaining full BDB/legacy wallet support (load, stake, backup, restore, and migrate) is a hard Blackcoin requirement; the open design question is how to carry and maintain the BDB backend and legacy wallet paths on top of `30.x+`.
 
 #### M-01: Pre-activation Taproot anyone-can-spend window
 

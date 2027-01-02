@@ -6,7 +6,7 @@
 - [BIP-360 — Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) (`v0.13.0`, Draft, assigned 2024-12-18; latest merged PR #2413 on 2026-12-18)
 - [BIP-363 — SHRINCS: A Compact Hash-Based Signature Scheme](https://github.com/SHRINCS/shrincs-bip/blob/main/SHRINCS.md) (`v0.2.0`, Draft, assigned 2026-12-15; `bitcoin/bips` PR #2407 still open/unmerged; latest commit 2026-12-18)
 - [Waystone Updates — Delving Bitcoin #4108](https://delvingbitcoin.org/t/waystone-updates/4108) (2026-12-30; draft BIPs hosted under `BitcoinWaystone/bips`: Waystone P2MR variant, Wayscript, and `secp521r1` / P-521 Schnorr)
-  **Target Codebase:** `blackcoin-more` current `v29.5.0` (`v29.x-dev` `741fda8c95`); historical baseline `v28.4.2` / `v26.2.2` retained in comparisons. Upstream Bitcoin Core `v29.5` has no P2MR implementation.
+  **Target Codebase:** `blackcoin-more` current `v29.5.0` (`v29.x-dev` `ddace50e82`); historical baseline `v28.4.2` / `v26.2.2` retained in comparisons. Upstream Bitcoin Core `v29.5` has no P2MR implementation.
 
 ---
 

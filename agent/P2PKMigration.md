@@ -1,6 +1,6 @@
 # Staking Without P2PK (`v28.4.0`+ / `v29.5.0` Guide & Architecture)
 
-**Branch:** `v29.x-dev` (`v29.5.0`, HEAD `741fda8c95`; carrier first shipped on `v28.x-dev` in **`v28.4.0`** on 2026-07-01, `CHANGELOG.md:227`, commit `57d605d415`; aligned with signed-version/`OP_RETURN` behavior in `v28.4.1`; designed on `v28-SEGWIT`)
+**Branch:** `v29.x-dev` (`v29.5.0`, code baseline `ddace50e82`; carrier first shipped on `v28.x-dev` in **`v28.4.0`** on 2026-07-01, `CHANGELOG.md:227`, commit `57d605d415`; aligned with signed-version/`OP_RETURN` behavior in `v28.4.1`; designed on `v28-SEGWIT`)
 **Updated:** `2027-01-02` (v29.5.0 audit; line references re-verified against `v29.x-dev`; originally cross-verified against `v28.4.2`, `v26.2.2`, and `peercoin`)
 **Status:** ✅ **Shipped & live-verified** (`v28.4.0`+ / `v28.4.3` / `v29.5.0` produce `OP_RETURN` carriers; `v26.2.2` validates them — including real `P2WPKH` and Taproot `P2TR` BIP-340 Schnorr PoS blocks)
 

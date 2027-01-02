@@ -1,6 +1,6 @@
 # Blackcoin More Double-Fee Bug & Mainnet Incident Report
 
-**v29.5.0 audit (2027-01-02):** Verified against `v29.x-dev` `741fda8c95`. Source line numbers in the historical incident/analysis sections refer to the affected/initial-fix versions unless noted; current `ConnectBlock()` retains the guarded legacy pre-V3.2 branch (`src/validation.cpp:2427-2435`) and the `bad-blk-inflation` invariant (`:2499-2507`). On-chain figures are historical receipts.
+**v29.5.0 audit (2027-01-02):** Verified against `v29.x-dev` `ddace50e82` (unprefixed anchors refer to `v29.x-dev`, not `v28.x-dev`). Source line numbers in the historical incident/analysis sections refer to the affected/initial-fix versions unless noted; current `ConnectBlock()` retains the guarded legacy pre-V3.2 branch (`src/validation.cpp:2477-2485`) and the `bad-blk-inflation` invariant (`:2549-2557`). On-chain figures are historical receipts.
 
 > **At-a-Glance Summary (30-Second Read)**
 >

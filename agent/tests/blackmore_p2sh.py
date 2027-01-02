@@ -2,13 +2,18 @@
 """Shared RPC, Script, and manual P2SH signing helpers for Blackcoin More tests."""
 import argparse
 import hashlib
+import json
 import os
-import requests
-from ecdsa import SigningKey, SECP256k1
+import tempfile
+from decimal import Decimal, InvalidOperation
 
 SIGHASH_ALL = 0x01
 SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+COIN = 100_000_000
+MIN_TX_FEE_SATS = 10_000      # src/consensus/consensus.h: MIN_TX_FEE
+TX_FEE_PER_KB_SATS = 100_000  # src/consensus/consensus.h: TX_FEE_PER_KB
+DEFAULT_FEE_BLK = Decimal("0.001")
 
 # Blackcoin Base58 prefixes (src/kernel/chainparams.cpp)
 MAINNET_P2SH_VERSION = 85
@@ -27,6 +32,10 @@ class RPCClient:
         self.wallet = wallet
 
     def call(self, method: str, params=None, wallet: str | None = None):
+        try:
+            import requests
+        except ImportError as e:
+            raise SystemExit("Missing dependency 'requests'. Install with: pip install requests") from e
         params = [] if params is None else params
         w = wallet if wallet is not None else None
         target = f"{self.url}/wallet/{w}" if w else f"{self.url}/"
@@ -37,16 +46,18 @@ class RPCClient:
             headers={"content-type": "text/plain;"},
             timeout=60,
         )
+        # Never include raw RPC params in errors: calls like signrawtransactionwithkey carry WIF keys.
+        ctx = f"{method} ({len(params)} param{'s' if len(params) != 1 else ''}, redacted)"
         try:
             j = r.json()
         except ValueError:
             r.raise_for_status()
-            raise RuntimeError(f"{method} {params}: non-JSON response: {r.text.strip()}")
+            raise RuntimeError(f"{ctx}: non-JSON response (HTTP {r.status_code})")
         if isinstance(j, dict) and j.get("error"):
-            raise RuntimeError(f"{method} {params}: {j['error']}")
+            raise RuntimeError(f"{ctx}: {j['error']}")
         r.raise_for_status()
         if not isinstance(j, dict) or "result" not in j:
-            raise RuntimeError(f"{method} {params}: malformed JSON-RPC response: {j!r}")
+            raise RuntimeError(f"{ctx}: malformed JSON-RPC response")
         return j["result"]
 
     def wallet_call(self, method: str, params=None):
@@ -67,6 +78,94 @@ def add_rpc_args(parser: argparse.ArgumentParser) -> None:
 
 def client_from_args(args: argparse.Namespace) -> RPCClient:
     return RPCClient(args.rpc_url, args.rpc_user, args.rpc_pass, args.wallet)
+
+
+def parse_blk_amount(value: str) -> Decimal:
+    try:
+        amt = Decimal(value)
+    except InvalidOperation as e:
+        raise argparse.ArgumentTypeError(f"invalid BLK amount: {value!r}") from e
+    if amt <= 0:
+        raise argparse.ArgumentTypeError(f"amount must be positive: {value!r}")
+    if amt.as_tuple().exponent < -8:
+        raise argparse.ArgumentTypeError(f"amount has more than 8 decimal places: {value!r}")
+    return amt
+
+
+def blk_to_sats(amount: Decimal | float | int | str) -> int:
+    d = Decimal(str(amount)).quantize(Decimal("0.00000001"))
+    return int(d * COIN)
+
+
+def sats_to_blk(sats: int) -> Decimal:
+    return (Decimal(sats) / Decimal(COIN)).quantize(Decimal("0.00000001"))
+
+
+def min_fee_sats(tx_vsize: int) -> int:
+    """Blackcoin GetMinFee() floor (src/consensus/minfee.cpp)."""
+    if tx_vsize <= 100:
+        return MIN_TX_FEE_SATS
+    return (tx_vsize * TX_FEE_PER_KB_SATS + 999) // 1000
+
+
+def fetch_utxo_sats(rpc: RPCClient, txid: str, vout: int) -> int:
+    """Fetch the exact value (in satoshis) of an unspent output."""
+    utxo = rpc.call("gettxout", [txid, vout, True])
+    if utxo is not None and "value" in utxo:
+        return blk_to_sats(utxo["value"])
+    # Fallback for nodes/tests checking wallet-tracked transactions
+    try:
+        txinfo = rpc.wallet_call("gettransaction", [txid, True, True])
+        decoded = rpc.call("decoderawtransaction", [txinfo["hex"]])
+        return blk_to_sats(decoded["vout"][vout]["value"])
+    except Exception:
+        raise RuntimeError(f"Could not find unspent output {txid}:{vout} via gettxout or wallet gettransaction")
+
+
+def resolve_spend_amounts(
+    input_sats: int,
+    amount: Decimal | None,
+    fee: Decimal,
+) -> tuple[int, int]:
+    """Return (output_sats, fee_sats) validated against the actual input UTXO value."""
+    if amount is None:
+        fee_sats = blk_to_sats(fee)
+        output_sats = input_sats - fee_sats
+    else:
+        output_sats = blk_to_sats(amount)
+        fee_sats = input_sats - output_sats
+    if fee_sats <= 0:
+        raise RuntimeError(
+            f"Output {sats_to_blk(output_sats)} BLK exceeds or equals input {sats_to_blk(input_sats)} BLK"
+        )
+    if output_sats <= 0:
+        raise RuntimeError(
+            f"Fee {sats_to_blk(fee_sats)} BLK leaves non-positive output from input {sats_to_blk(input_sats)} BLK"
+        )
+    if fee_sats < MIN_TX_FEE_SATS:
+        raise RuntimeError(
+            f"Fee {sats_to_blk(fee_sats)} BLK is below Blackcoin minimum {sats_to_blk(MIN_TX_FEE_SATS)} BLK"
+        )
+    return output_sats, fee_sats
+
+
+def write_private_text(path: str | None, content: str, prefix: str, suffix: str) -> str:
+    """Write content to a private (0600) file, using mkstemp when path is None."""
+    if path is None:
+        fd, out_path = tempfile.mkstemp(prefix=prefix, suffix=suffix)
+    else:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+        out_path = path
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(content)
+    return out_path
+
+
+def write_private_json(path: str | None, data: object, prefix: str, suffix: str = ".json") -> str:
+    return write_private_text(path, json.dumps(data, indent=2) + "\n", prefix, suffix)
 
 
 def hash256(data: bytes) -> bytes:
@@ -278,6 +377,10 @@ def der_sig_low_s(r: int, s: int) -> bytes:
 
 
 def sign_p2sh_input(wif: str, tx: dict, input_idx: int, redeem_hex: str) -> str:
+    try:
+        from ecdsa import SECP256k1, SigningKey
+    except ImportError as e:
+        raise SystemExit("Missing dependency 'ecdsa'. Install with: pip install ecdsa") from e
     priv, _ = wif_to_privkey(wif)
     sk = SigningKey.from_string(priv, curve=SECP256k1)
     digest = legacy_sighash(tx, input_idx, redeem_hex)

@@ -1,7 +1,7 @@
 # Staking Flow Analysis
 
 **Last updated:** 2027-01-02 (v29.5.0 audit)
-**Scope:** `blackcoin-more` `v29.5.0` (`v29.x-dev` `741fda8c95`; line anchors refreshed from historical v28.4.2) staking code, including `avoid_reuse` staking policy from `28.4.3`/`29.5.0`.
+**Scope:** `blackcoin-more` `v29.5.0` (`v29.x-dev` `ddace50e82`; line anchors refreshed from historical v28.4.2) staking code, including `avoid_reuse` staking policy from `28.4.3`/`29.5.0`.
 
 ## Files Involved
 
@@ -40,7 +40,7 @@ Both `PoSMiner()` (`src/node/miner.cpp:755-784`, helper call at `:771`) and `che
 
 ### 4. Kernel Type Handling (`CreateCoinStake`)
 
-`IsStakingSupportedKernelType()` (`src/wallet/staking.h:65-71`; helper `IsStakingSupportedScript()` `:72-76`; callers `src/wallet/staking.cpp:207-208,382` and `src/wallet/rpc/spend.cpp:385`) supports four kernel script types:
+`IsStakingSupportedKernelType()` (`src/wallet/staking.h:65-71`; helper `IsStakingSupportedScript()` `:72-76`; callers `src/wallet/staking.cpp:207-208,382` and `src/wallet/rpc/spend.cpp:394`) supports four kernel script types:
 
 | Type                                 | Script                                                | Can stake? | Reward output                             |
 | ------------------------------------ | ----------------------------------------------------- | ---------- | ----------------------------------------- |
@@ -217,10 +217,10 @@ TxIndex is used for RPC/REST lookups such as `getrawtransaction` on older or spe
 6. **`SCRIPT_VERIFY_NONE` is not used** in current `CheckProofOfStake()`.
 7. **`COutPoint` combining check** compares the full outpoint, not just the parent transaction hash, so multiple outputs from the same transaction can be combined correctly.
 8. **`nTimeSmart` is used for the combining timestamp guard** because v2 transactions do not serialize `nTime`. For v2+ consensus coins, `Coin.nTime` is normalized to `0`; do not assume `Coin.nTime == block.nTime == wtx.nTimeSmart`.
-9. **`updatedBlockTip()` is a wake signal** — when not in IBD and staking is enabled, it sets `m_new_block_arrived` and notifies `cv_new_block` (`src/wallet/wallet.cpp:1626-1645`); sleep/window timing calculations live in `miner.cpp`.
+9. **`updatedBlockTip()` is a wake signal** — when not in IBD and staking is enabled, it sets `m_new_block_arrived` and notifies `cv_new_block` (`src/wallet/wallet.cpp:1656-1675`); sleep/window timing calculations live in `miner.cpp`.
 10. **Difficulty adjusts every block** using the exponential moving average in `CalculateNextTargetRequired()`; `nTargetTimespan` is a smoothing interval, not a delayed retarget schedule.
 11. **BIP94 (`enforce_BIP94`) is disabled on all configured networks** in current chain parameters; no current network enables it.
-12. **`optimizeutxoset` creates uniform staking outputs** (`src/wallet/rpc/spend.cpp:324-325`). It rejects non-stakeable target addresses via `IsStakingSupportedScript()` (`:385`) and calculates the output count against `MAX_STANDARD_TX_WEIGHT / WITNESS_SCALE_FACTOR`, rejecting oversized plans (`:458-466`; `nBytes >= max_vsize` or too many outputs) as well as no-output/fee cases before calling `CreateTransaction()`. The older claim that it lacks a standard-weight guard is no longer accurate.
+12. **`optimizeutxoset` creates uniform staking outputs** (`src/wallet/rpc/spend.cpp:333-334`). It rejects non-stakeable target addresses via `IsStakingSupportedScript()` (`:394`) and calculates the output count against `MAX_STANDARD_TX_WEIGHT / WITNESS_SCALE_FACTOR`, rejecting oversized plans (`:467-475`; `nBytes >= max_vsize` or too many outputs) as well as no-output/fee cases before calling `CreateTransaction()`. The older claim that it lacks a standard-weight guard is no longer accurate.
 13. **BIP152 PoS compact-block prefill**: `CBlockHeaderAndShortTxIDs` prefills both `vtx[0]` (marker) and `vtx[1]` (coinstake) for PoS blocks (`src/blockencodings.cpp:25-35`) so coinstakes do not require a `blocktxn` round-trip. `BlockConnected()` populates recent compact-block caches for validated PoS blocks. See `agent/CompactBlockFix.md`.
 14. **Duplicate staking with the same wallet on multiple nodes** remains a SignKey-specific consideration. Distinct non-HD wallet instances can generate different SignKey addresses and produce competing coinstakes from the same kernel UTXO. Use the same HD seed/wallet state carefully and avoid running the same non-HD wallet simultaneously on multiple nodes.
 

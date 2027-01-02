@@ -1,6 +1,6 @@
 # Deep Codebase Audit (`v28.4` ↔ `v26.2` ↔ Upstream `Bitcoin Core v28.4`)
 
-> **v29.5.0 audit note (2027-01-02):** Historical v28.4.2/v26.2 baseline retained. Re-verified against current `v29.x-dev` `741fda8c95`: the two remaining LOW items (`getblockheader`/`getblock` schema omissions at `src/rpc/blockchain.cpp:615-616,795-797` and the `getblock(..., verbosity=0)` double disk read at `:850-853`) are **fixed**. M12's `checkkernel` stakeCache cap was superseded by commit `7fc4cf4e71` removing stakeCache from `checkkernel` (current `src/wallet/rpc/staking.cpp:288-313` never touches it; wallet staking cache is bounded at `src/wallet/staking.cpp:342-343`). Unannotated line references in the body are the historical v28.4.2 baseline.
+> **v29.5.0 audit note (2027-01-02):** Historical v28.4.2/v26.2 baseline retained. Re-verified against current `v29.x-dev` `ddace50e82` (unprefixed `current` anchors refer to `v29.x-dev`, not `v28.x-dev`): the two remaining LOW items (`getblockheader`/`getblock` schema omissions at `src/rpc/blockchain.cpp:615-616,795-797` and the `getblock(..., verbosity=0)` double disk read at `:850-853`) are **fixed**. M12's `checkkernel` stakeCache cap was superseded by commit `7fc4cf4e71` removing stakeCache from `checkkernel` (current `src/wallet/rpc/staking.cpp:288-313` never touches it; wallet staking cache is bounded at `src/wallet/staking.cpp:342-343`). Unannotated line references in the body are the historical v28.4.2 baseline.
 
 **Date:** 2026-12-13 _(updated 2026-12-14)_
 **Scope:** Full source audit across `v28.x-dev` (`v28.4.2-pre`), `26.x` (`v26.2.x`), and upstream `Bitcoin Core v28.4.0`, including the latest ~4 weeks of commits.
@@ -39,7 +39,7 @@
 ### [C1] ✅ FIXED — `v26.2` missing CVE-2024-52911 use-after-free fix
 
 - **Status:** `[x] Fixed` — **`v26.2`** (`cffa069e5e`; `v28.4`: `8faa4ea001`)
-- **Where:** historical `src/validation.cpp:2327-2328` (`v26.2`); current `src/validation.cpp:2359-2360`
+- **Where:** historical `src/validation.cpp:2327-2328` (`v26.2`); current `src/validation.cpp:2409-2410`
 - **What went wrong:** In `ConnectBlock()`, `control` (`CCheckQueueControl`) was declared _before_ `txsdata`. Because C++ destroys local variables in reverse order, an early return or exception destroyed `txsdata` while background script-check threads still held pointers into it (use-after-free).
 - **How it was fixed:** Swapped the two declarations so `std::vector<PrecomputedTransactionData> txsdata(block.vtx.size());` is declared **before** `CCheckQueueControl<CScriptCheck> control(...)`.
 
@@ -158,7 +158,7 @@
 - `[x]` **Address-type inconsistency (`v28.4` & `v26.2`):** ✅ fixed (`4cfd28e6db` / `v26.2: ccd49b1247`) — removed `P2SH_SEGWIT` rejection in `getnewaddress()` so RPCs match Bitcoin Core & Peercoin while Qt Receive still hides `P2SH_SEGWIT`; in `v26.2`, also rejected `BECH32M` in `getrawchangeaddress()` to match `getnewaddress()` (Taproot requires `v28.4.x`); updated `test/functional/wallet_descriptor.py` in both trees.
 - `[~]` **Small CLI / init leftovers (`v28.4` & `v26.2`):**
   - `[x]` `-minstakingamount` & `-reservebalance` help text (`src/wallet/init.cpp:100-101` / `v26.2:97-98`): ✅ fixed (`e3cb34a722` / `v26.2: b9b5e254fa`) — formatted with `FormatMoney(...)` and `CURRENCY_UNIT`.
-  - `[x]` current `src/wallet/wallet.cpp:3354-3357` (`v26.2` historical `:3293,3296`) (`v26.2:3133, 3136`): ✅ fixed (`026d99fed7` / `v26.2: 4c0c912ed4`) — read from passed-in `args` instead of `gArgs`.
+  - `[x]` current `src/wallet/wallet.cpp:3391-3394` (`v26.2` historical `:3293,3296`) (`v26.2:3133, 3136`): ✅ fixed (`026d99fed7` / `v26.2: 4c0c912ed4`) — read from passed-in `args` instead of `gArgs`.
   - `[x]` `staking(true)` when `!node::CanStake()` (`src/wallet/rpc/staking.cpp:148-158` / `v26.2:131-141`): ✅ fixed (`a72cd208ef` / `v26.2: 5e1694a436`) — returns `"error"` instead of falling through into `StopStake()`.
   - `[-]` `CalculatePercentilesByWeight` / `do_feerate_percentiles` (`src/rpc/blockchain.cpp:1714, 1832-1838`): **WontFix / Correction** — `CalculatePercentilesByWeight()` is **not** dead (declared in `src/rpc/blockchain.h:48` and called 4× by `src/test/rpc_tests.cpp`; deleting it breaks the unit test build). Only the `do_feerate_percentiles` local bool is unused (harmless).
   - `[x]` Dead CLI conversion entries (`fee_rate`, `conf_target`, `replaceable`) in `src/rpc/client.cpp:135, 153-157`: ✅ fixed (`59f87281e5` / `v26.2: 2afa275384`; `feeRate` is active and kept).

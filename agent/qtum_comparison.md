@@ -2,7 +2,7 @@
 
 Cross-checked against both codebases (Blackcoin More `src/` vs Qtum `src/`).
 
-**v29.5.0 audit (2027-01-02):** Blackcoin-column line references below were re-verified against `v29.x-dev` `741fda8c95`. Since this comparison was first written, `CMutableTransaction()` now defaults `nTime` to `0` (`src/primitives/transaction.cpp:67`), `CheckCoinStakeTimestamp()` takes an explicit `const Consensus::Params&` (`src/pos.cpp:44-50`, `src/pos.h:41`), and `CStakeCache` gained funding-block identity fields with reorg validation (`src/pos.h:30-38`, `src/pos.cpp:231-238,247-275`; wallet cache cleared on tip disconnect at `src/wallet/wallet.cpp:1620`). Qtum-column references are from the Qtum source tree and were not re-audited.
+**v29.5.0 audit (2027-01-02):** Blackcoin-column line references below were re-verified against `v29.x-dev` `ddace50e82`. Since this comparison was first written, `CMutableTransaction()` now defaults `nTime` to `0` (`src/primitives/transaction.cpp:67`), `CheckCoinStakeTimestamp()` takes an explicit `const Consensus::Params&` (`src/pos.cpp:44-50`, `src/pos.h:41`), and `CStakeCache` gained funding-block identity fields with reorg validation (`src/pos.h:30-38`, `src/pos.cpp:231-238,247-275`; wallet cache cleared on tip disconnect at `src/wallet/wallet.cpp:1650`). Qtum-column references are from the Qtum source tree and were not re-audited.
 
 ---
 
@@ -201,7 +201,7 @@ Blackcoin skips cached entries only while their funding block is still on `pinde
 | ------------ | ------------------------------------------------------------------- | ------------------------ |
 | Check hash   | `CheckStakeKernelHash(..., stake.blockFromTime, stake.amount, ...)` | Same                     |
 | Double-check | **Yes** — calls no-cache `CheckKernel(... view)`                    | **Same**                 |
-| Reorg safety | Validates cached funding block height/hash still on `pindexPrev`'s chain; falls back uncached on mismatch (`src/pos.cpp:231-238`); wallet cache cleared on tip disconnect (`src/wallet/wallet.cpp:1620`) | Protected (in this path) |
+| Reorg safety | Validates cached funding block height/hash still on `pindexPrev`'s chain; falls back uncached on mismatch (`src/pos.cpp:231-238`); wallet cache cleared on tip disconnect (`src/wallet/wallet.cpp:1650`) | Protected (in this path) |
 
 ### Cache-only: CheckKernelCache — Qtum only (`pos.cpp:463-473`)
 
@@ -221,7 +221,7 @@ Used exclusively by the forward scan (`miner.cpp:1865`). Trading safety for spee
 |                    | Blackcoin                              | Qtum                                                                       |
 | ------------------ | -------------------------------------- | -------------------------------------------------------------------------- |
 | Clear trigger      | `cache.size() > setCoins.size() + 100` | Same (all caches)                                                          |
-| When cleared       | In `CreateCoinStake` when `stakeCache.size() > setCoins.size() + 100` (`src/wallet/staking.cpp:342-343`), and on tip disconnect (`src/wallet/wallet.cpp:1620`) | Per `UpdateMinerStakeCache` call                                           |
+| When cleared       | In `CreateCoinStake` when `stakeCache.size() > setCoins.size() + 100` (`src/wallet/staking.cpp:342-343`), and on tip disconnect (`src/wallet/wallet.cpp:1650`) | Per `UpdateMinerStakeCache` call                                           |
 | Cache types        | `stakeCache` (wallet)                  | `stakeCache`, `stakeDelegateCache`, `minerStakeCache`, `addressStakeCache` |
 | Miner flag         | None                                   | `fHasMinerStakeCache` — wallet uses `minerStakeCache` if set               |
 | `-stakecache` flag | Checked in both wallet and miner path  | Checked only in wallet path; miner **always caches**                       |
@@ -261,7 +261,7 @@ uint256 ComputeStakeModifier(const CBlockIndex* pindexPrev, const uint256& kerne
 }
 ```
 
-Called at `src/validation.cpp:2530` (current `v29.5.0`):
+Called at `src/validation.cpp:2580` (current `v29.5.0`):
 
 - PoS block: `kernel = block.vtx[1]->vin[0].prevout.hash`
 - PoW block: `kernel = block.GetHash()`

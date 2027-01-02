@@ -1,14 +1,14 @@
 # Blackcoin More v29.5.0 — Validation Architecture
 
-**Last Updated:** 2027-01-02 (v29.5.0 audit; originally 2026-12-20 against v28.4.2)
-All validation checks traced directly from Blackcoin More **`v29.5.0`** (`v29.x-dev` `741fda8c95`) source code (including Protocol V3.2, `nProtocolV3_2Time = 1796043600` / `2026-11-30 13:00:00 UTC`). Historical v28.4.2 line numbers in the tables below have shifted after the v29.5 merge and `e81518f389` Params refactor; the current v29.5.0 anchors are listed here and used in the corrected prose:
+**Last Updated:** 2027-01-02 (v29.5.0 audit refreshed against `v29.x-dev` `ddace50e82`; originally 2026-12-20 against v28.4.2)
+All validation checks traced directly from Blackcoin More **`v29.5.0`** (`v29.x-dev` `ddace50e82`; unprefixed line anchors refer to `v29.x-dev`, not `v28.x-dev`) source code (including Protocol V3.2, `nProtocolV3_2Time = 1796043600` / `2026-11-30 13:00:00 UTC`). Historical v28.4.2 line numbers in the tables below have shifted after the v29.5 merge, `e81518f389` Params refactor, and the 2027-01-02 `validation.cpp` additions (`+49` after `:307`, `+50` after `:1628`, `+65` after `:2986`); the current v29.5.0 anchors are listed here and used in the corrected prose:
 
-- `CheckBlockHeader` `validation.cpp:3745` (`:3748`, `:3752`); `HasValidProofOfWork` `:3986-4003`; `ContextualCheckBlockHeader` `:4055` (`:4064`, `:4068-4070`, `:4074-4075`, `:4078-4079`, `:4086-4089`, `:4091-4092`, `:4098-4099`, `:4102-4103`, `:4111-4112`, `:4120-4121`).
-- `AcceptBlockHeader` `:4227` (gates `:4243-4249`, `:4253` `duplicate-invalid`, `:4259-4267`, `:4273-4279`, `:4282`, `:4290-4293`, `:4296-4298`, `:4300`).
-- `CheckBlock` `:3840` (`fChecked` early return `:3844`; merkle `:3759-3783`; rows `:3855`, `:3859`, `:3870`, `:3874`, `:3876-3878`, `:3880-3884` v1 coinbase time, `:3888`, `:3895-3899`, `:3903`, `:3908`, `:3913`, `:3929`, `:3937`; cache `:3941-3942`).
-- `ContextualCheckBlock` `:4133` (rows `:4142`, `:4146-4148`, `:4150-4152`, `:4156-4165`, `:4169-4171`, `:4180-4181`, `:4192`, `:4202-4204`, `:4217-4219`); `CheckWitnessMalleation` `:3792`; `CheckCanonicalBlockSignature` helpers `:4663-4686`, `ProcessNewBlock` call `:4570`; `FillBlock` canonical check `blockencodings.cpp:237-239`; P2P canonical check `net_processing.cpp:1780`.
-- `CheckTxInputs` `src/consensus/tx_verify.cpp:166` (rows `:169`, `:182-187` maturity, `:189-192` rule time, `:196-198`, `:203-204`, `:207-208`, `:216-218`, `:223-225`, `:228-229`); mempool caller `validation.cpp:914-917`; `AddCoins` `coins.cpp:122-134` (`:128`).
-- `ConnectBlock` `validation.cpp:2210` (anchors `:2225`, `:2242`, `:2258`, `:2262`, `:2273`, `:2331`, `:2359-2360`, `:2383`, `:2391-2395`, `:2406-2409`, `:2417-2420`, `:2427-2435`, `:2440`/`:2509`, `:2449-2507`, `:2472`/`:2477-2479`, `:2487`/`:2492-2494`, `:2501-2506`, `:2530`); `GetBlockScriptFlags` `:2144` (flags `:2163`, `:2172-2174`, `:2177-2180`, `:2183-2185`, `:2188-2190`, `:2199-2201`).
+- `CheckBlockHeader` `validation.cpp:3810` (`:3814`, `:3818`); `HasValidProofOfWork` `:4051-4068`; `ContextualCheckBlockHeader` `:4120` (`:4129`, `:4133-4135`, `:4139-4140`, `:4143-4144`, `:4151-4154`, `:4156-4157`, `:4163-4164`, `:4167-4168`, `:4176-4177`, `:4185-4186`).
+- `AcceptBlockHeader` `:4292` (gates `:4308-4314`, `:4318` `duplicate-invalid`, `:4324-4332`, `:4338-4344`, `:4347`, `:4355-4358`, `:4361-4363`, `:4365`).
+- `CheckBlock` `:3905` (`fChecked` early return `:3909`; merkle `:3824-3848`; rows `:3920`, `:3924`, `:3935`, `:3939`, `:3941-3943`, `:3945-3949` v1 coinbase time, `:3953`, `:3960-3964`, `:3968`, `:3973`, `:3978`, `:3994-3995`, `:4002`; cache `:4006-4007`).
+- `ContextualCheckBlock` `:4198` (rows `:4207`, `:4211-4213`, `:4215-4217`, `:4221-4230`, `:4234-4236`, `:4245-4246`, `:4257`, `:4267-4269`, `:4282-4284`); `CheckWitnessMalleation` `:3857`; `CheckCanonicalBlockSignature` helpers `:4737-4751`, `ProcessNewBlock` call `:4635`; `FillBlock` canonical check `blockencodings.cpp:237-239`; P2P canonical check `net_processing.cpp:1780`.
+- `CheckTxInputs` `src/consensus/tx_verify.cpp:166` (rows `:169`, `:182-187` maturity, `:189-192` rule time, `:196-198`, `:203-204`, `:207-208`, `:216-218`, `:223-225`, `:228-229`); mempool caller `validation.cpp:966`; `AddCoins` `coins.cpp:122-134` (`:128`).
+- `ConnectBlock` `validation.cpp:2260` (anchors `:2275`, `:2292`, `:2308`, `:2312`, `:2323`, `:2381`, `:2409-2410`, `:2433`, `:2441-2445`, `:2456-2459`, `:2467-2470`, `:2477-2485`, `:2490`/`:2559`, `:2499-2557`, `:2522`/`:2527-2529`, `:2537`/`:2542-2544`, `:2551-2556`, `:2580`); `GetBlockScriptFlags` `:2194` (flags `:2213`, `:2222-2224`, `:2227-2230`, `:2233-2235`, `:2238-2240`, `:2249-2251`).
 - `CheckProofOfStake` `src/pos.cpp:130` (`:132`, `:140-143`, `:147-149`, `:151-153`, `:160-164`, `:176-185`, `:184-186`, `:190-191`); `CheckStakeKernelHash` `:77-126` (target comparison `:115`).
 - `CheckCoinStakeTimestamp`/`CheckStakeBlockTimestamp` `pos.cpp:44-56`; `AutoSelectSyncCheckpoint` `src/node/blockstorage.cpp:456-478`; `validation.cpp` tx/block definitions `primitives/transaction.h:386-395`, `primitives/block.h:132-140`.
 
@@ -36,32 +36,32 @@ Context-free checks applied to every transaction.
 
 ## 2. Block Header Validation & Acceptance (`src/validation.cpp`)
 
-### A. Context-Free Header Checks (`CheckBlockHeader` at current `src/validation.cpp:3745`; historical v28.4.2 `:3708`)
+### A. Context-Free Header Checks (`CheckBlockHeader` at current `src/validation.cpp:3810`; historical v28.4.2 `:3708`)
 
 | #   | Check                                                                                       | Reject reason | Line |
 | --- | ------------------------------------------------------------------------------------------- | ------------- | ---- |
-| 1   | `nVersion` ≥ 7 if `IsProtocolV2(block.GetBlockTime())`                                      | `bad-version` | current 3748 |
-| 2   | PoW hash (`GetPoWHash()` — scrypt) satisfies `nBits` target (`fCheckPOW` — PoW blocks only) | `high-hash`   | current 3752 |
+| 1   | `nVersion` ≥ 7 if `IsProtocolV2(block.GetBlockTime())`                                      | `bad-version` | current 3814 |
+| 2   | PoW hash (`GetPoWHash()` — scrypt) satisfies `nBits` target (`fCheckPOW` — PoW blocks only) | `high-hash`   | current 3818 |
 
-**Blackcoin note on `FutureDrift` (`src/validation.cpp:156-168`, current signature takes `const CChain&`, `int64_t`, `const Consensus::Params&`):** Returns `nTime + 15` seconds under Protocol V2+, or `nTime + 10 minutes` pre-V2. When `fPowNoRetargeting && height <= nLastPOWBlock` (regtest), it returns `nTime + 24 hours`. Enforced in `ContextualCheckBlockHeader()` (current `src/validation.cpp:4120-4121`; `CheckBlock()` passes `consensusParams` after `db915c446a`) with `BLOCK_TIME_FUTURE`, keeping `CheckBlockHeader()` free of wall-clock checks.
+**Blackcoin note on `FutureDrift` (`src/validation.cpp:156-168`, current signature takes `const CChain&`, `int64_t`, `const Consensus::Params&`):** Returns `nTime + 15` seconds under Protocol V2+, or `nTime + 10 minutes` pre-V2. When `fPowNoRetargeting && height <= nLastPOWBlock` (regtest), it returns `nTime + 24 hours`. Enforced in `ContextualCheckBlockHeader()` (current `src/validation.cpp:4185-4186`; `CheckBlock()` passes `consensusParams` after `db915c446a`) with `BLOCK_TIME_FUTURE`, keeping `CheckBlockHeader()` free of wall-clock checks.
 
 **Blackcoin note on block hashing (`src/primitives/block.cpp:14-26`):** `GetPoWHash()` always uses `scrypt_1024_1_1_256`. For `nVersion > 6`, `GetHash()` uses SHA-256d; for `nVersion <= 6`, `GetHash()` returns `GetPoWHash()`.
 
-### B. Header-Sync Pre-Validation (`HasValidProofOfWork` at current `src/validation.cpp:3986-4003`; historical `:3949`)
+### B. Header-Sync Pre-Validation (`HasValidProofOfWork` at current `src/validation.cpp:4051-4068`; historical `:3949`)
 
 Applied to incoming header batches during header sync:
 
-- **PoS-flagged headers (`header.nFlags & BLOCK_PROOF_OF_STAKE`):** Enforces `(header.GetBlockTime() & nStakeTimestampMask) == 0` under Protocol V2+ (`validation.cpp:3991-3993`), and checks that compact `nBits` decodes to a non-negative, non-overflow, non-zero target ≤ `max(posLimit, powLimit)` (`:3995-3999`).
-- **PoW headers:** Runs `CheckProofOfWork(header.GetPoWHash(), header.nBits, consensusParams)` (`:4000`).
+- **PoS-flagged headers (`header.nFlags & BLOCK_PROOF_OF_STAKE`):** Enforces `(header.GetBlockTime() & nStakeTimestampMask) == 0` under Protocol V2+ (`validation.cpp:4056-4058`), and checks that compact `nBits` decodes to a non-negative, non-overflow, non-zero target ≤ `max(posLimit, powLimit)` (`:4060-4064`).
+- **PoW headers:** Runs `CheckProofOfWork(header.GetPoWHash(), header.nBits, consensusParams)` (`:4065`).
 
-### C. Header Acceptance Gates (`AcceptBlockHeader` at current `src/validation.cpp:4227`; historical `:4190`)
+### C. Header Acceptance Gates (`AcceptBlockHeader` at current `src/validation.cpp:4292`; historical `:4190`)
 
 Before and around calling `CheckBlockHeader` and `ContextualCheckBlockHeader`:
 
 | #   | Check                                                                                                                                                     | Reject reason                                                   | Line |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---- |
 | 1   | Cached invalid header at or below last hardened checkpoint                                                                                                | `bad-fork-hardened-checkpoint` / `bad-fork-prior-to-checkpoint` | 4210 |
-| 2   | Cached invalid header above last hardened checkpoint                                                                                                      | `duplicate-invalid` (`BLOCK_CACHED_INVALID`)                    | current 4253 |
+| 2   | Cached invalid header above last hardened checkpoint                                                                                                      | `duplicate-invalid` (`BLOCK_CACHED_INVALID`)                    | current 4318 |
 | 3   | New header whose known parent puts `nHeight` ≤ last hardened checkpoint (checked before rolling timestamp guard)                                          | `bad-fork-hardened-checkpoint` / `bad-fork-prior-to-checkpoint` | 4227 |
 | 4   | Rolling sync-checkpoint timestamp guard for off-tip headers: `block.GetBlockTime() >= AutoSelectSyncCheckpoint(tip)->nTime` (returns `BLOCK_HEADER_SYNC`) | `older-than-checkpoint`                                         | 4242 |
 | 5   | `CheckBlockHeader()` passes (`fCheckPOW = !fProofOfStake`)                                                                                                | _(propagated)_                                                  | 4245 |
@@ -92,7 +92,7 @@ Contextual checks that depend on `pindexPrev` and the active chain.
 
 **Blackcoin note on timestamps (`src/pos.cpp:44–57`):** `CheckStakeBlockTimestamp(nTimeBlock)` calls `CheckCoinStakeTimestamp(nTimeBlock, nTimeBlock)`. Under Protocol V2+, this requires `(nTimeBlock == nTimeTx) && ((nTimeTx & nStakeTimestampMask) == 0)`. Since `nStakeTimestampMask = 0xf` (15), PoS block timestamps must be multiples of 16 seconds.
 
-**Blackcoin note on rolling checkpoints (`src/node/blockstorage.cpp:456-478`):** `AutoSelectSyncCheckpoint()` walks back **`GetConsensus().nMaxReorganizationDepth`** blocks from the active tip (`blockstorage.cpp:456-465`), i.e. **500** on mainnet/testnet/signet (testnet4 scaffolding) and **50** on regtest — **not `nCoinbaseMaturity`**. `CheckSyncCheckpoint()` rejects any non-genesis block at height ≤ that sync checkpoint (`validation.cpp:4098-4099`).
+**Blackcoin note on rolling checkpoints (`src/node/blockstorage.cpp:456-478`):** `AutoSelectSyncCheckpoint()` walks back **`GetConsensus().nMaxReorganizationDepth`** blocks from the active tip (`blockstorage.cpp:456-465`), i.e. **500** on mainnet/testnet/signet (testnet4 scaffolding) and **50** on regtest — **not `nCoinbaseMaturity`**. `CheckSyncCheckpoint()` rejects any non-genesis block at height ≤ that sync checkpoint (`validation.cpp:4163-4164`).
 
 **Blackcoin note on difficulty adjustment (`src/pow.cpp:54–97`):** Difficulty is recalculated **every block** on separate PoW and PoS tracks (`GetLastBlockIndex` walks back to the previous block of the same type). `CalculateNextTargetRequired` uses an exponential moving average:
 `bnNew *= ((nInterval - 1) * nTargetSpacing + 2 * nActualSpacing) / ((nInterval + 1) * nTargetSpacing)`
@@ -103,13 +103,13 @@ where `nTargetTimespan = 960s` (16 minutes), `nTargetSpacing = 64s` (60s in V1),
 - When `old_target <= posLimitV2` (Protocol V2/V3): requires `new_target >= 0.75 * old_target` (safe margin below the exact `14/16 = 0.875` minimum).
 - When `old_target > posLimitV2` (Protocol V1): requires `new_target >= old_target / 8`, with the `min(old_target / 8, posLimitV2)` clamp gated strictly to the single mainnet V1→V2 transition block (`height == 319002`, hardened in `c1c73953c0`).
 
-**BIP94 status:** `enforce_BIP94 = false` on **all** networks in `src/kernel/chainparams.cpp` (mainnet `:116`, testnet `:237`, testnet4 `:344`, signet `:477`, regtest `:561`). **Correction (v29.5.0 audit):** `src/pow.cpp` contains **no BIP94 period-baseline calculation** — `pow.cpp:78-87` is the ordinary EMA retarget. `enforce_BIP94` appears only in chainparams, `src/validation.cpp:4107-4114`, and `src/node/miner.cpp:75-81`; the `MAX_TIMEWARP = 600` (`src/consensus/consensus.h:33`) check is inactive everywhere.
+**BIP94 status:** `enforce_BIP94 = false` on **all** networks in `src/kernel/chainparams.cpp` (mainnet `:116`, testnet `:237`, testnet4 `:344`, signet `:477`, regtest `:561`). **Correction (v29.5.0 audit):** `src/pow.cpp` contains **no BIP94 period-baseline calculation** — `pow.cpp:78-87` is the ordinary EMA retarget. `enforce_BIP94` appears only in chainparams, `src/validation.cpp:4172-4179`, and `src/node/miner.cpp:75-81`; the `MAX_TIMEWARP = 600` (`src/consensus/consensus.h:33`) check is inactive everywhere.
 
 ---
 
-## 4. Block Validation (`CheckBlock` in current `src/validation.cpp:3840`; historical v28.4.2 `:3803`)
+## 4. Block Validation (`CheckBlock` in current `src/validation.cpp:3905`; historical v28.4.2 `:3803`)
 
-Context-free checks on the full block (header + transactions). If `block.fChecked` is already `true`, returns immediately (`current :3844`). The table's line column is the historical v28.4.2 baseline; current v29.5.0 row anchors are in the header map above.
+Context-free checks on the full block (header + transactions). If `block.fChecked` is already `true`, returns immediately (`current :3909`). The table's line column is the historical v28.4.2 baseline; current v29.5.0 row anchors are in the header map above.
 
 | #   | Check                                                                                                                                                                                                   | Reject reason                            | Line       |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ---------- |
@@ -119,7 +119,7 @@ Context-free checks on the full block (header + transactions). If `block.fChecke
 | 4   | Block not empty, tx count × `WITNESS_SCALE_FACTOR` ≤ `MAX_BLOCK_WEIGHT`, non-witness serialized size × `WITNESS_SCALE_FACTOR` ≤ `MAX_BLOCK_WEIGHT`                                                      | `bad-blk-length`                         | 3834       |
 | 5   | `vtx[0]` is coinbase                                                                                                                                                                                    | `bad-cb-missing`                         | 3838       |
 | 6   | No other tx (`i >= 1`) is a coinbase                                                                                                                                                                    | `bad-cb-multiple`                        | 3841       |
-| 7   | Coinbase timestamp (only when `vtx[0]->version < 2` and `vtx[0]->nTime != 0`; current `validation.cpp:3880-3884`): `block.GetBlockTime() <= FutureDrift(..., vtx[0]->nTime ? vtx[0]->nTime : block.GetBlockTime())` | `bad-cb-time` | 3848 |
+| 7   | Coinbase timestamp (only when `vtx[0]->version < 2` and `vtx[0]->nTime != 0`; current `validation.cpp:3945-3949`): `block.GetBlockTime() <= FutureDrift(..., vtx[0]->nTime ? vtx[0]->nTime : block.GetBlockTime())` | `bad-cb-time` | 3848 |
 | 8   | **PoS only:** Coinstake timestamp: `CheckCoinStakeTimestamp(block.GetBlockTime(), vtx[1]->nTime ? vtx[1]->nTime : block.GetBlockTime())`                                                                | `bad-cs-time`                            | 3852       |
 | 9   | **PoS only, no SegWit commitment:** coinbase has exactly 1 output and `vout[0].IsEmpty()`                                                                                                               | `bad-cb-not-empty`                       | 3859       |
 | 10  | **PoS only, with SegWit commitment:** coinbase has exactly 2 outputs, `vout[0].IsEmpty()`, and `vout[1].nValue == 0`                                                                                    | `bad-cb-not-empty`                       | 3862       |
@@ -127,14 +127,14 @@ Context-free checks on the full block (header + transactions). If `block.fChecke
 | 12  | **All blocks (PoS and PoW):** No tx at index `i >= 2` is a coinstake                                                                                                                                    | `bad-cs-multiple`                        | 3873       |
 | 13  | `fCheckSig && CheckBlockSignature()` passes (see below)                                                                                                                                                 | `bad-blk-signature`                      | 3877       |
 | 14  | `CheckTransaction()` passes for every tx                                                                                                                                                                | _(propagated)_                           | 3884       |
-| 15  | **Protocol V3.2, v1 txs only (`static_cast<int32_t>(tx->version) < 2`; current `validation.cpp:3929`):** if `tx->nTime != 0`, `block.GetBlockTime() >= tx->nTime`                                          | `bad-tx-time`                            | current 3929 |
+| 15  | **Protocol V3.2, v1 txs only (`static_cast<int32_t>(tx->version) < 2`; current `validation.cpp:3994-3995`):** if `tx->nTime != 0`, `block.GetBlockTime() >= tx->nTime`                                          | `bad-tx-time`                            | current 3995 |
 | 16  | Legacy SigOps × `WITNESS_SCALE_FACTOR` ≤ `MAX_BLOCK_SIGOPS_COST`                                                                                                                                        | `bad-blk-sigops`                         | 3901       |
 
-**Note on `fChecked` caching (current `src/validation.cpp:3941-3942`; historical `3905`):** `block.fChecked` is only set to `true` when `fCheckPOW && fCheckMerkleRoot && fCheckSig` are all `true`, preventing partial callers (e.g., `submitblock`) from caching a block without verifying `CheckBlockSignature()`.
+**Note on `fChecked` caching (current `src/validation.cpp:4006-4007`; historical `3905`):** `block.fChecked` is only set to `true` when `fCheckPOW && fCheckMerkleRoot && fCheckSig` are all `true`, preventing partial callers (e.g., `submitblock`) from caching a block without verifying `CheckBlockSignature()`.
 
-### `CheckCanonicalBlockSignature` (`src/validation.cpp:4663-4686` current; `ProcessNewBlock` call `:4570`) & `CheckBlockSignature` (`src/validation.cpp:3705-3743` current; historical `:3668`)
+### `CheckCanonicalBlockSignature` (`src/validation.cpp:4737-4751` current; `ProcessNewBlock` call `:4635`) & `CheckBlockSignature` (`src/validation.cpp:3770-3808` current; historical `:3668`)
 
-Before `CheckBlock()`, `ProcessNewBlock()` (current `:4570-4572`) and P2P block receipt (`src/net_processing.cpp:1780`) call `CheckCanonicalBlockSignature()` (`validation.cpp:4663-4686`; helper `IsCanonicalBlockSignature()`); `PartiallyDownloadedBlock::FillBlock()` (`src/blockencodings.cpp:237-239`) also calls the `const CBlock&` overload so non-canonical compact-block signatures fall back to `GETDATA`:
+Before `CheckBlock()`, `ProcessNewBlock()` (current `:4635-4637`) and P2P block receipt (`src/net_processing.cpp:1780`) call `CheckCanonicalBlockSignature()` (`validation.cpp:4737-4751`; helper `IsCanonicalBlockSignature()`); `PartiallyDownloadedBlock::FillBlock()` (`src/blockencodings.cpp:237-239`) also calls the `const CBlock&` overload so non-canonical compact-block signatures fall back to `GETDATA`:
 
 - **PoW:** `vchBlockSig` must be empty.
 - **PoS:** `vchBlockSig` must satisfy both strict DER (`IsDERSignature`) and low-S (`IsLowDERSignature`) without hashtype byte (`haveHashType = false`). Failure sets `BLOCK_INVALID_HEADER` (`bad-signature-encoding`). _(Not called inside `CheckBlock()`, `TestBlockValidity()`, or `ConnectBlock()`.)_
@@ -215,7 +215,7 @@ Called from `ConnectBlock` for every non-coinbase transaction (passing `pindex->
 
 ---
 
-## 8. Execution Validation (`ConnectBlock` in current `src/validation.cpp:2210`; historical v28.4.2 `:2204`)
+## 8. Execution Validation (`ConnectBlock` in current `src/validation.cpp:2260`; historical v28.4.2 `:2204`)
 
 Final step: validates against the UTXO set and applies the block.
 
@@ -248,7 +248,7 @@ Final step: validates against the UTXO set and applies the block.
 - Pre-Protocol V3.2, a historical legacy branch (`2418–2425`) added non-coinstake transaction fees a second time; this branch is kept **only** for pre-V3.2 historical IBD replay and is disabled under Protocol V3.2.
 - Under Protocol V3.2, `nFees` is counted exactly once, AND check #14 (`bad-blk-inflation`) enforces the independent block-wide invariant that total block outputs can never exceed total block inputs plus the block subsidy.
 
-### Script Verification Flags (`GetBlockScriptFlags` in `src/validation.cpp:2138`)
+### Script Verification Flags (`GetBlockScriptFlags` in current `src/validation.cpp:2194`; historical `:2138`)
 
 | Activation gate                                               | Script flags added                                                                                                                                          | Line      |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |

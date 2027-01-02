@@ -2,7 +2,7 @@
 
 **Last Updated:** 2027-01-02 (v29.5.0 audit)
 **Audience:** Light-wallet developers (Coinomi, Electrum-BLK, custom clients) and ElectrumX operators.
-**Reference implementation:** `blackcoin-more` **v29.5.0** (`v29.x-dev` `741fda8c95`; previously audited against v28.4.2; file references below are relative to the current repository unless stated otherwise).
+**Reference implementation:** `blackcoin-more` **v29.5.0** (`v29.x-dev` `ddace50e82`; previously audited against v28.4.2; file references below are relative to the current repository unless stated otherwise).
 
 This document has two parts:
 

@@ -1,6 +1,6 @@
 # Blackcoin Transaction `nTime` Default Constructor Bug
 
-**Date:** 2026-12-28 (fixed in `a78abf542a`, 2026-12-29; **v29.5.0 audit:** 2027-01-02 against `v29.x-dev` `741fda8c95`)
+**Date:** 2026-12-28 (fixed in `a78abf542a`, 2026-12-29; **v29.5.0 audit:** refreshed 2027-01-02 against `v29.x-dev` `ddace50e82`)
 **Relevant files:** `src/primitives/transaction.cpp`, `src/primitives/transaction.h`, `src/test/fuzz/`, `src/wallet/`, `src/rpc/rawtransaction_util.cpp`
 
 ## Summary
@@ -41,7 +41,7 @@ because `SerializeTransaction()` omits `nTime` for legacy versions and `Unserial
 - A default-constructed v2 transaction violates the intended invariant that v2+ transactions have `nTime == 0`.
 - It introduces a wall-clock read into a primitive constructor, making transaction construction non-deterministic for tests and fuzzing.
 - It was the original root cause behind audit finding **F-04**: v2 in-memory `tx.nTime != 0` could corrupt local `Coin.nTime` and PoS kernel hashing.
-- Existing mitigations in `AddCoins()` and `CCoinsViewMemPool` / package mempool paths normalize v2+ coin times to zero, while `CheckBlock()` only guards the v1 `bad-tx-time` check by version (`src/validation.cpp:3929`). Those prevent the known consensus divergence, but the constructor remains a latent hazard for any new code that reads `tx.nTime` without checking `tx.version`.
+- Existing mitigations in `AddCoins()` and `CCoinsViewMemPool` / package mempool paths normalize v2+ coin times to zero, while `CheckBlock()` only guards the v1 `bad-tx-time` check by version (`src/validation.cpp:3995`). Those prevent the known consensus divergence, but the constructor remains a latent hazard for any new code that reads `tx.nTime` without checking `tx.version`.
 
 ## History
 
@@ -205,7 +205,7 @@ Verified against the current `v29.x-dev` tree:
 
 - **PoW coinbase construction:** `src/node/miner.cpp:218-236` does not assign `coinbaseTx.nTime` on the PoW path (only the PoS branches assign it). With the default constructor changed to `nTime(0)`, v2 PoW coinbases will have `nTime == 0` in memory as intended.
 - **`src/bitcoin-tx.cpp` (implemented):** `MutateTxVersion()` (`:212-233`), `MutateTx()` (`:711-723`), and `CommandLineRawTx()` (`:810-855`) track `std::optional<uint32_t> explicit_time`. An explicit `time=N` (including `0`) or decoded transaction timestamp is preserved regardless of argument order and across `1 → 2 → 1` version toggles; wall-clock time is filled only for a blank v1 transaction without an explicit time, and switching to v2 clears `tx.nTime = 0` without discarding `explicit_time`.
-- **Wallet coinstake `nTime` recovery (verified safe):** `src/wallet/wallet.cpp:1112-1117` (assignment on `1115`) and `:1237-1242` (assignment on `1240`) explicitly repopulate `nTime` for v2 coinstakes loaded from disk/wallet threads. Both are gated by `IsCoinStake() && nTime == 0 && version == 2` and only affect wallet-local `CWalletTx` in-memory state (coinstakes are block-only and are not accepted as loose mempool transactions). `AddCoins()` and `CCoinsViewMemPool` still clamp `coin_time = 0` for v2+, so these assignments do not reintroduce the F-04 consensus-path divergence. Minor note: the checks use `version == 2` rather than `static_cast<int32_t>(version) >= 2`, harmless while `TX_MAX_STANDARD_VERSION == 2`.
+- **Wallet coinstake `nTime` recovery (verified safe):** `src/wallet/wallet.cpp:1143-1147` (assignment on `1145`) and `:1268-1274` (assignment on `1271`) explicitly repopulate `nTime` for v2 coinstakes loaded from disk/wallet threads. Both are gated by `IsCoinStake() && nTime == 0 && version == 2` and only affect wallet-local `CWalletTx` in-memory state (coinstakes are block-only and are not accepted as loose mempool transactions). `AddCoins()` and `CCoinsViewMemPool` still clamp `coin_time = 0` for v2+, so these assignments do not reintroduce the F-04 consensus-path divergence. Minor note: the checks use `version == 2` rather than `static_cast<int32_t>(version) >= 2`, harmless while `TX_MAX_STANDARD_VERSION == 2`.
 - **No default `CTransaction()` constructor in v26.2.2/v28.4.2/v29.5:** `src/primitives/transaction.cpp:96-97` in `v29.x-dev` (and the equivalent only-converting constructors in `v26.2.2`/`v28.4.2`) defines `CTransaction` only from `CMutableTransaction`; unlike `v13.2.3` (`blackcoin-more-132`, line 83), there is no default `CTransaction()` to update in the newer trees.
 - **Genesis block:** `src/kernel/chainparams.cpp:60-61` already sets `txNew.nTime = nTime` explicitly for the v1 genesis transaction.
 - **Existing F-04 defenses verified:**

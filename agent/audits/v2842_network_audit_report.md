@@ -1,7 +1,7 @@
 # Blackcoin More v28.4.2 — Networking Deep-Dive Audit Report
 
 
-> **v29.5.0 audit note (2027-01-02):** Historical v28.4.2 networking audit. Current tree is `blackcoin-more-295` (`v29.x-dev` `741fda8c95`, `29.5.0`), after the v29.5 CMake/C++20 and `TxDownloadManager` merges. Diff counts, GitHub line anchors, and many line links below reflect the historical `v28.4.2` baseline; current key anchors are in the status notes and summary table. Confirmed changes: **NET-2 is removed/closed** (`g_relax_network_mask` deleted in `27a6d189f3`; no occurrences in `src/`); `REDOWNLOAD_BUFFER_SIZE` is now **`{10880}`** (`src/headerssync.cpp:20`, `HEADER_COMMITMENT_PERIOD{617}` at `:16`); `ReadBlockFromDisk` was renamed `BlockManager::ReadBlock` (`src/node/blockstorage.cpp:813`) and sets `BLOCK_PROOF_OF_STAKE` at `:846-848`; `BLOCK_HEADER_SYNC` now uses `MisbehavingForHeaderSync()` with threshold `100` (`src/net_processing.cpp:183-184,2037-2053,2095-2097`, commit `b0c6aa4b3f`), not instant disconnect.
+> **v29.5.0 audit note (2027-01-02):** Historical v28.4.2 networking audit. Current tree is `blackcoin-more-295` (`v29.x-dev` `ddace50e82`, `29.5.0`; unprefixed `current` anchors refer to `v29.x-dev`, not `v28.x-dev`), after the v29.5 CMake/C++20 and `TxDownloadManager` merges. Diff counts, GitHub line anchors, and many line links below reflect the historical `v28.4.2` baseline; current key anchors are in the status notes and summary table. Confirmed changes: **NET-2 is removed/closed** (`g_relax_network_mask` deleted in `27a6d189f3`; no occurrences in `src/`); `REDOWNLOAD_BUFFER_SIZE` is now **`{10880}`** (`src/headerssync.cpp:20`, `HEADER_COMMITMENT_PERIOD{617}` at `:16`); `ReadBlockFromDisk` was renamed `BlockManager::ReadBlock` (`src/node/blockstorage.cpp:813`) and sets `BLOCK_PROOF_OF_STAKE` at `:846-848`; `BLOCK_HEADER_SYNC` now uses `MisbehavingForHeaderSync()` with threshold `100` (`src/net_processing.cpp:183-184,2037-2053,2095-2097`, commit `b0c6aa4b3f`), not instant disconnect.
 
 **Scope:** Diff-driven P2P, networking, and live mainnet IBD audit of `blackcoin-more-284` (`v28.x-dev`, refreshed against historical HEAD `c091b6f426`) compared against upstream `bitcoin-core-284` (`v28.4.0`) and `blackcoin-more-262` (`master_bdev`, HEAD `6a4eb9d4c7`), validated end-to-end against fresh full mainnet IBDs through heights `6,135,872` and `6,136,397`.
 
@@ -53,7 +53,7 @@
 ### NET-9 [HIGH — Fixed in `559b6217e5` / `63cbc72762`, residual edge case noted]: Unbounded `INV`-triggered parallel `HeadersSyncState` + stale `REDOWNLOAD` Scrypt CPU starvation during IBD
 
 - **Locations:**
-  - `INV` fallback: historical `28.4` `src/net_processing.cpp:4647-4660` / current `:4314-4326`; `26.2` `:4257-4270`
+  - `INV` fallback: historical `28.4` `src/net_processing.cpp:4647-4660` / current `:4322-4334`; `26.2` `:4257-4270`
   - Stale `HeadersSyncState` fast-forward: historical `28.4` `src/net_processing.cpp:3408-3440` / current `:3158-3190`; `26.2` `:3185-3217`
   - `CHAIN_SYNC_TIMEOUT` (`20min`): `28.4` [`src/net_processing.cpp#L75-L76`](../../src/net_processing.cpp#L75-L76) / `26.2` `src/net_processing.cpp#L70`
   - Round-robin single-message loop: `28.4` [`src/net.cpp#L2939`](../../src/net.cpp#L2939) / `26.2` `src/net.cpp#L2901`
@@ -147,7 +147,7 @@
 
 ### NET-5 [MEDIUM — Fixed in `d11c18bc68` + `4953d3a088`]: `MaybeSendFeefilter` ignored `MAX_MONEY` during IBD
 
-- **Location:** historical `src/net_processing.cpp:6151-6186`; current `MaybeSendFeefilter` `:5710-5747`
+- **Location:** historical `src/net_processing.cpp:6151-6186`; current `MaybeSendFeefilter` `:5718-5755`
 - **Root cause:** `MaybeSendFeefilter` previously set `currentFilter = MAX_MONEY` during IBD to suppress wasted tx `inv` traffic, then ignored `currentFilter` and unconditionally sent `m_mempool.m_opts.min_relay_feerate.GetFeePerK()`.
 - **Resolution (`d11c18bc68` + `4953d3a088`, `28.4` only — `26.2.2` was unaffected):** Sends `MAX_MONEY` during IBD, switches immediately (`m_next_send_feefilter = 0us`) upon exiting IBD, and enforces the `TX_FEE_PER_KB` floor (`std::max(..., TX_FEE_PER_KB)` at `#L6162`).
 
@@ -166,7 +166,7 @@
 ### NET-7 [MEDIUM — Fixed in `1455d9575a` / `d08fee64d8`]: Inbound `BLOCK_CACHED_INVALID` bypassed `GetLastCheckpoint()` on already-synced nodes
 
 - **Locations:**
-  - historical `28.4`: `src/validation.cpp:4201-4237`; current `AcceptBlockHeader()` checkpoint filter `:4240-4279`
+  - historical `28.4`: `src/validation.cpp:4201-4237`; current `AcceptBlockHeader()` checkpoint filter `:4305-4344`
   - `26.2`: `src/validation.cpp#L4134-L4160` (`GetLastCheckpoint()` at `4136` and `4152`)
 - **Root cause:**
   - Commits `11c167a0dc` (`28.4`) and `51631dbbf9` (`26.2`) added `GetLastCheckpoint()` ahead of `older-than-checkpoint`, catching pre-`6,132,000` fork peers on fresh IBD nodes.

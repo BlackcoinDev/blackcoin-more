@@ -1,6 +1,6 @@
 # BIP152 Compact Block Prefill Fix for PoS
 
-**v29.5.0 audit (2027-01-02):** Re-verified against `v29.x-dev` `741fda8c95` and Bitcoin Core 29.5. PoS prefill remains in `src/blockencodings.cpp:20-44`. Two follow-up items below were later fixed or superseded by upstream hardening: Priority 4 is fixed in current source (`if (!shorttxids.empty())`), and Priority 2's old `CheckBlock()`/`bad-blk-signature` mechanism was replaced by `IsBlockMutated()` + `CheckCanonicalBlockSignature()` in `FillBlock()`. Historical v28.4.2/v26.2.2 details are retained where still useful.
+**v29.5.0 audit (2027-01-02):** Re-verified against `v29.x-dev` `ddace50e82` (unprefixed line anchors refer to `v29.x-dev`, not `v28.x-dev`) and Bitcoin Core 29.5. PoS prefill remains in `src/blockencodings.cpp:20-44`. Two follow-up items below were later fixed or superseded by upstream hardening: Priority 4 is fixed in current source (`if (!shorttxids.empty())`), and Priority 2's old `CheckBlock()`/`bad-blk-signature` mechanism was replaced by `IsBlockMutated()` + `CheckCanonicalBlockSignature()` in `FillBlock()`. Historical v28.4.2/v26.2.2 details are retained where still useful.
 
 ## Problem
 
@@ -84,7 +84,7 @@ With 3 HB peers per node, a block reaches N nodes in ~log₃(N) hops. For ~1000 
 
 ### `NewPoWValidBlock` is PoW-only; PoS relays via `UpdatedBlockTip` / `SendMessages`
 
-`NewPoWValidBlock` in `validation.cpp:4512-4515` is explicitly gated on `block.IsProofOfWork()` (commit `769e46230d`):
+`NewPoWValidBlock` in `validation.cpp:4577-4580` is explicitly gated on `block.IsProofOfWork()` (commit `769e46230d`):
 
 ```cpp
 if (block.IsProofOfWork() && !IsInitialBlockDownload() && ActiveTip() == pindex->pprev && m_options.signals) {
@@ -190,7 +190,7 @@ A full audit of BIP152 compact block handling across `blockencodings.*`, `primit
 - `src/blockencodings.cpp:204-249` — `FillBlock` (now takes `bool segwit_active`; uses `IsBlockMutated()` and `CheckCanonicalBlockSignature()` at `:230-239`)
 - `src/blockencodings.h:148-156` — mutable-check mock and current `FillBlock` signature
 - `src/blockencodings.h:75-82` — `PrefilledTransaction` struct with differential `index`
-- `src/validation.cpp:4512-4515` — `NewPoWValidBlock` gated on `block.IsProofOfWork()` (`769e46230d`)
+- `src/validation.cpp:4577-4580` — `NewPoWValidBlock` gated on `block.IsProofOfWork()` (`769e46230d`)
 - `src/validation.cpp:4005-4034` — `IsBlockMutated()` used by `FillBlock()`
 - `src/net_processing.cpp:2217-2264` — `BlockConnected` (post-`CheckProofOfStake` PoS tip cache population)
 - `src/net_processing.cpp:2276-2325` — `NewPoWValidBlock` fast announcement & PoW tip cache population

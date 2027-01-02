@@ -1,7 +1,7 @@
 # Staking Probabilities and UTXO Analysis
 
 **Last Updated:** 2027-01-02 (v29.5.0 audit)
-**Reference implementation:** `blackcoin-more` v29.5.0 (`v29.x-dev` `741fda8c95`); historical v28.4.2 baseline retained where noted. **Note:** `WALLET_FLAG_AVOID_REUSE` now hard-disables staking (`GetStakeWeight()` returns `0` at `src/wallet/staking.cpp:104-108`; `CreateCoinStake()` returns false at `:302-306`), so clean up `avoid_reuse` before evaluating staking weight.
+**Reference implementation:** `blackcoin-more` v29.5.0 (`v29.x-dev` `ddace50e82`); historical v28.4.2 baseline retained where noted. **Note:** `WALLET_FLAG_AVOID_REUSE` now hard-disables staking (`GetStakeWeight()` returns `0` at `src/wallet/staking.cpp:104-108`; `CreateCoinStake()` returns false at `:302-306`), so clean up `avoid_reuse` before evaluating staking weight.
 
 For Blackcoin More PoS staking, the expected reward rate depends on **total wallet weight relative to network weight**. UTXO distribution only affects variance, cooldown dynamics, and CPU overhead — not long-term expected rewards.
 

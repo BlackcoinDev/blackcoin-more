@@ -1,7 +1,7 @@
 # Staker Timing and Wake/Sleep Design
 
 **Last Updated:** 2027-01-02 (v29.5.0 audit)
-**Reference implementation:** `blackcoin-more` `v29.5.0` (`v29.x-dev` `741fda8c95`; line numbers verified against current source)
+**Reference implementation:** `blackcoin-more` `v29.5.0` (`v29.x-dev` `ddace50e82`; line numbers verified against current source)
 
 This document describes the staking timing logic in Blackcoin More, which uses a single-responsibility design for computing sleep boundaries (applied via the Staker Timing Refactor).
 
@@ -215,7 +215,7 @@ These pauses happen _before_ any UTXOs are evaluated, ensuring the staker never 
 
 | File                                                  | Role                                                                                                                                                          |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/wallet/wallet.cpp:1626-1645`                     | `updatedBlockTip()` — pure wake signal                                                                                                                        |
+| `src/wallet/wallet.cpp:1656-1675`                     | `updatedBlockTip()` — pure wake signal                                                                                                                        |
 | `src/wallet/wallet.h:459-468, 753`                    | `cv_new_block`, `cv_block_mutex`, `m_new_block_arrived`, `m_last_coin_stake_search_time`, `m_last_coin_stake_search_tip`, `m_last_coin_stake_search_interval` |
 | `src/node/miner.cpp:54-68, 253-304, 649-680, 755-908` | `MsUntilNextWindow()`, `SleepStaker()`, `CreateNewBlock()` (timer guard), `PoSMiner()` (sleep paths)                                                          |
 | `src/node/miner.h:53`                                 | `DEFAULT_STAKETIMIO` (line 51 is `DEFAULT_STAKE_CACHE`)                                                                                                                                          |

@@ -321,6 +321,12 @@ std::optional<PackageToValidate> TxDownloadManagerImpl::Find1P1CPackage(const CT
     // of children that replace each other, this helps us accept the highest feerate (probably the
     // most recent) one efficiently.
     for (const auto& child : cpfp_candidates_same_peer) {
+        if (m_opts.m_mempool.exists(GenTxid::Txid(child->GetHash()))) {
+            // Skip and erase orphans whose txid is already in the mempool (including
+            // different-witness variants) so the next viable orphan child can be selected.
+            m_orphanage.EraseTx(child->GetWitnessHash());
+            continue;
+        }
         Package maybe_cpfp_package{ptx, child};
         if (!RecentRejectsReconsiderableFilter().contains(GetPackageHash(maybe_cpfp_package)) &&
             !RecentRejectsFilter().contains(child->GetHash().ToUint256())) {

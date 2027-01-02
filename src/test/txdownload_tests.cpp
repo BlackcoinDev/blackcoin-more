@@ -386,4 +386,65 @@ BOOST_FIXTURE_TEST_CASE(orphan_preserved_on_reconsiderable, TestChain100Setup)
     BOOST_CHECK(ret.m_package_to_validate->m_txns[1]->GetWitnessHash() == grandchild->GetWitnessHash());
 }
 
+BOOST_FIXTURE_TEST_CASE(find1p1c_skips_mempool_entry_orphan, TestChain100Setup)
+{
+    CTxMemPool& pool = *m_node.mempool;
+    FastRandomContext det_rand{true};
+    node::TxDownloadOptions DEFAULT_OPTS{pool, det_rand, DEFAULT_MAX_ORPHAN_TRANSACTIONS, true};
+    node::TxDownloadConnectionInfo DEFAULT_CONN{/*m_preferred=*/false, /*m_relay_permissions=*/false, /*m_wtxid_relay=*/true};
+
+    const auto destination = GetScriptForDestination(PKHash(coinbaseKey.GetPubKey()));
+    const int test_chain_height = WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Height());
+
+    // Parent has two outputs so two distinct children can spend from it.
+    const auto parent = MakeTransactionRef(CreateValidMempoolTransaction(
+        {m_coinbase_txns[0]}, {{m_coinbase_txns[0]->GetHash(), 0}}, /*input_height=*/0, {coinbaseKey},
+        {{4000 * COIN, destination}, {4000 * COIN, destination}}, /*submit=*/false));
+    const auto child_viable = MakeTransactionRef(CreateValidMempoolTransaction(
+        parent, /*input_vout=*/0, test_chain_height, coinbaseKey, destination, 3000 * COIN, /*submit=*/false));
+    // Submit parent and child_in_mempool into mempool, leaving child_viable only in the orphanage.
+    LOCK(::cs_main);
+    const auto res_parent = m_node.chainman->ProcessTransaction(parent);
+    BOOST_REQUIRE_EQUAL(res_parent.m_result_type, MempoolAcceptResult::ResultType::VALID);
+    const auto child_in_mempool = MakeTransactionRef(CreateValidMempoolTransaction(
+        parent, /*input_vout=*/1, test_chain_height, coinbaseKey, destination, 3000 * COIN, /*submit=*/true));
+    BOOST_REQUIRE(pool.exists(GenTxid::Wtxid(child_in_mempool->GetWitnessHash())));
+
+    // Create a same-txid, different-witness variant of child_in_mempool (not in mempool by wtxid,
+    // but present by txid) to confirm Find1P1CPackage() skips and erases it too.
+    CMutableTransaction mtx_diff_witness{*child_in_mempool};
+    mtx_diff_witness.vin[0].scriptWitness.stack.push_back({0x01});
+    const auto child_diff_witness = MakeTransactionRef(std::move(mtx_diff_witness));
+    BOOST_REQUIRE(child_diff_witness->GetHash() == child_in_mempool->GetHash());
+    BOOST_REQUIRE(child_diff_witness->GetWitnessHash() != child_in_mempool->GetWitnessHash());
+    BOOST_REQUIRE(!pool.exists(GenTxid::Wtxid(child_diff_witness->GetWitnessHash())));
+    BOOST_REQUIRE(pool.exists(GenTxid::Txid(child_diff_witness->GetHash())));
+
+    node::TxDownloadManagerImpl txdownload_impl{DEFAULT_OPTS};
+    const NodeId nodeid{1};
+    txdownload_impl.ConnectedPeer(nodeid, DEFAULT_CONN);
+    txdownload_impl.RecentRejectsReconsiderableFilter().insert(parent->GetWitnessHash().ToUint256());
+
+    // Add child_viable (oldest), child_in_mempool (middle), and child_diff_witness (newest).
+    const auto now{GetTime<std::chrono::seconds>()};
+    SetMockTime(now);
+    txdownload_impl.m_orphanage.AddTx(child_viable, nodeid);
+    SetMockTime(now + std::chrono::seconds{1});
+    txdownload_impl.m_orphanage.AddTx(child_in_mempool, nodeid);
+    SetMockTime(now + std::chrono::seconds{2});
+    txdownload_impl.m_orphanage.AddTx(child_diff_witness, nodeid);
+    SetMockTime(0);
+    BOOST_REQUIRE(txdownload_impl.m_orphanage.HaveTx(child_viable->GetWitnessHash()));
+    BOOST_REQUIRE(txdownload_impl.m_orphanage.HaveTx(child_in_mempool->GetWitnessHash()));
+    BOOST_REQUIRE(txdownload_impl.m_orphanage.HaveTx(child_diff_witness->GetWitnessHash()));
+
+    const auto pkg = txdownload_impl.Find1P1CPackage(parent, nodeid);
+    BOOST_CHECK(!txdownload_impl.m_orphanage.HaveTx(child_in_mempool->GetWitnessHash()));
+    BOOST_CHECK(!txdownload_impl.m_orphanage.HaveTx(child_diff_witness->GetWitnessHash()));
+    BOOST_CHECK(txdownload_impl.m_orphanage.HaveTx(child_viable->GetWitnessHash()));
+    BOOST_REQUIRE(pkg.has_value());
+    BOOST_CHECK(pkg->m_txns[0]->GetWitnessHash() == parent->GetWitnessHash());
+    BOOST_CHECK(pkg->m_txns[1]->GetWitnessHash() == child_viable->GetWitnessHash());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

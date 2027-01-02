@@ -11,7 +11,7 @@
 1. **Legacy BDB Wallet & Staking Support (Hard Requirement — Do NOT Merge `#28710` / `04a7a7a28c` As-Is)**
    - Upstream Bitcoin Core `30.0` removes not only writable BDB (`src/wallet/bdb.{h,cpp}`), but the **entire legacy wallet layer**: `salvage.{h,cpp}`, `LegacyScriptPubKeyMan`, legacy creation/loading/import/dump RPCs, legacy wallet-tool commands, `test_framework/bdb.py`, `FindBerkeleyDB`, and `depends/packages/bdb.mk`.
    - Blackcoin users hold long-lived legacy BDB `wallet.dat` files and stake directly with them (`src/wallet/staking.cpp:567` calls `wallet.GetLegacyScriptPubKeyMan()`). Forced migration is not acceptable; loading, staking, backup, restore, and opt-in migration of legacy BDB wallets must remain first-class.
-   - **BDB RO parser version-10 patch:** Upstream `30.x–32.x` retains a read-only parser (`BerkeleyRODatabase` in `src/wallet/migrate.cpp`) that accepts **only BTree version 9** (`v32.2` `src/wallet/migrate.cpp:184-187`). Blackcoin's BDB 6.2 writes **version 10**. Blackcoin must carry its v9+v10 acceptance patch (`src/wallet/migrate.cpp:182`) alongside the `#34959` / `#35227` parser hardening (`e2b0984f99`, `dc3a2b9c3b`, `b2de59d486` — already backported in `54955da7eb` / `34d140319a`).
+   - **BDB RO parser version 9 + version 10 requirement:** Blackcoin's historical BDB lineage is **BDB 5.3** (old Blackcoin `v1.2.x` wallets, BTree metadata **version 9**) → **BDB 6.2.38** (current Blackcoin `v26+`/`v28+`/`v29+` wallets, BTree metadata **version 10**); Blackcoin never used BDB 4.8 (which is upstream Bitcoin Core's format). Upstream `30.x–32.x` retains a read-only parser (`BerkeleyRODatabase` in `src/wallet/migrate.cpp`) that accepts **only version 9** (`v32.2` `src/wallet/migrate.cpp:184-187`). Both **v9** (old `v1.2.x` BDB 5.3 wallets) and **v10** (current BDB 6.2.38 wallets) are required for real Blackcoin users, so Blackcoin must preserve its `version != 9 && version != 10` patch (`src/wallet/migrate.cpp:182`) alongside the `#34959` / `#35227` parser hardening (`e2b0984f99`, `dc3a2b9c3b`, `b2de59d486` — already backported in `54955da7eb` / `34d140319a`).
    - **Unnamed wallet support:** Upstream `v31+` (`5875a9c502` / `75b704df9d`) disallows unnamed wallet creation/restore. Keep unnamed legacy wallet loading/restore deliberate if old unnamed `wallet.dat` files remain supported.
    - **Implementation design required before merging `30.0`:** Maintain a clearly isolated Blackcoin BDB/legacy-wallet patch set (`bdb.{h,cpp}`, `salvage.{h,cpp}`, `LegacyScriptPubKeyMan`, legacy RPCs, `bdb.mk`, `FindBerkeleyDB.cmake`, `test_framework/bdb.py`, and CI BDB build/test matrix including `wallet_backup.py --legacy-wallet`, `wallet_restore_cleanup.py`, and an old-format `wallet.dat` staking fixture test).
 
@@ -120,10 +120,12 @@ Track this list explicitly during each upstream merge pass so none are lost duri
 - **`agent/PreSyncHeaderOptimization.md` Options 1–3:** 6 IBD/peer-eviction/Scrypt header-sync bugs remain unimplemented.
 - **`POS-03`, `MEM-1`, `H2c`:** documented deferred PoS/mempool audit items.
 - **Test coverage gaps:**
-  - Fixture-based test loading and staking with an old-format legacy BDB `wallet.dat` from an earlier Blackcoin release.
-  - Non-BDB functional regression test for the `BaseIndex::Rewind(nullptr)` genesis-restart path (currently only exercised by `wallet_backup.py --legacy-wallet`).
-  - Port `test/functional/p2p_ibd_txrelay.py` for Blackcoin (`v1 nTime` tx hex, `MAX_FEE_FILTER`, `generatetoaddress` with old mocktime) to add functional regression coverage for `af99643454` (IBD skip in `BlockConnected()`).
-  - `agent/CoinStatsIndexOptimization.md` optional sync-speed optimizations (batch inversion / LevelDB cache / batched writes) if needed after `#30469`.
+  - ✅ Non-BDB `BaseIndex::Rewind(nullptr)` genesis-restart regression test added as `_test_restart_after_chainstate_reset()` in `test/functional/feature_coinstatsindex.py` (runs in `v29` `FUNCTIONAL_TESTS_SQLITE` on every `WITH_BDB=OFF` CI job).
+  - ✅ Blackcoin port of `test/functional/p2p_ibd_txrelay.py` with `af99643454` IBD-skip recently-confirmed filter regression check (added to `v29` `FUNCTIONAL_TESTS_SQLITE` CI).
+  - ✅ `v26.2.2` BDB 6.2.38 (BTree v10) encrypted regtest fixture (`test/functional/data/wallet_v26_bdb62_encrypted.dat`, 24 KB) covered by both `test/functional/wallet_legacy_v26_fixture.py` (writable BDB load, staking-only unlock, spend, backup/restore, migration; `FUNCTIONAL_TESTS_BDB`) and `test/functional/wallet_migrate_bdb_ro.py` (`WITH_BDB=OFF` `BerkeleyRODatabase` RO parser migration; `FUNCTIONAL_TESTS_SQLITE`).
+  - ❌ **Still open — historical `v1.2.x` BDB 5.3 (BTree v9) fixture:** generate a dummy regtest `wallet.dat` from a real Blackcoin `v1.2.x` binary (BDB 5.3, BTree v9; no compiled `v1.2.x` binary currently on disk) and extend both `wallet_migrate_bdb_ro.py` and the writable BDB fixture test to cover v9 (`v1.2.x`) alongside v10 (`v26.2.2`).
+- **Optional post-`#30469` optimization:**
+  - `agent/CoinStatsIndexOptimization.md` sync-speed optimizations (batch inversion / LevelDB cache / batched writes) if needed after `#30469`.
 
 ---
 

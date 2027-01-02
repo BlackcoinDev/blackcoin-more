@@ -1,18 +1,18 @@
 # Cross-version review: 26.2.2 / 28.4.3 / 29.5.0
 
-The initial audit was read-only against `v26.2.2`, `v28.4.2`, and `v29.x-dev` (`0f6742ba4c`). Both `v29.x-dev` (`ddace50e82`) and `v28.x-dev` (`e5cee1da1f`) now include all 2027-01-02 fixes, audit Batches 1 & 2, `BaseIndex::Rewind(nullptr)` crash fix, ported `wallet_backup.py`, `wallet_restore_cleanup.py`, `p2p_package_reconsiderable.py`, and the `30.x` BDB-retention requirement doc updates. **Neither release branch (`origin/29.x` `ab3b6063d0`, `blackcoindev/28.x` `705fd75755`) is synced yet**, and tags `v29.5.0` / `v28.4.3` remain **on hold** pending live testnet/mainnet checks (especially `v28.x-dev`) and final review. **`26.2.3` is deferred** (see §5 EOL triage — no confirmed consensus-split, inflation, or unauthenticated remote-exploit bugs remain in `26.2.2`).
+The initial audit was read-only against `v26.2.2`, `v28.4.2`, and `v29.x-dev` (`0f6742ba4c`). Both `v29.x-dev` (`651b1b96d7` + test/CI wrap-up) and `v28.x-dev` (`d3ba903774` + test wrap-up) now include all 2027-01-02 fixes, audit Batches 1 & 2, `BaseIndex::Rewind(nullptr)` crash fix, surgical `v30–v32` safety Batches 1 & 2 (`54955da7eb`/`b77cffcd35` on `v29`; `34d140319a`/`d3ba903774` on `v28`), full functional/BDB-fixture/RO-parser test coverage, and `agent/plan_30x_32x_upgrade.md`. **Neither release branch (`origin/29.x` `ab3b6063d0`, `blackcoindev/28.x` `705fd75755`) is synced yet**, and tags `v29.5.0` / `v28.4.3` remain **on hold** pending live testnet/mainnet checks (especially `v28.x-dev`) and final review. **`26.2.3` is deferred** (see §5 EOL triage — no confirmed consensus-split, inflation, or unauthenticated remote-exploit bugs remain in `26.2.2`).
 
 | Version | Ref | Commit |
 |---|---|---|
 | 26.2.2 | tag `v26.2.2` / `origin/26.x` | `6a6ae993ef` (`26.2.3` deferred — see §5 EOL triage) |
 | 28.4.2 (baseline) | tag `v28.4.2` | `307c844edf` (historical baseline) |
 | 28.4.3 pre-release base | `origin/28.x` prior tip | `f7664c98ba` (11 commits ahead of `v28.4.2`) |
-| `v28.x-dev` current HEAD | `blackcoindev/v28.x-dev` | `e5cee1da1f` (code HEAD `773f3966c0` + docs `0bf5ad2920`, `f337c4f23a`, `e5cee1da1f`; **not yet synced to `28.x`**) |
-| 28 release branch | `blackcoindev/28.x` | `705fd75755` (`src/` & `test/` differ from `v28.x-dev` by **69 files, 1724 insertions / 638 deletions**; **unsynced**, tag `v28.4.3` **on hold**) |
+| `v28.x-dev` current HEAD | `blackcoindev/v28.x-dev` | `d3ba903774` (through surgical `v30–v32` Batch 1 `34d140319a` + Batch 2 `d3ba903774`; **67 commits / 84 `src/`+`test/` files ahead of `28.x`**; **not yet synced to `28.x`**) |
+| 28 release branch | `blackcoindev/28.x` | `705fd75755` (`src/` & `test/` differ from `v28.x-dev` by **84 files, 2032 insertions / 690 deletions** at `d3ba903774`; **unsynced**, tag `v28.4.3` **on hold**) |
 | 29.5.0 candidate (audit baseline) | `v29.x-dev` | `0f6742ba4c` |
-| `v29.x-dev` current HEAD | `origin/v29.x-dev` | `ddace50e82` (**39 commits ahead of `origin/29.x`**; code HEAD `c634761dda` + docs `9caf5057f1`, `ddace50e82`; CI **41/43** unit, **36/11/47** functional, **19** fuzz targets; **not yet synced to `29.x`**) |
-| `v29.x-dev-latest` tag | tag `v29.x-dev-latest` | `db915c446a` (not the current HEAD; predates `eec114d2f1..ddace50e82`) |
-| 29 release branch | `origin/29.x` | `ab3b6063d0` (`src/` & `test/` differ from `v29.x-dev` by **88 files, 1799 insertions / 596 deletions**; **unsynced**, tag `v29.5.0` **on hold**) |
+| `v29.x-dev` current HEAD | `origin/v29.x-dev` | `651b1b96d7` (**45 commits ahead of `origin/29.x`** through Batch 1 `54955da7eb` + Batch 2 `b77cffcd35` + docs `651b1b96d7`; CI **41/43** unit, **40/12/52** functional, **19** fuzz targets; **not yet synced to `29.x`**) |
+| `v29.x-dev-latest` tag | tag `v29.x-dev-latest` | `db915c446a` (not the current HEAD; predates `eec114d2f1..651b1b96d7`) |
+| 29 release branch | `origin/29.x` | `ab3b6063d0` (`src/` & `test/` differ from `v29.x-dev` by **107 files, 2162 insertions / 664 deletions** at `651b1b96d7`; **unsynced**, tag `v29.5.0` **on hold**) |
 
 Important ref facts verified:
 

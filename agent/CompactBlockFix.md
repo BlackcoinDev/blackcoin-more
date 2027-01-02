@@ -161,10 +161,10 @@ A full audit of BIP152 compact block handling across `blockencodings.*`, `primit
 - **File:** `src/blockencodings.cpp:126-189` (`if (!shorttxids.empty())` guard in `InitData()`)
 - **Resolution:** On ~95%+ of PoS blocks (`vtx.size() == 2`), `cmpctblock.shorttxids` is empty, so `InitData()` now skips allocating `shorttxids` (`unordered_map`) / `have_txn` (`vector<bool>`), avoids `LOCK(pool->cs)`, and skips the `pool->txns_randomized` + `extra_txn` scan loop. The earlier deferred micro-optimization is retained here only as historical context.
 
-#### Priority 5 — Add PoS unit tests in `blockencodings_tests.cpp` _(Still open in current `29.5.0`; deferred test coverage)_
+#### Priority 5 — Add PoS unit tests in `blockencodings_tests.cpp` _(Done — verified 11/11 on both `v29.x-dev` and `v28.x-dev`)_
 
 - **File:** `src/test/blockencodings_tests.cpp`
-- **Issue:** All 8 existing tests (`src/test/blockencodings_tests.cpp:62,148,220,273,315,363,386,401`) use synthetic PoW blocks serialized with `SER_NETWORK` (no `SER_POSMARKER`), leaving PoS 2-tx prefill, `header.nFlags`, real `vchBlockSig`, `IsBlockMutated()`/canonical-signature fallback and the 73-byte `vchBlockSig` cap, v1/v2/SegWit user txs, and legacy `26.2` interop untested. The earlier `GetHash()`-vs-`GetPoWHash()` note is outdated: `BuildBlockTestCase()` now calls `CheckProofOfWork(block.GetPoWHash(), ...)` at `src/test/blockencodings_tests.cpp:54,290`.
+- **Status:** Added 3 PoS compact-block tests (`PosBlockRoundTripTest`, `PosEmptyBlockRoundTripTest`, `PosBlockSignatureValidationTest`) covering 2-tx marker+coinstake prefill, `header.nFlags` (`BLOCK_PROOF_OF_STAKE`), `SER_NETWORK` round-trip, `P2PK` `vchBlockSig` preservation, empty PoS fast path, 73-byte `vchBlockSig` cap (`READ_STATUS_INVALID`), and non-canonical DER `CheckCanonicalBlockSignature()` fallback (`READ_STATUS_FAILED`). Also aligned `v28.x-dev` `CheckProofOfWork(block.GetPoWHash(), ...)` calls (lines 56, 292) with `v29.x-dev`. Verified `11/11` `blockencodings_tests` pass on both branches. (Earlier v1/v2/SegWit user-tx and legacy `26.2` interop items remain separate optional coverage.)
 - **Planned tests (passing real `CheckBlock()` on `RegTestingSetup`, `nVersion = 7`, 16s-aligned `nTime = 1700000000`, real `CKey` ECDSA signing, `SER_NETWORK | SER_POSMARKER`):**
   1. `PoSEmptyBlockRoundTripTest` — 2-tx PoS block (both P2PK and `OP_RETURN` carrier), verifying `nFlags` restoration, `vchBlockSig`, and 0-RTT `FillBlock(..., {}, /*segwit_active=*/true) == READ_STATUS_OK` (current `FillBlock` signature `src/blockencodings.h:156` takes `bool segwit_active`).
   2. `PoSBlockWithUserTxsRoundTripTest` — PoS block with v1 (`nTime`), v2, and SegWit user txs matched via mempool `GetWitnessHash()`.
@@ -180,7 +180,7 @@ A full audit of BIP152 compact block handling across `blockencodings.*`, `primit
 | Priority 2 — mutation/signature fallback | Old fix | Old fix | Superseded by `IsBlockMutated()` + `CheckCanonicalBlockSignature()` + `GETDATA` fallback; 73-byte cap retained |
 | Priority 3 — Populate `m_most_recent_*` in `BlockConnected()` | Fixed | Fixed | Present |
 | Priority 4 — `if (!shorttxids.empty())` in `InitData()` | Fixed later | Fixed later | Fixed (`8b2d592204`) |
-| Priority 5 — PoS unit tests in `blockencodings_tests.cpp` | Deferred | Deferred | Still open |
+| Priority 5 — PoS unit tests in `blockencodings_tests.cpp` | Done (`11/11`) | Done (`11/11`) | Verified on both |
 
 ## Relevant Files
 
@@ -200,4 +200,4 @@ A full audit of BIP152 compact block handling across `blockencodings.*`, `primit
 - `src/net.h:67` — `MAX_OUTBOUND_FULL_RELAY_CONNECTIONS = 16`
 - `src/primitives/block.h:132-135` — `IsProofOfStake()` (checks `vtx.size() > 1 && vtx[1]->IsCoinStake()`)
 - `src/test/fuzz/partially_downloaded_block.cpp:64-133` — fuzz harness (updated with `available.insert(1)` for PoS; assertion at `:102-104`)
-- `src/test/blockencodings_tests.cpp` — unit tests (currently PoW-only; PoS tests deferred to Priority 5)
+- `src/test/blockencodings_tests.cpp` — unit tests (8 PoW + 3 PoS tests; verified `11/11` on both `v29.x-dev` and `v28.x-dev`)

@@ -45,7 +45,7 @@ if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
   SSE2_OPT="-DENABLE_SSE2=ON"
 fi
 
-# 33 verified Blackcoin core C++ unit-test suites.
+# 40 verified Blackcoin core C++ unit-test suites (42 with UNIT_SUITES_BDB).
 UNIT_SUITES=(
   amount_tests
   minfee_tests
@@ -80,6 +80,13 @@ UNIT_SUITES=(
   script_tests
   coinselector_tests
   compress_tests
+  blockfilter_tests
+  hash_tests
+  headers_sync_chainwork_tests
+  key_tests
+  rpc_tests
+  script_standard_tests
+  sighash_tests
 )
 UNIT_SUITES_BDB=(
   db_tests

@@ -1,6 +1,27 @@
 # Changelog
 
-## v28.4.3 (2027-01-01)
+## v28.4.3-pre_20270102 (2027-01-02)
+- **Validation, policy & P2P:**
+  - Ported upstream `#33105` `SpendsNonAnchorWitnessProg()` (`9e81de7e3a`), replacing the witness-stripped retry loop in `PolicyScriptChecks()` with the single-pass helper and adding `spends_witness_prog` tests
+  - Tightened `OP_RETURN` standardness (M-03, `01006db24a`) from `nDataOut > 1 && nDataOut > tx.vout.size()/2` to `nDataOut > 1` (single `OP_RETURN` allowed; Blackcoin's `MAX_OP_RETURN_RELAY = 223` retained) with ratio-bypass regression coverage
+  - Removed dead `PayToAnchor` and `TxoutType::ANCHOR` scaffolding (`3063b08cb0`) while retaining low-level `CScript::IsPayToAnchor()` for `#33105`
+  - Fixed orphan/package relay edge cases (M-04, M-05, `662ca6410e`): preserve orphans across `TX_RECONSIDERABLE`, replace `MEMPOOL_ENTRY` `Assume(false)` in `ProcessPackageResult()` with inline download/orphan cleanup, and make the second `AcceptPackage()` trim path return `TX_RECONSIDERABLE` / `"mempool full"`
+  - Added `TxRequestTracker::ForgetTxHashOfType(const GenTxid&)` (`9367dab4ef`, matching upstream `d8c1eb7e8d`), using it only at the main wtxid rejection site in `ProcessInvalidTx()` while keeping `TX_INPUTS_NOT_STANDARD` and `DIFFERENT_WITNESS` cleanup untyped; skipped `ProcessInvalidTx()` for `TX_RECONSIDERABLE` package failures in `ProcessPackageResult()` (matching upstream `a0545eb857`)
+  - Updated both `same_peer` and `different_peer` loops of `Find1P1CPackage()` (`d4cf2418d4`, matching upstream `9e8e61ae8e`) to skip and erase orphan children whose txid (`GenTxid::Txid`) is already in the mempool, covering both exact and different-witness variants while keeping defensive `MEMPOOL_ENTRY` cleanup in `ProcessPackageResult()`
+  - Evicted stale mempool entries on `IsProtocolV3_1`/`IsProtocolV3_2` boundary transitions in `ConnectTip()` via `EvictMempoolEntriesInvalidAtProtocolTime()` (M-08, `e065b5d5e0`)
+- **Wallet, RPC & indexing:**
+  - Changed `CWallet::CommitTransaction()` to return `bool` with defaulted `std::string* err_out = nullptr` (M-07, `57ea7276a7`), keeping persisted txs retryable/abandonable while all 4 RPC call sites (`FinishTransaction`, `SendMoney`, `burnwallet`, `optimizeutxoset`) throw `RPC_WALLET_ERROR` (`-4`) with the txid and broadcast reason
+  - Hardened `RestoreWallet()` cleanup in pre-existing directories (Finding 5, `d4cf2418d4`): snapshot `.walletlock`, `db.log`, and `database/` existence before `LoadWallet()`, removing `wallet.dat` plus only newly-created BDB sidecar artifacts on failure (never `remove_all()` on a pre-existing directory)
+  - Fixed reversed `DB_MUHASH` mismatch log arguments in `CoinStatsIndex::CustomInit()` (`9367dab4ef`) so stored prints `entry.muhash` and block prints computed `out`
+  - Fixed a `SIGSEGV` in `BaseIndex::Rewind(..., nullptr)` (`773f3966c0`) by guarding `BaseIndex::BlockConnected()` against `!pindex->pprev` when `best_block_index` is already non-null (genesis) after Blackcoin's `#22` locator fallback
+- **Build & crypto:**
+  - Renamed scrypt `be32` helpers to `scrypt_be32dec()` / `scrypt_be32enc()` (`28e15a8a26`) to fix FreeBSD builds
+- **Tests & benchmarks:**
+  - Added PoS compact-block tests and aligned `CheckProofOfWork(block.GetPoWHash(), ...)` in `blockencodings_tests` (`a5653ac647`), converted the high-S signature test to a real negated PoS block signature (`9367dab4ef`), added `ForgetTxHashOfTypeTest` (`9367dab4ef`), and added `p2p_package_reconsiderable.py` (`d4cf2418d4`)
+  - Backported Blackcoin unit, Qt (`OptionTests::reserveBalance()`), functional (`feature_nulldummy.py`), and bench fixture (`block3345093.raw`, `blrt1` unspendable address, `GetPoWHash()` mining helper) fixes from `v29.x-dev` (`d0956aa90b`, `4174b11302`, `d642001a7f`)
+  - Ported `wallet_backup.py` to Blackcoin (`10000` BLK subsidy, `(14 + COINBASE_MATURITY) * 10000` total, `-staking=0`) and added standalone `wallet_restore_cleanup.py` (`773f3966c0`)
+
+## v28.4.3-pre_20270101 (2027-01-01)
 - **Checkpoints & chain data:**
   - Added hardened mainnet Taproot activation checkpoint at block `6165000` (`a196405909924e47f8bd0f0dd29da2dbce3975673a3bd2b12965857152874b84`) and updated `defaultAssumeValid`, `nMinimumChainWork`, and `chainTxData` (`2408a236bc`)
   - Regenerated headers presync `REDOWNLOAD_BUFFER_SIZE` (`10885` → `10880`) in `src/headerssync.cpp` and `contrib/devtools/headerssync-params.py` for the new mainnet minimum chain work (`ef5c577c04`)

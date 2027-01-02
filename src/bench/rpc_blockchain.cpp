@@ -23,7 +23,7 @@ struct TestBlockAndIndex {
 
     TestBlockAndIndex()
     {
-        CDataStream stream(benchmark::data::block413567, SER_NETWORK);
+        CDataStream stream(benchmark::data::block3345093, SER_NETWORK);
         std::byte a{0};
         stream.write({&a, 1}); // Prevent compaction
 
@@ -31,7 +31,7 @@ struct TestBlockAndIndex {
 
         blockHash = block.GetHash();
         blockindex.phashBlock = &blockHash;
-        blockindex.nBits = 403014710;
+        blockindex.nBits = block.nBits;
     }
 };
 

@@ -7,8 +7,8 @@
 namespace benchmark {
 namespace data {
 
-#include <bench/data/block413567.raw.h>
-const std::vector<uint8_t> block413567{std::begin(block413567_raw), std::end(block413567_raw)};
+#include <bench/data/block3345093.raw.h>
+const std::vector<uint8_t> block3345093{std::begin(block3345093_raw), std::end(block3345093_raw)};
 
 } // namespace data
 } // namespace benchmark

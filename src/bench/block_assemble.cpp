@@ -6,6 +6,7 @@
 #include <consensus/validation.h>
 #include <crypto/sha256.h>
 #include <node/miner.h>
+#include <policy/policy.h>
 #include <random.h>
 #include <test/util/mining.h>
 #include <test/util/script.h>
@@ -25,15 +26,20 @@ static void AssembleBlock(benchmark::Bench& bench)
 
     // Collect some loose transactions that spend the coinbases of our mined blocks
     constexpr size_t NUM_BLOCKS{1000};
-    constexpr size_t coinbaseMaturity{500};
-    std::array<CTransactionRef, NUM_BLOCKS - coinbaseMaturity + 1> txs;
+    const Consensus::Params& consensus = test_setup->m_node.chainman->GetConsensus();
+    const size_t coinbase_maturity = static_cast<size_t>(consensus.nCoinbaseMaturity);
+    const CFeeRate dust_relay_fee = test_setup->m_node.mempool->m_opts.dust_relay_feerate;
+    const CAmount txout_value = GetDustThreshold(CTxOut{0, P2WSH_OP_TRUE}, dust_relay_fee) + 1;
+    std::vector<CTransactionRef> txs;
+    txs.reserve(NUM_BLOCKS);
     for (size_t b{0}; b < NUM_BLOCKS; ++b) {
         CMutableTransaction tx;
         tx.vin.emplace_back(MineBlock(test_setup->m_node, P2WSH_OP_TRUE));
         tx.vin.back().scriptWitness = witness;
-        tx.vout.emplace_back(1337, P2WSH_OP_TRUE);
-        if (NUM_BLOCKS - b >= coinbaseMaturity)
-            txs.at(b) = MakeTransactionRef(tx);
+        tx.vout.emplace_back(txout_value, P2WSH_OP_TRUE);
+        if (NUM_BLOCKS - b >= coinbase_maturity) {
+            txs.push_back(MakeTransactionRef(tx));
+        }
     }
     {
         LOCK(::cs_main);

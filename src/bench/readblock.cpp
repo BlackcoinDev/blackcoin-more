@@ -14,11 +14,11 @@
 
 static FlatFilePos WriteBlockToDisk(ChainstateManager& chainman)
 {
-    CDataStream stream{benchmark::data::block413567, SER_NETWORK};
+    CDataStream stream{benchmark::data::block3345093, SER_NETWORK};
     CBlock block;
     stream >> TX_WITH_WITNESS(block);
 
-    return chainman.m_blockman.SaveBlockToDisk(block, 0);
+    return chainman.m_blockman.SaveBlockToDisk(block, 3'345'093);
 }
 
 static void ReadBlockFromDiskTest(benchmark::Bench& bench)

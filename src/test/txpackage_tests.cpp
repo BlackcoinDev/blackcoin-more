@@ -14,6 +14,7 @@
 #include <test/util/script.h>
 #include <test/util/setup_common.h>
 #include <util/strencodings.h>
+#include <util/time.h>
 #include <test/util/txmempool.h>
 #include <validation.h>
 
@@ -1097,4 +1098,46 @@ BOOST_FIXTURE_TEST_CASE(package_rbf_tests, TestChain100Setup)
     }
 #endif
 }
+BOOST_FIXTURE_TEST_CASE(package_evicted_already_in_mempool, TestChain100Setup)
+{
+    const CScript spk{GetScriptForDestination(PKHash(coinbaseKey.GetPubKey()))};
+    const CAmount coinbase_value{m_coinbase_txns[0]->vout[0].nValue};
+    const auto now{GetTime<std::chrono::seconds>()};
+    SetMockTime(now);
+
+    const CTransactionRef tx_parent = MakeTransactionRef(CreateValidMempoolTransaction(
+        m_coinbase_txns[0], /*input_vout=*/0, /*input_height=*/0,
+        coinbaseKey, spk, coinbase_value - 1 * COIN, /*submit=*/true));
+    const int test_chain_height = WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Height());
+    const CTransactionRef tx_child = MakeTransactionRef(CreateValidMempoolTransaction(
+        tx_parent, /*input_vout=*/0, /*input_height=*/test_chain_height,
+        coinbaseKey, spk, coinbase_value - 2 * COIN, /*submit=*/false));
+    BOOST_CHECK(m_node.mempool->exists(GenTxid::Txid(tx_parent->GetHash())));
+
+    // Advance past mempool expiry so LimitMempoolSize() at the end of AcceptPackage() evicts both
+    // the already-in-mempool parent (no fee metadata) and its newly-accepted descendant (with fee metadata).
+    SetMockTime(now + m_node.mempool->m_opts.expiry + std::chrono::seconds{1});
+    const Package package{tx_parent, tx_child};
+    const auto res = WITH_LOCK(::cs_main, return ProcessNewPackage(m_node.chainman->ActiveChainstate(), *m_node.mempool, package, /*test_accept=*/false, /*client_maxfeerate=*/{}));
+    SetMockTime(0);
+
+    BOOST_CHECK(!m_node.mempool->exists(GenTxid::Txid(tx_parent->GetHash())));
+    BOOST_CHECK(!m_node.mempool->exists(GenTxid::Txid(tx_child->GetHash())));
+    BOOST_CHECK(res.m_state.IsInvalid());
+
+    const auto it_parent = res.m_tx_results.find(tx_parent->GetWitnessHash());
+    BOOST_REQUIRE(it_parent != res.m_tx_results.end());
+    BOOST_CHECK_EQUAL(it_parent->second.m_result_type, MempoolAcceptResult::ResultType::INVALID);
+    BOOST_CHECK_EQUAL(it_parent->second.m_state.GetResult(), TxValidationResult::TX_RECONSIDERABLE);
+    BOOST_CHECK_EQUAL(it_parent->second.m_state.GetRejectReason(), "mempool full");
+    BOOST_CHECK(!it_parent->second.m_effective_feerate.has_value());
+
+    const auto it_child = res.m_tx_results.find(tx_child->GetWitnessHash());
+    BOOST_REQUIRE(it_child != res.m_tx_results.end());
+    BOOST_CHECK_EQUAL(it_child->second.m_result_type, MempoolAcceptResult::ResultType::INVALID);
+    BOOST_CHECK_EQUAL(it_child->second.m_state.GetResult(), TxValidationResult::TX_RECONSIDERABLE);
+    BOOST_CHECK_EQUAL(it_child->second.m_state.GetRejectReason(), "mempool full");
+    BOOST_CHECK(it_child->second.m_effective_feerate.has_value());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -3634,8 +3634,11 @@ void PeerManagerImpl::ProcessInvalidTx(NodeId nodeid, const CTransactionRef& ptx
     MaybePunishNodeForTx(nodeid, state);
 
     // If the tx failed in ProcessOrphanTx, it should be removed from the orphanage unless the
-    // tx was still missing inputs. If the tx was not in the orphanage, EraseTx does nothing and returns 0.
-    if (Assume(state.GetResult() != TxValidationResult::TX_MISSING_INPUTS) && m_orphanage.EraseTx(ptx->GetWitnessHash()) > 0) {
+    // tx was still missing inputs or is reconsiderable (may succeed later in a package).
+    // If the tx was not in the orphanage, EraseTx does nothing and returns 0.
+    if (Assume(state.GetResult() != TxValidationResult::TX_MISSING_INPUTS) &&
+        state.GetResult() != TxValidationResult::TX_RECONSIDERABLE &&
+        m_orphanage.EraseTx(ptx->GetWitnessHash()) > 0) {
         LogDebug(BCLog::TXPACKAGES, "   removed orphan tx %s (wtxid=%s)\n", ptx->GetHash().ToString(), ptx->GetWitnessHash().ToString());
     }
 }
@@ -3721,8 +3724,13 @@ void PeerManagerImpl::ProcessPackageResult(const PackageToValidate& package_to_v
                 }
                 case MempoolAcceptResult::ResultType::MEMPOOL_ENTRY:
                 {
-                    // AlreadyHaveTx() should be catching transactions that are already in mempool.
-                    Assume(false);
+                    // A package transaction may already be in the mempool (e.g. received concurrently
+                    // via another path). Update download/orphan tracking without emitting duplicate
+                    // mempool-acceptance notifications or logging a bug.
+                    m_txrequest.ForgetTxHash(tx->GetHash());
+                    m_txrequest.ForgetTxHash(tx->GetWitnessHash());
+                    m_orphanage.AddChildrenToWorkSet(*tx);
+                    m_orphanage.EraseTx(tx->GetWitnessHash());
                     break;
                 }
             }

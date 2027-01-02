@@ -3881,7 +3881,7 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
     const int64_t nCoinbaseTime = (static_cast<int32_t>(block.vtx[0]->version) < 2 && block.vtx[0]->nTime)
         ? (int64_t)block.vtx[0]->nTime
         : block.GetBlockTime();
-    if (block.GetBlockTime() > FutureDrift(chainstate, nCoinbaseTime))
+    if (block.GetBlockTime() > FutureDrift(chainstate.m_chain, nCoinbaseTime, consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-time", "coinbase timestamp is too early");
 
     // Check coinstake timestamp

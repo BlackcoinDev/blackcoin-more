@@ -17,7 +17,7 @@ This paper specifies **Proof-of-Stake Protocol v3.2**, active on mainnet since b
 
 ## 1. Introduction
 
-Proof-of-Stake Protocol v3.2 is the current Blackcoin mainnet PoS protocol, built on the Bitcoin transaction and script model [1]. Its consensus changes cover block value accounting, transaction-time evaluation, and witness-version handling. The kernel, stake-modifier, and block-signing rules from earlier versions remain in force.
+Proof-of-Stake Protocol v3.2 is the current Blackcoin mainnet PoS protocol, built on the Bitcoin transaction and script model [1]. **v29.5.0 audit (2027-01-02):** consensus constants/predicates and wallet/validation references re-verified against `v29.x-dev` `741fda8c95` (mainnet Taproot active at `6,165,000`, `src/kernel/chainparams.cpp:197`). Its consensus changes cover block value accounting, transaction-time evaluation, and witness-version handling. The kernel, stake-modifier, and block-signing rules from earlier versions remain in force.
 
 | Milestone | Activation (UTC)¹ | Trigger | Mainnet Block² | Primary Contribution |
 | :--- | :--- | :--- | ---: | :--- |
@@ -26,13 +26,13 @@ Proof-of-Stake Protocol v3.2 is the current Blackcoin mainnet PoS protocol, buil
 | **PoS v3.0** | `2015-10-05 07:00:00` | time | `872,456` | Fixed `1.5 BLK` subsidy; 256-bit per-block stake modifier; `OP_RETURN <pubkey>` signing-key option; CLTV (`BIP65`) and `NULLDUMMY` (`BIP147`) |
 | **PoS v3.1** | `2024-04-24 06:00:00` | time | `4,908,715` | Removed `nTime` from `v2+` transactions; minimum-fee and maturity validation updates |
 | **CSV (BIP68/112/113)** | `2024-04-24 06:01:20` | height | `4,908,715` | Relative sequence locks and median-time-past lock-time cutoff |
-| **SegWit v0 (BIP141/143/147)** | `2026-03-21 19:38:24` | height | `5,805,000` | Witness v0 (`blk1q...`), witness commitments, and witness script rules |
+| **SegWit v0 (BIP141/143)** | `2026-03-21 19:38:24` | height | `5,805,000` | Witness v0 (`blk1q...`), witness commitments, and witness script rules (BIP147 `NULLDUMMY` is enabled under Protocol v3, `src/validation.cpp:2177-2180`, not at SegWit activation) |
 | **PoS v3.2** | `2026-11-30 13:00:00` | time | `6,131,097` | Single-counted fees; block-level conservation check; deterministic `v2+` time rules; witness `v > 1` gating |
 | **Taproot (BIP340–342)** | `2026-12-26 22:23:44` | BIP9 (bit `2`) | `6,165,000` | Schnorr signatures and Taproot v1 (`blk1p...`) |
 
 *Table 1. Protocol upgrades and deployments on mainnet.*
 
-1. For time-triggered rows, the consensus threshold (`nTime > threshold`). For height- and BIP9-triggered rows, the timestamp of the activation block.
+1. For time-triggered rows, the consensus threshold (`nTime > threshold`). For height- and BIP9-triggered rows, the timestamp of the activation block. **Chain-data note:** non-consensus first-block hashes/timestamps, checkpoint `6,132,000`, and measured `67.21s` spacing are chain-data observations not independently verifiable from source alone; source confirms the activation constants/checkpoints (`src/kernel/chainparams.cpp:139,196-197`).
 2. The first block at which the rule applies. Blackcoin launched on Peercoin-derived coin-age PoS (hybrid PoW/PoS through `nLastPOWBlock = 10,000`, pure PoS from `10,001` onward). For PoS v2.0, `319,001` is the first block with `nTime > 1407053625`; the hardened checkpoint is at `319,002`.
 
 ---
@@ -100,7 +100,7 @@ Protocol v3.2 locks down unactivated witness versions alongside Blackcoin's exis
 
 - **Supported witness versions:** Native SegWit v0 (`P2WPKH`, `P2WSH`; buried at mainnet block `5,805,000`) and Taproot v1 (`P2TR`, BIPs 340–342 [7]; BIP9 deployment bit `2`, active at mainnet block `6,165,000`).
 - **Reserved witness versions (v3.2):** Creating a block output with witness version $v > 1$ is rejected (`bad-unknown-witness-version`). Block script validation also enables `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM`, so spending witness programs with $v > 1$, P2SH-wrapped `v1`, or non-32-byte `v1` fails. Native 32-byte `v1` (`P2TR`) is validated under BIPs 340–342 once Taproot is active.
-- **Transaction script rules:** Block validation enforces P2SH, strict DER, Low-S, CLTV, and `NULLDUMMY` under Protocol v3; CSV, SegWit v0, and Taproot once each activates; and the witness-program rule above under v3.2. `CheckProofOfStake()` performs an earlier check on the coinstake input using P2SH plus the active SegWit and Taproot rules; all transactions in the block are also checked under the full block script flags.
+- **Transaction script rules:** Always active: P2SH, strict DER (`DERSIG`), and Low-S (`LOW_S`) (`src/validation.cpp:2163`). Protocol v3: CLTV and `NULLDUMMY` (`:2177-2180`). CSV, SegWit v0, and Taproot activate by deployment; v3.2 adds witness-program discouragement. `CheckProofOfStake()` performs an earlier check on coinstake input 0 only using P2SH plus the active SegWit and Taproot rules; all transactions in the block are also checked under the full block script flags in `ConnectBlock()`.
 - **Block and coinstake layout:** A block is PoS if and only if `vtx[1]` is a coinstake (`IsCoinStake()`: a non-null `vin[0].prevout`, at least two outputs, and an empty `vout[0]`). In a PoS block, the coinbase (`vtx[0]`) must have an empty output (`bad-cb-not-empty`), no transaction at index $\ge 2$ may be a coinstake (`bad-cs-multiple`), and the coinstake timestamp must match the block timestamp and fall on a `16`-second slot (`bad-cs-time`). PoW blocks must carry an empty `vchBlockSig` and are valid only up to height `10,000` (`reject-pow`).
 
 ---
@@ -117,7 +117,7 @@ The PoS kernel check hashes with SHA-256d against a target weighted by coin valu
 
    where $K_h$ is the winning coinstake kernel input's previous transaction hash (`vin[0].prevout.hash`) for PoS blocks, or the block hash for PoW blocks.
 
-2. **Kernel Proof Condition:** A mature UTXO (depth $\ge 500$ blocks, approximately 8.9 hours) with positive value $V$ in satoshis satisfies the kernel condition for a block with timestamp $t$ when $t \bmod 16 = 0$, $t \ge t_{\text{from}}$, $t > \text{MTP}(h-1)$, and $t \le t_{\text{now}} + 15\text{s}$ (where $t_{\text{now}}$ is node time), and:
+2. **Kernel Proof Condition:** A mature UTXO (depth $\ge 500$ blocks, nominally ~8.9 hours; ~9.3 hours at the measured ~67.2 s spacing) with positive value $V$ in satoshis satisfies the kernel condition for a block with timestamp $t$ when $t \bmod 16 = 0$, $t \ge t_{\text{from}}$, $t > \text{MTP}(h-1)$, and $t \le t_{\text{now}} + 15\text{s}$ (where $t_{\text{now}}$ is node time), and:
 
    $$\text{SHA256d}\!\left(M_{h-1} \parallel t_{\text{from}} \parallel \text{prevout.hash} \parallel \text{prevout.n} \parallel t\right) \;\le\; \text{target}(h) \times V \tag{5}$$
 
@@ -177,7 +177,7 @@ Three rules limit grinding and lookahead:
 PoS headers are cheap to build compared to PoW, so Blackcoin combines several checks:
 
 - **Chain work:** Fork choice uses cumulative block work, not height alone.
-- **Rolling checkpoints (`500` blocks):** Forks `500` blocks (~8.9 hours) or more behind the active tip are rejected, capping reorg depth without a central checkpoint server.
+- **Rolling checkpoints (`500` blocks):** Forks `500` blocks (nominally ~8.9 hours; ~9.3 hours at measured spacing) or more behind the active tip are rejected, capping reorg depth without a central checkpoint server.
 - **Hardened checkpoints:** Blocks `6,132,000` (PoS v3.2) and `6,165,000` (Taproot) are pinned in header validation so peers on conflicting chains are rejected immediately.
 - **Header presync:** Validates PoS `nBits` limits, timestamp masking, and difficulty bounds, and uses randomized header commitments with bounded memory to reject low-work header floods early. Header spam filtering and peer eviction add node-level protection outside consensus.
 
@@ -221,9 +221,9 @@ PoS v3.2 enforces block-level monetary conservation independently of fee account
 | **Future Drift / Past Limit** | `+15 seconds` over node time / strictly greater than the median time past of the previous block |
 | **Difficulty Retargeting** | Per-block (`nTargetTimespan = 960s` / `16 minutes`) |
 | **PoS Block Subsidy** | Fixed `1.5 BLK` |
-| **Coinbase / Stake Maturity** | `500 blocks` (~8.9 hours) |
+| **Coinbase / Stake Maturity** | `500 blocks` (nominally ~8.9 hours; ~9.3 hours at measured ~67.2 s spacing) |
 | **Max Reorganization Depth** | `500 blocks` (rolling sync checkpoint) |
-| **Address Prefixes (Mainnet)** | P2PKH: `B...` (`25`) · P2SH: `b...` (`85`) · Bech32/Bech32m HRP: `blk` (`blk1q...`, `blk1p...`) *(`P2PK` has no address format)* |
+| **Address Prefixes (Mainnet)** | P2PKH: `B...` (`25`) · P2SH: `b...` (`85`) · Bech32/Bech32m HRP: `blk` (`blk1q...`, `blk1p...`) *(`P2PK` has no dedicated address format; current `ExtractDestination()` displays it as `PKHash` for UI/RPC compatibility, `src/addresstype.cpp:67-74`)* |
 | **Protocol v3.2 Activation**² | `nProtocolV3_2Time = 1796043600` (`2026-11-30 13:00:00 UTC`); strict predicate $t_{\text{block}} > 1796043600$; first block `6,131,097` (`13:00:32 UTC`) |
 | **Protocol v3.2 Checkpoint** | Block `6,132,000` (`ee039f515464a3bc12fc539a2591a72dbb48807656fdb4a53a86526bcb3cff70`); pins the post-activation chain so headers from pre-v3.2 forks are rejected |
 | **Taproot (BIP340–342)** | BIP9 deployment bit `2`; active at mainnet block `6,165,000` |

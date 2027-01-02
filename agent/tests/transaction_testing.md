@@ -1,4 +1,6 @@
-# Transaction Testing: Multisig, CLTV, CSV on Blackcoin More v28.4.2
+# Transaction Testing: Multisig, CLTV, CSV on Blackcoin More v28.4.2 (Historical Test Log)
+
+> **v29.5.0 audit note (2027-01-02):** This is a **historical live-test log on `v28.4.2`**. Current code is `v29.5.0` (`v29.x-dev` `741fda8c95`); script policy/consensus rules described below still match, but the current mempool script-failure reason prefix is `mempool-script-verify-flag-failed (%s)` (`src/validation.cpp:1996-1999`) rather than `non-mandatory-script-verify-flag (...)`. For the non-minimal `0100` CSV script, `CScriptNum` throws and `EvalScript` catches it as `SCRIPT_ERR_UNKNOWN_ERROR` (`src/script/interpreter.cpp:1232-1234`; `script_error.cpp:118-122`), so current expected reason is `mempool-script-verify-flag-failed (unknown error)`. Mainnet RPC port is **15715** (`src/chainparamsbase.cpp:44-46`; testnet 25715); the earlier 25715 mainnet URLs were wrong and are corrected below.
 
 This document records a live mainnet test of advanced script types on Blackcoin More v28.4.2.
 
@@ -27,8 +29,8 @@ It is a non-descriptor (legacy) wallet because custom P2SH redeem scripts are ea
 | `blackmore_csv_correct_setup.json`           | Setup data for the second, correctly-encoded CSV test (sensitive fields redacted).                                                                                  |
 | `blackmore_csv_correct_result.json`          | Confirmed spending transaction for the correctly-encoded CSV test (sensitive fields redacted).                                                                      |
 | `csv_funding_utxo.json`                      | The UTXO record for the corrected CSV funding transaction (txid, vout, amount, confirmations).                                                                      |
-| `blackmore_p2sh.py`                          | Shared RPC, Base58/WIF (mainnet + testnet/regtest), v1/v2 tx parser, minimal CScriptNum/pushdata, and low-S ECDSA signing helpers.                                  |
-| `sign_p2sh_custom.py`                        | First attempt at manual signing. Has a high-S signature mistake (does not enforce low-S); kept for historical reference only.                                       |
+| `blackmore_p2sh.py`                          | Shared RPC, Base58/WIF (mainnet + testnet/regtest), **non-witness v1/v2 tx parser/serializer** (`parse_tx` `:195-228`, `serialize_tx` `:231-248`, sighash/sign helpers `:251-285`), minimal CScriptNum/pushdata, and low-S ECDSA signing helpers. |
+| `sign_p2sh_custom.py`                        | Deprecated historical attempt. Does not enforce low-S, its tx parser assumes no `nTime` (`:79-129`), and it hardcodes mainnet WIF prefix `0x99` (`:46`); do not use. |
 | `sign_p2sh_custom_v2.py`                     | Reusable manual signer for CLTV/CSV-style P2SH outputs (`--rpc-url`/`RPC_URL`, `--wallet`, `--cltv-txid`, `--csv-txid`, `--return-addr`).                           |
 | `legacy_scripts_setup.py`                    | Generates fresh legacy-wallet CLTV, historical flawed CSV, and 2-of-3 multisig setup data, verifies P2SH addresses via `decodescript`, and imports them watch-only. |
 | `spend_multisig.py`                          | Spends a legacy 2-of-3 multisig P2SH output via `signrawtransactionwithkey`, dry-runs with `testmempoolaccept`, and broadcasts with `--broadcast`.                  |
@@ -144,7 +146,7 @@ python3 -m venv /tmp/venv_btc
 All active scripts accept RPC settings via CLI flags (`--rpc-url`, `--rpc-user`, `--rpc-pass`, `--wallet`) or environment variables (`RPC_URL`, `RPC_USER`, `RPC_PASS`, `RPC_WALLET`). `legacy_scripts_setup.py` and `csv_correct_setup.py` detect mainnet vs testnet/signet/regtest via `getblockchaininfo` when computing P2SH addresses.
 
 ```bash
-export RPC_URL="http://127.0.0.1:25715/"
+export RPC_URL="http://127.0.0.1:15715/"
 export RPC_USER="your_rpc_user"
 export RPC_PASS="your_rpc_pass"
 export RPC_WALLET="scripttest"
@@ -194,7 +196,7 @@ export RPC_WALLET="scripttest"
 In this test, every sequence was rejected with:
 
 ```
-non-mandatory-script-verify-flag (unknown error)
+mempool-script-verify-flag-failed (unknown error)
 ```
 
 ### `csv_bypass_attempt.py`
@@ -313,7 +315,7 @@ The mistake was in how the test redeem script was constructed. It was built as:
 Both Bitcoin Core and Blackcoin enforce minimal encoding when `SCRIPT_VERIFY_MINIMALDATA` is active (standard/mempool policy). The interpreter correctly rejected the script with:
 
 ```
-non-mandatory-script-verify-flag (unknown error)
+mempool-script-verify-flag-failed (unknown error)
 ```
 
 This is **not a bug in Blackcoin or Bitcoin**; it is the expected behavior. The bug was in the test setup.
@@ -326,8 +328,8 @@ Because the redeem script is committed to by the P2SH hash, it **cannot be chang
 
 | Step | Action                          | Result                                                          |
 | ---- | ------------------------------- | --------------------------------------------------------------- |
-| 1    | `testmempoolaccept` on v28.4.2  | ❌ Rejected: `non-mandatory-script-verify-flag (unknown error)` |
-| 2    | `testmempoolaccept` on v26.2.0  | ❌ Rejected: `non-mandatory-script-verify-flag (unknown error)` |
+| 1    | `testmempoolaccept` on v28.4.2  | ❌ Rejected: `mempool-script-verify-flag-failed (unknown error)` |
+| 2    | `testmempoolaccept` on v26.2.0  | ❌ Rejected: `mempool-script-verify-flag-failed (unknown error)` |
 | 3    | `sendrawtransaction` on v28.4.2 | ❌ Rejected (HTTP 500)                                          |
 | 4    | `sendrawtransaction` on v26.2.0 | ❌ Rejected (HTTP 500)                                          |
 
@@ -391,7 +393,7 @@ Therefore the first CSV failure is **not a Blackcoin quirk** — it is the same 
 
 ## Lessons Learned
 
-1. **Use legacy wallets for custom P2SH scripts**: Descriptor wallets reject `importaddress` for nonstandard scripts.
+1. **Use legacy wallets for custom P2SH scripts**: `importaddress` is **legacy-wallet-only for all addresses/scripts** (`src/wallet/rpc/backup.cpp:212-246`; it calls `EnsureLegacyScriptPubKeyMan`), so descriptor wallets must use `importdescriptors`.
 2. **Always encode Script numbers minimally**:
    - Use `00` for the number `0` (`OP_0`), not `0100`.
    - Use `01<value>` only for values that cannot be represented by a single opcode (`OP_1`–`OP_16`).
@@ -428,13 +430,13 @@ For values `1`–`16`, use opcodes `OP_1`–`OP_16` (`51`–`60`). For value `0`
    python3 -m venv /tmp/venv_btc
    /tmp/venv_btc/bin/pip install ecdsa requests
    ```
-2. Ensure a legacy wallet exists on the v28.4.2 node (note: creating a legacy BDB wallet in v28.4.2 requires `-deprecatedrpc=create_bdb` on `blackmored`):
+2. Ensure a legacy wallet exists on the v28.4.2 node (historical note: creating a legacy BDB wallet in v28.4.2 requires `-deprecatedrpc=create_bdb` on `blackmored`):
    ```bash
    curl -u <rpcuser>:<rpcpassword> --data-binary '{"jsonrpc":"1.0","method":"createwallet","params":["<wallet_name>",false,false,"",false,false]}' -H 'content-type: text/plain;' http://<node>:<port>/
    ```
 3. Set RPC settings for the helper scripts (or pass the equivalent flags to each command):
    ```bash
-   export RPC_URL="http://127.0.0.1:25715/"
+   export RPC_URL="http://127.0.0.1:15715/"
    export RPC_USER="your_rpc_user"
    export RPC_PASS="your_rpc_pass"
    export RPC_WALLET="<wallet_name>"
@@ -469,7 +471,7 @@ For values `1`–`16`, use opcodes `OP_1`–`OP_16` (`51`–`60`). For value `0`
    ```
 2. Set RPC settings (or pass flags to the commands below):
    ```bash
-   export RPC_URL="http://127.0.0.1:25715/"
+   export RPC_URL="http://127.0.0.1:15715/"
    export RPC_USER="your_rpc_user"
    export RPC_PASS="your_rpc_pass"
    export RPC_WALLET="<wallet_name>"

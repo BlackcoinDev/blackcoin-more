@@ -2,6 +2,8 @@
 
 Cross-checked against both codebases (Blackcoin More `src/` vs Qtum `src/`).
 
+**v29.5.0 audit (2027-01-02):** Blackcoin-column line references below were re-verified against `v29.x-dev` `741fda8c95`. Since this comparison was first written, `CMutableTransaction()` now defaults `nTime` to `0` (`src/primitives/transaction.cpp:67`), `CheckCoinStakeTimestamp()` takes an explicit `const Consensus::Params&` (`src/pos.cpp:44-50`, `src/pos.h:41`), and `CStakeCache` gained funding-block identity fields with reorg validation (`src/pos.h:30-38`, `src/pos.cpp:231-238,247-275`; wallet cache cleared on tip disconnect at `src/wallet/wallet.cpp:1620`). Qtum-column references are from the Qtum source tree and were not re-audited.
+
 ---
 
 ## 1. Kernel Hash Formula
@@ -20,7 +22,7 @@ hash = SHA256(SHA256(
 
 Requirement: `hash <= bnTarget * nWeight`
 
-| Detail            | Blackcoin (`pos.cpp:100-102`)                                             | Qtum (`pos.cpp:93-95`)                                                             |
+| Detail            | Blackcoin (`src/pos.cpp:105-116`)                                          | Qtum (`pos.cpp:93-95`)                                                             |
 | ----------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | Hash writer       | `CHashWriter ss{}`                                                        | `HashWriter ss`                                                                    |
 | Inputs            | `nStakeModifier << blockFromTime << prevout.hash << prevout.n << nTimeTx` | Identical                                                                          |
@@ -31,8 +33,8 @@ Requirement: `hash <= bnTarget * nWeight`
 
 | Code                             | Blackcoin                                            | Qtum                              |
 | -------------------------------- | ---------------------------------------------------- | --------------------------------- |
-| `CheckKernel` (staking)          | `coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime` | `blockFrom->nTime` (always)       |
-| `CheckProofOfStake` (validation) | `coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime` | `blockHeaderFrom->nTime` (always) |
+| `CheckKernel` (staking)          | `coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime` (`src/pos.cpp:196-245`) | `blockFrom->nTime` (always)       |
+| `CheckProofOfStake` (validation) | `coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime` (`src/pos.cpp:130-194`, `:190`) | `blockHeaderFrom->nTime` (always) |
 
 Blackcoin stores `nTime` in `Coin` (UTXO) and falls back to block time when it's zero (v2 txs). Qtum removed `nTime` from `Coin` entirely — always uses the block header timestamp.
 
@@ -70,9 +72,9 @@ Blackcoin finds the kernel input solely from `vtx[1]->vin[0].prevout`. Qtum also
 | ----------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `tx.nTime` field  | Present: serialized on wire for `v1` (`static_cast<int32_t>(version) < 2`), stripped (`0`) for `v2+` | **Absent** (standard Bitcoin transaction format) |
 | `CURRENT_VERSION` | `2`                                                                                                  | `2`                                              |
-| In-memory init    | `CMutableTransaction()` sets `nTime = GetAdjustedTimeSeconds()`                                      | No `nTime` field                                 |
+| In-memory init    | `CMutableTransaction()` defaults `nTime = 0` (`transaction.cpp:67`; pre-`a78abf542a` used wall clock) | No `nTime` field                                 |
 
-Blackcoin descriptor wallet saves `txNew.nTime` before signing and restores it after (`staking.cpp:510-512`) because `SignTransaction()` zeroes `nTime` for `v2+` transactions. Qtum has no `tx.nTime` field at all.
+Blackcoin descriptor wallet saves `txNew.nTime` before signing and restores it after (`src/wallet/staking.cpp:503-512`) because legacy signing/serialization paths zero `nTime` for `v2+` transactions. Qtum has no `tx.nTime` field at all.
 
 ---
 
@@ -84,7 +86,7 @@ Blackcoin descriptor wallet saves `txNew.nTime` before signing and restores it a
 | Check          | —                                                                                                        | `setStakeSeen.count({header.prevoutStake, header.nTime})` before accepting header (`validation.cpp:6192`) |
 | Purpose        | Prevented at txid level via `vout[1]` `OP_RETURN <pubkey> <4-byte timestamp>` (`agent/Txv2Coinstake.md`) | Rejects duplicate `(prevout, timestamp)` at header time across orphaned blocks                            |
 
-Blackcoin `v28.4` prevents v2 coinstake txid collisions at creation time by embedding the 4-byte masked staking timestamp in the `OP_RETURN` carrier (`vout[1]`), so every retry in a new 16-second window produces a distinct txid and sighash without modifying `CBlockHeader`.
+Blackcoin (`v28.4`+, current `v29.5.0`) prevents v2 coinstake txid collisions across windows at creation time by embedding the 4-byte masked staking timestamp in the `OP_RETURN` carrier (`vout[1]`, `src/wallet/staking.cpp:408-439`), so retries in a new 16-second window produce a distinct txid and sighash without modifying `CBlockHeader`. Residual caveat: a same-window retry of the same UTXO can still repeat the masked timestamp (see `agent/Txv2Coinstake.md`). Qtum still relies on header-level `setStakeSeen`.
 
 ---
 
@@ -92,7 +94,7 @@ Blackcoin `v28.4` prevents v2 coinstake txid collisions at creation time by embe
 
 |               | Blackcoin (`pos.cpp:43-50`)                          | Qtum (`pos.h:inline 33-36`)                                     |
 | ------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
-| Signature     | `CheckCoinStakeTimestamp(nTimeBlock, nTimeTx)`       | `CheckCoinStakeTimestamp(nTimeBlock, nHeight, consensusParams)` |
+| Signature     | `CheckCoinStakeTimestamp(nTimeBlock, nTimeTx, const Consensus::Params& params)` (`src/pos.cpp:44-50`, `src/pos.h:41`) | `CheckCoinStakeTimestamp(nTimeBlock, nHeight, consensusParams)` |
 | Check (V2+)   | `(nTimeBlock == nTimeTx) && ((nTimeTx & mask) == 0)` | `(nTimeBlock & StakeTimestampMask(nHeight)) == 0` only          |
 | nTimeTx param | Required (compares block vs tx time)                 | Not needed (no tx nTime)                                        |
 
@@ -102,7 +104,7 @@ Qtum's version is simpler because there's no `tx.nTime` to compare against.
 
 ## 7. Staking Loop
 
-### Blackcoin (`miner.cpp:725-890`)
+### Blackcoin (`src/node/miner.cpp:755-908`, `PoSMiner`; helpers at `:649-680` `SleepStaker` / `:253-304` timer guard)
 
 ```
 PoSMiner loop:
@@ -115,7 +117,7 @@ PoSMiner loop:
       → for each UTXO:
           for n=0; n<1; n++:
             CheckKernel(txNew.nTime - n)
-              → cache hit? check + double-check
+              → cache hit? reorg-validate blockFromHeight/Hash, check; if it passes, double-check uncached
               → cache miss? GetCoin + GetAncestor + check
     → on success: set pblock->nTime, update timer
   if failed: sleep(MsUntilNextWindow(consensus, pindexPrev->MTP))
@@ -170,22 +172,24 @@ StakeMiner::Run loop:
 
 ### Data structure
 
-Both use identical `CStakeCache`:
+Blackcoin's `CStakeCache` now carries funding-block identity and time plus amount (`src/pos.h:30-38`):
 
 ```cpp
 struct CStakeCache {
+    int blockFromHeight;
+    uint256 blockFromHash;
     uint32_t blockFromTime;
     CAmount amount;
 };
 ```
 
-Stored in `std::map<COutPoint, CStakeCache>`.
+Stored in `std::map<COutPoint, CStakeCache>`. Qtum's older 2-field cache stores only `(blockFromTime, amount)`.
 
 ### CacheKernel — Population
 
-Both skip already-cached entries, fetch `Coin` via `GetCoin`, check maturity, find ancestor block, then insert `(blockFromTime, amount)`.
+Blackcoin skips cached entries only while their funding block is still on `pindexPrev`'s chain, otherwise erases and refreshes; it fetches `Coin` via `GetCoin`, checks maturity, finds the ancestor block, then inserts `(blockFromHeight, blockFromHash, blockFromTime, amount)` (`src/pos.cpp:247-275`). Qtum fetches `Coin`, checks maturity, finds ancestor, and inserts `(blockFromTime, amount)`.
 
-|                      | Blackcoin (`pos.cpp:218-241`)                        | Qtum (`pos.cpp:484-507`)                         |
+|                      | Blackcoin (`src/pos.cpp:247-275`)                    | Qtum (`pos.cpp:484-507`)                         |
 | -------------------- | ---------------------------------------------------- | ------------------------------------------------ |
 | blockFromTime stored | `coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime` | `blockFrom->nTime`                               |
 | Maturity param       | `nCoinbaseMaturity` (fixed)                          | `CoinbaseMaturity(nHeight)` (variable post-fork) |
@@ -193,13 +197,13 @@ Both skip already-cached entries, fetch `Coin` via `GetCoin`, check maturity, fi
 
 ### Cache hit: CheckKernel with cache
 
-|              | Blackcoin (`pos.cpp:199-214`)                                       | Qtum (`pos.cpp:460-469`) |
+|              | Blackcoin (`src/pos.cpp:207-245`)                                   | Qtum (`pos.cpp:460-469`) |
 | ------------ | ------------------------------------------------------------------- | ------------------------ |
 | Check hash   | `CheckStakeKernelHash(..., stake.blockFromTime, stake.amount, ...)` | Same                     |
 | Double-check | **Yes** — calls no-cache `CheckKernel(... view)`                    | **Same**                 |
-| Reorg safety | Protected                                                           | Protected (in this path) |
+| Reorg safety | Validates cached funding block height/hash still on `pindexPrev`'s chain; falls back uncached on mismatch (`src/pos.cpp:231-238`); wallet cache cleared on tip disconnect (`src/wallet/wallet.cpp:1620`) | Protected (in this path) |
 
-### Cache-only: CheckKernelCache — Qtum only (`pos.cpp:472-482`)
+### Cache-only: CheckKernelCache — Qtum only (`pos.cpp:463-473`)
 
 ```cpp
 bool CheckKernelCache(..., const map<COutPoint, CStakeCache>& cache, ...) {
@@ -217,7 +221,7 @@ Used exclusively by the forward scan (`miner.cpp:1865`). Trading safety for spee
 |                    | Blackcoin                              | Qtum                                                                       |
 | ------------------ | -------------------------------------- | -------------------------------------------------------------------------- |
 | Clear trigger      | `cache.size() > setCoins.size() + 100` | Same (all caches)                                                          |
-| When cleared       | Per `CreateCoinStake` call             | Per `UpdateMinerStakeCache` call                                           |
+| When cleared       | In `CreateCoinStake` when `stakeCache.size() > setCoins.size() + 100` (`src/wallet/staking.cpp:342-343`), and on tip disconnect (`src/wallet/wallet.cpp:1620`) | Per `UpdateMinerStakeCache` call                                           |
 | Cache types        | `stakeCache` (wallet)                  | `stakeCache`, `stakeDelegateCache`, `minerStakeCache`, `addressStakeCache` |
 | Miner flag         | None                                   | `fHasMinerStakeCache` — wallet uses `minerStakeCache` if set               |
 | `-stakecache` flag | Checked in both wallet and miner path  | Checked only in wallet path; miner **always caches**                       |
@@ -257,7 +261,7 @@ uint256 ComputeStakeModifier(const CBlockIndex* pindexPrev, const uint256& kerne
 }
 ```
 
-Called at `validation.cpp:2781` (Blackcoin `v28.4`):
+Called at `src/validation.cpp:2530` (current `v29.5.0`):
 
 - PoS block: `kernel = block.vtx[1]->vin[0].prevout.hash`
 - PoW block: `kernel = block.GetHash()`

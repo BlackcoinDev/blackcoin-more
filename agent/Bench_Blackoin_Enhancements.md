@@ -11,12 +11,12 @@ Running `./build_dev_mode/bin/bench_blackmore -list` currently reports **207** r
   - Verified fixture metadata: `652,823` bytes, `nVersion = 536870912` (`0x20000000`, `> 6`), `nTime = 1609334080`, `nBits = 0x1a391189`, `nNonce = 0`, `754` transactions, `tx[0].version = 1` (legacy `nTime = 0x5fec7d40`), trailing DER ECDSA `vchBlockSig`.
   - `DeserializeAndCheckBlockTest` therefore exercises PoS block structure, v1 tx parsing, and `CheckBlockSignature()`, **not** `CheckProofOfStake()`, `ConnectBlock()`, or v2+ witness/Taproot transactions.
 - **Consensus parameter plumbing:** After `e81518f389`, kernel functions (`GetMinFee`, `CheckTxInputs`, `CheckKernel`, `CacheKernel`, `CheckCoinStakeTimestamp`, `CheckStakeBlockTimestamp`, `GetMedianTimePast`, sequence locks) accept explicit `const Consensus::Params&`. `src/bench/coin_selection.cpp` uses `TestingSetup` so `wallet.chain().chainman()` is non-null.
-- **Regtest address & mock backup:** `ADDRESS_BCRT1_UNSPENDABLE` uses Blackcoin's regtest HRP `blrt1...` (`src/wallet/test/util.h:39`), and `MockableDatabase::Backup()` creates the backup inside `test_setup->m_path_root` (`src/bench/wallet_migration.cpp`).
+- **Regtest address & mock backup:** `ADDRESS_BCRT1_UNSPENDABLE` uses Blackcoin's regtest HRP `blrt1...` (`src/wallet/test/util.h:39`). `src/bench/wallet_migration.cpp:36-38` constructs `MockableDatabase` with a path under `test_setup->m_path_root`; `MockableDatabase::Backup(strDest)` itself writes to the supplied destination (`src/wallet/test/util.cpp:189-195`).
 - **Known non-Blackcoin noise:** `PrevectorDestructorNontrivial` and `PrevectorDestructorTrivial` print nanobench "iterations overflow" notices under optimization.
 
 **Gap:** There are **zero** dedicated benchmarks for Blackcoin's PoS consensus, staking wallet, `stakeCache`, Scrypt PoW, or v1-vs-v2 transaction wire serialization.
 
-> **CI / `ctest` note:** `src/bench/CMakeLists.txt:79-81` registers:
+> **CI / `ctest` note:** `src/bench/CMakeLists.txt:80-82` registers:
 > ```cmake
 > add_test(NAME bench_sanity_check_high_priority
 >   COMMAND bench_blackmore -sanity-check -priority-level=high
@@ -36,11 +36,11 @@ Relevant source functions (current post-`e81518f389` signatures):
 
 - `ComputeStakeModifier(const CBlockIndex* pindexPrev, const uint256& kernel)` — `src/pos.cpp:33`
 - `CheckCoinStakeTimestamp(int64_t nTimeBlock, int64_t nTimeTx, const Consensus::Params& params)` — `src/pos.cpp:44`
-- `CheckStakeKernelHash(const CBlockIndex* pindexPrev, unsigned int nBits, uint32_t blockFromTime, CAmount prevoutValue, const COutPoint& prevout, unsigned int nTimeTx, bool fPrintProofOfStake = false)` — `src/pos.cpp:78`
+- `CheckStakeKernelHash(const CBlockIndex* pindexPrev, unsigned int nBits, uint32_t blockFromTime, CAmount prevoutValue, const COutPoint& prevout, unsigned int nTimeTx, bool fPrintProofOfStake = false)` — `src/pos.cpp:77`
 - `CheckKernel(CBlockIndex*, unsigned int, uint32_t, const COutPoint&, CCoinsViewCache&, const Consensus::Params&)` — `src/pos.cpp:196`
 - `CheckKernel(..., const std::map<COutPoint, CStakeCache>& cache, const Consensus::Params&)` — `src/pos.cpp:201`
 - `CacheKernel(std::map<COutPoint, CStakeCache>&, const COutPoint&, CBlockIndex*, CCoinsViewCache&, const Consensus::Params&)` — `src/pos.cpp:247`
-- `CheckProofOfStake(CBlockIndex*, const CTransaction&, unsigned int, BlockValidationState&, CCoinsViewCache&, unsigned int, const ChainstateManager&)` — `src/pos.cpp:131`
+- `CheckProofOfStake(CBlockIndex*, const CTransaction&, unsigned int, BlockValidationState&, CCoinsViewCache&, unsigned int, const ChainstateManager&)` — `src/pos.cpp:130`
 
 Proposed benchmarks:
 
@@ -52,7 +52,7 @@ Proposed benchmarks:
    - **Why this matters:** `-stakecache` defaults to `false` (`DEFAULT_STAKE_CACHE = false`, `src/node/miner.h:51`). These numbers quantify whether enabling `-stakecache` pays off, and at what wallet size / reorg rate.
    - **Code observation to benchmark explicitly:** `CreateCoinStake()` loops `n = 0..std::min(nSearchInterval, 60)` in **1-second steps** (`src/wallet/staking.cpp:368`) while `CheckCoinStakeTimestamp()` enforces `nStakeTimestampMask = 0xf` (16-second slots). Adding a 1-second vs 16-second step comparison shows potential wasted work directly.
 4. **`PosCacheKernelPopulate` and `PosCacheKernelReorgRefresh`** (`LOW`) — measures initial cache fill and the ancestor-hash check/refresh path added for reorg safety (`src/pos.cpp:249-258`).
-5. **`PosCheckProofOfStake`** (`LOW`) — full validation path (`view.GetCoin` + `spent_outputs` lookup + `PrecomputedTransactionData::Init` + `VerifyScript` + `CheckStakeKernelHash`) parameterized by the four supported kernel script types (`IsStakingSupportedKernelType` in `src/wallet/staking.h:64-70`):
+5. **`PosCheckProofOfStake`** (`LOW`) — full validation path (`view.GetCoin` + `spent_outputs` lookup + `PrecomputedTransactionData::Init` + `VerifyScript` + `CheckStakeKernelHash`) parameterized by the four supported kernel script types (`IsStakingSupportedKernelType` in `src/wallet/staking.h:65-71` (`:64-76` with helper)):
    - `TxoutType::PUBKEY` (`P2PK`)
    - `TxoutType::PUBKEYHASH` (`P2PKH`)
    - `TxoutType::WITNESS_V0_KEYHASH` (`P2WPKH`)
@@ -92,10 +92,10 @@ Link placement: **inside `if(ENABLE_WALLET)`** in `src/bench/CMakeLists.txt` (de
 
 Relevant source functions:
 
-- `GetStakeWeight(const CWallet&)` — `src/wallet/staking.cpp:112-145` (calls `GetBalance`, `SelectCoinsForStaking`, `GetTxDepthInMainChain`, `SaturatingAdd`).
-- `AvailableCoinsForStaking(...)` — `src/wallet/staking.cpp:147-230` (scans `wallet.mapWallet`, checks `IsTxImmature`, `CachedTxIsTrusted`, depth, `m_min_staking_amount`, `IsStakingSupportedScript`, `IsMine`).
-- `SelectCoinsForStaking(...)` — `src/wallet/staking.h:84`.
-- `CreateCoinStake(...)` — `src/wallet/staking.cpp` (combines `SelectCoinsForStaking`, optional `CacheKernel`, `CheckKernel` search loop, `GetStakeCombineThreshold = 250 * COIN` / `GetStakeSplitThreshold = 500 * COIN`, `OP_RETURN` carrier construction, and signing).
+- `GetStakeWeight(const CWallet&)` — `src/wallet/staking.cpp:104-144` (returns `0` immediately for `WALLET_FLAG_AVOID_REUSE` at `:106-108`; otherwise calls `GetBalance(..., avoid_reuse=false)` at `:112`, `SelectCoinsForStaking`, `GetTxDepthInMainChain`, `SaturatingAdd`).
+- `AvailableCoinsForStaking(...)` — `src/wallet/staking.cpp:146-249` (scans `wallet.mapWallet`, checks `IsTxImmature`, `CachedTxIsTrusted`, depth, `m_min_staking_amount`, `IsStakingSupportedScript`, `IsMine`).
+- `SelectCoinsForStaking(...)` — `src/wallet/staking.h:84` (definition `src/wallet/staking.cpp:252`).
+- `CreateCoinStake(...)` — `src/wallet/staking.cpp:302` (combines `SelectCoinsForStaking`, optional `CacheKernel`, `CheckKernel` search loop, `GetStakeCombineThreshold = 250 * COIN` / `GetStakeSplitThreshold = 500 * COIN`, `OP_RETURN` carrier construction, and signing).
 
 Proposed benchmarks (all `LOW` unless tiny):
 
@@ -136,10 +136,10 @@ Smaller targeted additions worth considering after Priorities 1–4:
 
 | Benchmark | File | Source target | What it covers |
 |---|---|---|---|
-| `BlockSignature_P2PK` vs `BlockSignature_OpReturn` | `src/bench/pos.cpp` | `CheckBlockSignature()` (`src/validation.cpp:3705-3744`) | ECDSA block signature verification for bare `P2PK` vs `OP_RETURN` carrier (note `CheckBlockSignature` is currently `static` — either expose for test/bench or invoke via `CheckBlock()`). |
+| `BlockSignature_P2PK` vs `BlockSignature_OpReturn` | `src/bench/pos.cpp` | `CheckBlockSignature()` (`src/validation.cpp:3705-3743`) | ECDSA block signature verification for bare `P2PK` vs `OP_RETURN` carrier (note `CheckBlockSignature` is currently `static` — either expose for test/bench or invoke via `CheckBlock()`). |
 | `GetMedianTimePast_PreV2` vs `_V2Plus` | `src/bench/pos.cpp` | `CBlockIndex::GetMedianTimePast(consensus)` (`src/chain.h:312`) | 11-block sort (pre-V2) vs O(1) `GetBlockTime()` (V2+). |
 | `GetMinFee_PreV3_1` vs `_V3_1Plus` | `src/bench/pos.cpp` or `crypto_hash.cpp` | `GetMinFee()` (`src/consensus/minfee.cpp:18-45`) | Consensus minimum fee helper with explicit `Consensus::Params`. |
-| `ConnectBlock_PoS` | `src/bench/pos.cpp` | `ConnectBlock()` (`src/validation.cpp:2273,2463`) | Full PoS block connection including `CheckProofOfStake()` and the v3.2 block-level conservation-of-money invariant (`LOW`). |
+| `ConnectBlock_PoS` | `src/bench/pos.cpp` | `ConnectBlock()` (`src/validation.cpp:2273,2499-2507`; totals built at `:2449-2454`) | Full PoS block connection including `CheckProofOfStake()` and the v3.2 block-level conservation-of-money invariant (`LOW`). |
 | Modern witness block fixture | `src/bench/data/` | post-Taproot block (`> 6,165,000`) | Optional second fixture alongside `block3345093.raw` to measure SegWit/Taproot JSON/deserialization throughput (note recent mainnet blocks are small, e.g., `6172814` is `16,538` bytes / `51` txs). |
 
 ---

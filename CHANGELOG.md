@@ -1,5 +1,12 @@
 # Changelog
 
+## v29.5.0-pre_20270102 (2027-01-02)
+- **Build & kernel library:**
+  - Removed global `Params()` dependencies from `libbitcoinkernel` (`e81518f389`, fixing shared-library link failures under `dev-mode` / `BUILD_SHARED_LIBS=ON` + `BUILD_KERNEL_LIB=ON`): threaded `const Consensus::Params&` explicitly through `GetMinFee()`, `Consensus::CheckTxInputs()`, sequence-lock helpers (`CalculateSequenceLocks()`, `EvaluateSequenceLocks()`, `SequenceLocks()`), PoS/stake-cache helpers (`CheckCoinStakeTimestamp()`, `CheckStakeBlockTimestamp()`, `CheckKernel()`, `CacheKernel()`), `CTxMemPool::check()`, `FutureDrift()`, `CheckFinalTxAtTip()`, `CalculateLockPointsAtTip()`, `CheckSequenceLocksAtTip()`, and a new `CBlockIndex::GetMedianTimePast(const Consensus::Params&)` overload (keeping the 0-arg wrapper for non-kernel callers); switched `CheckProofOfStake()` to `chainman.GetConsensus()`, `AutoSelectSyncCheckpoint()` to `BlockManager::GetConsensus()`, and `pow.cpp`'s regtest mindiff check to `params.fPowNoRetargeting`; updated wallet, test, bench, and fuzz callers (including initializing `TestingSetup` in `bench/coin_selection.cpp` so `wallet.chain().chainman()` is non-null); and added missing `BLOCK_HEADER_SPAM`, `BLOCK_HEADER_REJECT`, and `BLOCK_HEADER_SYNC` switch cases in `src/bitcoin-chainstate.cpp`
+  - Updated `cmake/module/FindBerkeleyDB.cmake` (`0fd9947066`) to keep BDB `6.2` as the primary version with `18.1 > 5.3 > 4.8` optional fallbacks (non-`6.2` portability warning preserved)
+- **CI:**
+  - Added a `kernel` mode to `ci/blackcoin/run-tests.sh` and a `kernel-link` job in `.github/workflows/ci-tests.yml` (`832d567657`) that builds and links both `bitcoinkernel` and `blackmore-chainstate` (shared with `-Wl,--no-undefined` and static)
+
 ## v29.5.0-pre_20270101 (2027-01-01)
 - **Crypto & RPC:**
   - Renamed scrypt endian helpers to `scrypt_le32dec()` / `scrypt_le32enc()` (`471dc08410`, cherry-pick of `c5ebe53dcc` from 26.2.2) to avoid collisions with newer macOS SDK `<sys/endian.h>`

@@ -176,9 +176,10 @@ public:
             throw std::runtime_error("Not a BDB file");
         }
 
-        // Only versions 9 and 10 are supported
-        // BDB 4.8 writes version 9, BDB 5.x/6.x+ writes version 10
-        // The page structure is identical between these versions
+        // Only versions 9 and 10 are supported:
+        // - version 9: BDB 5.3 (old Blackcoin v1.2.x wallets) and upstream BDB 4.8
+        // - version 10: BDB 6.2.38 (current Blackcoin wallets)
+        // The page structure is identical between these versions.
         if (version != 9 && version != 10) {
             throw std::runtime_error("Unsupported BDB data file version number");
         }

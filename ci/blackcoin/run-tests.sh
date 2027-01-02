@@ -94,7 +94,7 @@ UNIT_SUITES_BDB=(
   walletdb_tests
 )
 
-# 37 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
+# 40 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
 FUNCTIONAL_TESTS_SQLITE=(
   "feature_block.py"
   "feature_coinstatsindex.py"
@@ -107,6 +107,8 @@ FUNCTIONAL_TESTS_SQLITE=(
   "mining_basic.py"
   "p2p_addr_relay.py"
   "p2p_feefilter.py"
+  "p2p_ibd_txrelay.py"
+  "p2p_orphan_parent_confirmed.py"
   "p2p_package_reconsiderable.py"
   "p2p_invalid_block.py --v1transport"
   "p2p_invalid_block.py --v2transport"
@@ -120,6 +122,7 @@ FUNCTIONAL_TESTS_SQLITE=(
   "wallet_backup.py --descriptors"
   "wallet_notify_escape.py"
   "wallet_restore_cleanup.py"
+  "wallet_migrate_bdb_ro.py"
   "wallet_create_tx.py --descriptors"
   "wallet_descriptor.py --descriptors"
   "wallet_listreceivedby.py --descriptors"
@@ -135,7 +138,7 @@ FUNCTIONAL_TESTS_SQLITE=(
   "p2p_seednode.py"
 )
 
-# 11 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (47 total with WITH_BDB=ON).
+# 12 additional legacy-wallet / BDB 6.2 -> SQLite migration functional tests (52 total with WITH_BDB=ON).
 FUNCTIONAL_TESTS_BDB=(
   "feature_segwit.py --legacy-wallet"
   "rpc_psbt.py --legacy-wallet"
@@ -143,6 +146,7 @@ FUNCTIONAL_TESTS_BDB=(
   "wallet_avoidreuse.py --legacy-wallet"
   "wallet_backup.py --legacy-wallet"
   "wallet_create_tx.py --legacy-wallet"
+  "wallet_legacy_v26_fixture.py"
   "wallet_migration.py"
   "wallet_sendall.py --legacy-wallet"
   "wallet_sendmany.py --legacy-wallet"

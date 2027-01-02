@@ -45,7 +45,7 @@ This release represents a major architectural upgrade from v262, building on Bit
 #### Transaction Version Handling
 
 - **V2 transaction support:** Proper handling of `tx.version >= 2` (was `tx.nVersion`)
-- **Time serialization:** v2+ transactions **omit** `nTime` on the wire and deserialize to `nTime == 0` (`src/primitives/transaction.h:233-238,278-281`); `GetAdjustedTimeSeconds()` is used only as a fallback `nTimeTx` in mempool/pre-V3.2 evaluation (`src/validation.cpp:802-805`, `src/consensus/tx_verify.cpp:178-180`). The earlier claim was incorrect.
+- **Time serialization:** v2+ transactions **omit** `nTime` on the wire and deserialize to `nTime == 0` (`src/primitives/transaction.h:233-238,278-281`); `GetAdjustedTimeSeconds()` is used only as a fallback `nTimeTx` in mempool/pre-V3.2 evaluation (`src/validation.cpp:851-854`, `src/consensus/tx_verify.cpp:178-180`). The earlier claim was incorrect.
 - **COutPoint modernization:** `COutPoint::hash` now typed as `Txid` (was `uint256`)
 - **Script validation:** Enhanced P2SH and witness script handling
 
@@ -82,9 +82,9 @@ This release represents a major architectural upgrade from v262, building on Bit
 
 #### Transaction Sending
 
-- **Burn RPC modernization:** `burnwallet()` still calls `CreateTransaction` directly (`src/wallet/rpc/spend.cpp:237-317`; send call at `:311`); it was **not** migrated to `SendMoney` (used by other RPCs at `:138`).
+- **Burn RPC modernization:** `burnwallet()` still calls `CreateTransaction` directly (`src/wallet/rpc/spend.cpp:243-323`; send call at `:323`, now checking `CommitTransaction()` return value and throwing `RPC_WALLET_ERROR` on broadcast failure after M-07); it was **not** migrated to `SendMoney` (used by other RPCs at `:141`).
 - **Fee handling:** Enhanced fee estimation and relay fee logic
-- **OptimizeUTXO:** Historical v28.4.0 did **not** contain the max-vsize guard (the fix landed in `f6327747d3`, 2026-12-15, after v28.4.0); current `optimizeutxoset` rejects oversized/fee-impossible plans (`src/wallet/rpc/spend.cpp:458-466`).
+- **OptimizeUTXO:** Historical v28.4.0 did **not** contain the max-vsize guard (the fix landed in `f6327747d3`, 2026-12-15, after v28.4.0); current `optimizeutxoset` rejects oversized/fee-impossible plans (`src/wallet/rpc/spend.cpp:467-475`).
 - **SendMoneyToScript:** Replaced with modern Bitcoin Core transaction building
 
 #### Blockchain RPCs
@@ -237,7 +237,7 @@ This release represents a major architectural upgrade from v262, building on Bit
 
 ### Known Issues
 
-1. **OptimizeUTXO weight check:** Historical issue; current `optimizeutxoset` rejects oversized/fee-impossible plans (`src/wallet/rpc/spend.cpp:458-466`) with an error rather than constructing an oversized transaction — very large amounts must be batched manually.
+1. **OptimizeUTXO weight check:** Historical issue; current `optimizeutxoset` rejects oversized/fee-impossible plans (`src/wallet/rpc/spend.cpp:467-475`) with an error rather than constructing an oversized transaction — very large amounts must be batched manually.
 2. **Duplicate staking:** Same wallet on multiple nodes produces different coinstakes (user education needed)
 3. **nSearchInterval edge case:** Low-difficulty PoS may have rejected blocks (all versions affected)
 

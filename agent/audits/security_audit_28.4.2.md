@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-30 (refreshed 2026-12-15)
 **Original Baseline:** `blackcoin-more-284` (`v28.x-dev` @ `cd19685662`, v28.4.1 — pre-fix line numbers in historical root-cause blocks below refer to this baseline unless marked current)
-**Last Verified Against:** historical `v28.x-dev` (`28.4.2`) and `26.x_bdev` (`26.2.2`) as of 2026-12-15; **v29.5.0 audit note (2027-01-02):** re-verified against current `v29.x-dev` `741fda8c95` (`29.5.0`) with key current line anchors/status changes below. Unannotated line references in historical blocks refer to the original 28.4.2/28.4.1 baseline.
+**Last Verified Against:** historical `v28.x-dev` (`28.4.2`) and `26.x_bdev` (`26.2.2`) as of 2026-12-15; **v29.5.0 audit note (2027-01-02):** re-verified against current `v29.x-dev` `ddace50e82` (`29.5.0`; unprefixed `current` line anchors refer to `v29.x-dev`, not `v28.x-dev`) with key current line anchors/status changes below. Unannotated line references in historical blocks refer to the original 28.4.2/28.4.1 baseline.
 **Reference Baselines:**
 
 - `blackcoin-more` (`master` @ `v26.2.1-11-g9d3d65770f`, v26.2.1)
@@ -322,13 +322,13 @@ Dead `PayToAnchor` / `TxoutType::ANCHOR` scaffolding has been removed on both `v
 - current `src/coins.cpp:122-134` (`AddCoins`, `coin_time` at `:128`)
 - current `src/txmempool.cpp:1046,1062` (`CCoinsViewMemPool`; historical `:1006,1019`)
 - current `src/pos.cpp:190,221,266` (`CheckProofOfStake`, `CheckKernel`, `CacheKernel`; historical `:191,229,262`)
-- current `src/validation.cpp:3928-3930` (`CheckBlock` `bad-tx-time` gated by `IsProtocolV3_2`; historical `:4136`)
+- current `src/validation.cpp:3994-3995` (`CheckBlock` `bad-tx-time` gated by `IsProtocolV3_2`; historical `:4136`)
 - `src/node/miner.cpp:202-296` (PoW coinbase creation + `UpdateTime`)
 - `src/wallet/staking.cpp:481-508` (`CreateCoinStake` preserves `txNew.nTime` for legacy wallets and explicitly restores `txNew.nTime = nTime` after `SignTransaction()` for descriptor wallets)
 - `src/index/coinstatsindex.cpp:164, 490` (passes raw `tx->nTime` into `Coin`; currently harmless because `TxOutSer` in `src/kernel/coinstats.cpp:51-60` omits `coin.nTime`, but worth normalizing for consistency)
 
 **Root Cause (historical pre-fix; root fix landed in `a78abf542a`):**
-Historically `CMutableTransaction()` defaulted to `version = 2` and `nTime = GetAdjustedTimeSeconds()`. On the wire and on disk, v2+ transactions (`static_cast<int32_t>(tx.version) >= 2`) do **not** serialize `nTime`, so every peer deserialized them with `tx.nTime == 0`. `AddCoins()` wrote `tx.nTime` verbatim into `Coin.nTime`, and historical `CheckBlock()` checked `tx->nTime` without a `version < 2` guard. **Current fix:** `CMutableTransaction()` defaults `nTime(0)` (`src/primitives/transaction.cpp:67`), `AddCoins()` normalizes v2+ coins to 0 (`src/coins.cpp:128`), `CCoinsViewMemPool` does the same (`src/txmempool.cpp:1046,1062`), and `CheckBlock()` gates `bad-tx-time` on v1 + Protocol V3.2 (`src/validation.cpp:3928-3930`).
+Historically `CMutableTransaction()` defaulted to `version = 2` and `nTime = GetAdjustedTimeSeconds()`. On the wire and on disk, v2+ transactions (`static_cast<int32_t>(tx.version) >= 2`) do **not** serialize `nTime`, so every peer deserialized them with `tx.nTime == 0`. `AddCoins()` wrote `tx.nTime` verbatim into `Coin.nTime`, and historical `CheckBlock()` checked `tx->nTime` without a `version < 2` guard. **Current fix:** `CMutableTransaction()` defaults `nTime(0)` (`src/primitives/transaction.cpp:67`), `AddCoins()` normalizes v2+ coins to 0 (`src/coins.cpp:128`), `CCoinsViewMemPool` does the same (`src/txmempool.cpp:1046,1062`), and `CheckBlock()` gates `bad-tx-time` on v1 + Protocol V3.2 (`src/validation.cpp:3994-3995`).
 
 This affects **both** locally mined PoW coinbases (`miner.cpp:202` + `UpdateTime()`) and **every locally staked PoS block's coinstake (`vtx[1]`) and coinbase (`vtx[0]`)** (because `CreateCoinStake()` at `src/wallet/staking.cpp:500,507` explicitly saves and restores `txNew.nTime = nTime` _after_ `wallet.SignTransaction()`, and legacy `SignSignature()` never clears it), as well as any locally built unsigned/raw v2 transaction. Every such UTXO enters the local node's UTXO set with `coin.nTime != 0`, while every peer on the network deserializes the v2 transaction with `tx.nTime == 0` and stores `coin.nTime == 0`.
 
@@ -372,11 +372,11 @@ This affects **both** locally mined PoW coinbases (`miner.cpp:202` + `UpdateTime
 
 ### F-05 [RESOLVED — Mainnet Taproot Active at `6,165,000`]: Pre-Activation Mainnet Taproot (`blk1p...`) Anyone-Can-Spend Window
 
-**Status:** **Resolved/Closed.** At the historical audit date mainnet was `locked_in` and activated at height **`6,165,000`**; current mainnet has activation checkpoint `{6165000, a1964059...}` (`src/kernel/chainparams.cpp:197`) and `defaultAssumeValid` at `:133`. Current interpreter Taproot gate is `src/script/interpreter.cpp:1959-1961`, `IsStandard` witness handling `src/policy/policy.cpp:99-103`, `GetBlockScriptFlags` `src/validation.cpp:2144-2203`. (`chainparams.cpp:128-130` sets `nStartTime = 1783832400`, `NO_TIMEOUT`, `min_activation_height = 0`.) No change to `interpreter.cpp` is warranted for the remaining pre-activation window. _(Policy note: `26.2.2` intentionally keeps `bech32m` blocked in both `getnewaddress` and `getrawchangeaddress` at `src/wallet/rpc/addresses.cpp:58, 107` — users wanting Taproot should upgrade to `v28.4.x`.)_
+**Status:** **Resolved/Closed.** At the historical audit date mainnet was `locked_in` and activated at height **`6,165,000`**; current mainnet has activation checkpoint `{6165000, a1964059...}` (`src/kernel/chainparams.cpp:197`) and `defaultAssumeValid` at `:133`. Current interpreter Taproot gate is `src/script/interpreter.cpp:1959-1961`, `IsStandard` witness handling `src/policy/policy.cpp:99-103`, `GetBlockScriptFlags` `src/validation.cpp:2194-2253`. (`chainparams.cpp:128-130` sets `nStartTime = 1783832400`, `NO_TIMEOUT`, `min_activation_height = 0`.) No change to `interpreter.cpp` is warranted for the remaining pre-activation window. _(Policy note: `26.2.2` intentionally keeps `bech32m` blocked in both `getnewaddress` and `getrawchangeaddress` at `src/wallet/rpc/addresses.cpp:58, 107` — users wanting Taproot should upgrade to `v28.4.x`.)_
 
 **Locations:**
 
-- historical `src/script/interpreter.cpp:1920-1922` (`VerifyWitnessProgram`; current `:1959-1961`, Taproot active branch), historical `src/validation.cpp:2133-2193` (current `GetBlockScriptFlags` `:2144-2203`), historical `src/policy/policy.cpp:90` (current `IsStandard` `:99-103`)
+- historical `src/script/interpreter.cpp:1920-1922` (`VerifyWitnessProgram`; current `:1959-1961`, Taproot active branch), historical `src/validation.cpp:2133-2193` (current `GetBlockScriptFlags` `:2194-2253`), historical `src/policy/policy.cpp:90` (current `IsStandard` `:99-103`)
 - `src/wallet/rpc/addresses.cpp:55-62, 105-108` (`getnewaddress` / `getrawchangeaddress`)
 
 **Root Cause:**
@@ -425,7 +425,7 @@ Meanwhile, `IsStandard()` (`src/policy/policy.cpp:90`) allows `TxoutType::WITNES
 - `src/node/miner.cpp:143-154` (`resetBlock`), `src/node/miner.cpp:186-278` (`BlockAssembler::CreateNewBlock`), `src/node/miner.cpp:327-354` (`TestPackage`, `TestPackageTransactions`)
 - current weight defaults: `src/policy/policy.h:23-30` (`DEFAULT_BLOCK_MAX_WEIGHT{MAX_BLOCK_WEIGHT}`, `DEFAULT_BLOCK_RESERVED_WEIGHT{8000}`, `MINIMUM_BLOCK_RESERVED_WEIGHT{2000}`); `src/node/types.h:41,46` (`block_reserved_weight`, `coinbase_output_max_additional_sigops`); historical `coinbase_max_additional_weight = 4000` was removed
 - current `src/node/miner.cpp:158-159` starts `nBlockWeight = block_reserved_weight`, `:197-204` adds `+12000` for PoS coinstake (~20,000 WU total reserved headroom; `ClampOptions` `:123-131`)
-- current `src/validation.cpp:3928-3930` (`CheckBlock` V3.2 `bad-tx-time` check; historical `:4136`)
+- current `src/validation.cpp:3994-3995` (`CheckBlock` V3.2 `bad-tx-time` check; historical `:4136`)
 
 **Root Cause:**
 
@@ -595,14 +595,14 @@ Cross-checking findings against each other reveals several compounding exploit p
 
 The following attack vectors were specifically audited and confirmed properly mitigated in `28.4.2`:
 
-- **Fee double-counting & block-level inflation invariant:** Fixed under Protocol V3.2 (current `src/validation.cpp:2427-2435, 2449-2507`; historical `:2456,2469-2489`), with overflow-safe `CAmount` arithmetic (`MAX_MONEY == INT64_MAX`) across `tx_check.cpp`, `tx_verify.cpp`, `transaction.cpp`, and `validation.cpp` (with **F-01** fixed so PoW subsidy cannot be claimed past `nLastPOWBlock`).
+- **Fee double-counting & block-level inflation invariant:** Fixed under Protocol V3.2 (current `src/validation.cpp:2477-2485, 2499-2557`; historical `:2456,2469-2489`), with overflow-safe `CAmount` arithmetic (`MAX_MONEY == INT64_MAX`) across `tx_check.cpp`, `tx_verify.cpp`, `transaction.cpp`, and `validation.cpp` (with **F-01** fixed so PoW subsidy cannot be claimed past `nLastPOWBlock`).
 - **Duplicate inputs (CVE-2018-17144):** Checked in `CheckTransaction()` prior to `ConnectBlock()`.
-- **PoS coinbase output emptiness:** `CheckBlock()` (`src/validation.cpp:3849-3858`) enforces `vout[0].IsEmpty()` and either 1 output (no witness commitment) or 2 outputs with `vout[1].nValue == 0` (witness commitment `OP_RETURN`).
-- **Multiple coinbases / coinstakes:** `CheckBlock()` rejects coinbase at index `>= 1` and coinstake at index `>= 2` in both PoS and PoW blocks; `PreChecks()` (`src/validation.cpp:815-817` current) rejects loose coinbases and coinstakes from mempool.
-- **`block.fChecked` caching:** Requires `fCheckPOW && fCheckMerkleRoot && fCheckSig` (`src/validation.cpp:3899`).
+- **PoS coinbase output emptiness:** `CheckBlock()` (`src/validation.cpp:3914-3923`) enforces `vout[0].IsEmpty()` and either 1 output (no witness commitment) or 2 outputs with `vout[1].nValue == 0` (witness commitment `OP_RETURN`).
+- **Multiple coinbases / coinstakes:** `CheckBlock()` rejects coinbase at index `>= 1` and coinstake at index `>= 2` in both PoS and PoW blocks; `PreChecks()` (`src/validation.cpp:864-866` current) rejects loose coinbases and coinstakes from mempool.
+- **`block.fChecked` caching:** Requires `fCheckPOW && fCheckMerkleRoot && fCheckSig` (`src/validation.cpp:4006-4007`).
 - **Undo/reorg coinbase & coinstake handling:** `undo.h` serializes both `fCoinBase` and `fCoinStake`; `DisconnectBlock()` verifies both flags; `UpdateForReorg()` skips re-adding coinbase/coinstake to mempool and evicts immature coinbase/coinstake spends on reorg.
-- **Staking-only wallet unlock (`m_wallet_unlock_staking_only`):** **Correction (v29.5.0 audit):** `EnsureWalletIsUnlocked()` (`src/wallet/rpc/util.cpp:81-90`) is not the central guard and has no `cs_wallet` lock; `send`/`sendall` are protected through `FinishTransaction()` → `CWallet::FillPSBT()` (`src/wallet/rpc/spend.cpp:84-85`, `src/wallet/wallet.cpp:2318-2319`) plus RPC-level guards. Cross-reference `agent/audits/DeepInvestigator.md` H1.
-- **Wallet `burn` / `burnwallet` `OP_RETURN` preservation:** `ExtractDestination()` stores `CNoDestination(scriptPubKey)` which preserves the `OP_RETURN` script via `CScriptVisitor::operator()(const CNoDestination&)` (`src/addresstype.cpp:113, 130-133`).
+- **Staking-only wallet unlock (`m_wallet_unlock_staking_only`):** **Correction (v29.5.0 audit):** `EnsureWalletIsUnlocked()` (`src/wallet/rpc/util.cpp:81-90`) is not the central guard and has no `cs_wallet` lock; `send`/`sendall` are protected through `FinishTransaction()` → `CWallet::FillPSBT()` (`src/wallet/rpc/spend.cpp:84-85`, `src/wallet/wallet.cpp:2348-2349`) plus RPC-level guards. Cross-reference `agent/audits/DeepInvestigator.md` H1.
+- **Wallet `burn` / `burnwallet` `OP_RETURN` preservation:** `ExtractDestination()` stores `CNoDestination(scriptPubKey)` which preserves the `OP_RETURN` script via `CScriptVisitor::operator()(const CNoDestination&)` (`src/addresstype.cpp:109, 126-129`).
 - **`GetBalance` immature coinbase vs. stake credit:** Mutually exclusive (`IsTxImmatureCoinBase` vs. `IsTxImmatureCoinStake`); no double-counting.
 
 ---

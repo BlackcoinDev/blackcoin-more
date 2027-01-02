@@ -1,6 +1,6 @@
 # Transaction Testing: Multisig, CLTV, CSV on Blackcoin More v28.4.2 (Historical Test Log)
 
-> **v29.5.0 audit note (2027-01-02):** This is a **historical live-test log on `v28.4.2`**. Current code is `v29.5.0` (`v29.x-dev` `741fda8c95`); script policy/consensus rules described below still match, but the current mempool script-failure reason prefix is `mempool-script-verify-flag-failed (%s)` (`src/validation.cpp:1996-1999`) rather than `non-mandatory-script-verify-flag (...)`. For the non-minimal `0100` CSV script, `CScriptNum` throws and `EvalScript` catches it as `SCRIPT_ERR_UNKNOWN_ERROR` (`src/script/interpreter.cpp:1232-1234`; `script_error.cpp:118-122`), so current expected reason is `mempool-script-verify-flag-failed (unknown error)`. Mainnet RPC port is **15715** (`src/chainparamsbase.cpp:44-46`; testnet 25715); the earlier 25715 mainnet URLs were wrong and are corrected below.
+> **v29.5.0 audit note (2027-01-02):** This is a **historical live-test log on `v28.4.2`**. Current code is `v29.5.0` (`v29.x-dev` `ddace50e82`; unprefixed line anchors below refer to `v29.x-dev`, not `v28.x-dev`). Script policy/consensus rules described below still match, but the current mempool script-failure reason prefix is `mempool-script-verify-flag-failed (%s)` (`src/validation.cpp:2047`) rather than `non-mandatory-script-verify-flag (...)`. For the non-minimal `0100` CSV script, `CScriptNum` throws and `EvalScript` catches it as `SCRIPT_ERR_UNKNOWN_ERROR` (`src/script/interpreter.cpp:1232-1234`; `script_error.cpp:118-122`), so current expected reason is `mempool-script-verify-flag-failed (unknown error)`. Mainnet RPC port is **15715** (`src/chainparamsbase.cpp:44-46`; testnet 25715); the earlier 25715 mainnet URLs were wrong and are corrected below.
 
 This document records a live mainnet test of advanced script types on Blackcoin More v28.4.2.
 
@@ -111,7 +111,7 @@ Result of the corrected CSV spend:
 - `spending_hex`: full signed transaction hex (redacted placeholder).
 - `redeem_script`: the CSV redeem script used (redacted placeholder).
 - `nSequence`: the input sequence value (`1`).
-- `fee` / `return_address`: fee paid and destination (redacted placeholder).
+- `fee` / `return_address`: fee paid (`0.001` BLK) and destination (redacted placeholder).
 
 ### `csv_funding_utxo.json`
 
@@ -125,7 +125,7 @@ The wallet's view of the corrected CSV funding UTXO, as returned by `listunspent
 
 ### Required version
 
-All scripts were written and tested with **Python 3.x** (specifically Python 3.14 in this environment). They require **Python 3.10 or newer** because `blackmore_p2sh.py` uses PEP 604 union annotations such as `str | None`.
+All scripts were written and tested with **Python 3.x** (current environment: Python 3.15.3). They require **Python 3.10 or newer** because `blackmore_p2sh.py` uses PEP 604 union annotations such as `str | None`.
 
 ### Required libraries
 
@@ -430,7 +430,7 @@ For values `1`–`16`, use opcodes `OP_1`–`OP_16` (`51`–`60`). For value `0`
    python3 -m venv /tmp/venv_btc
    /tmp/venv_btc/bin/pip install ecdsa requests
    ```
-2. Ensure a legacy wallet exists on the v28.4.2 node (historical note: creating a legacy BDB wallet in v28.4.2 requires `-deprecatedrpc=create_bdb` on `blackmored`):
+2. Ensure a legacy wallet exists on the node (creating a legacy BDB wallet requires `-deprecatedrpc=create_bdb` on `blackmored` in **both** `v28.4.2` and current `v29.5.0`):
    ```bash
    curl -u <rpcuser>:<rpcpassword> --data-binary '{"jsonrpc":"1.0","method":"createwallet","params":["<wallet_name>",false,false,"",false,false]}' -H 'content-type: text/plain;' http://<node>:<port>/
    ```

@@ -1,6 +1,6 @@
 # P2P Service-Bit Filtering (`-blockunknownservices`)
 
-> **v29.5.0 audit (2027-01-02):** Verified against `v29.x-dev` `741fda8c95`. v2 is present in current `29.5.0` source (`src/protocol.h:373-385`, `src/init.cpp:555-560,1923`, `src/net_processing.cpp:3749-3763,4179-4228,5022-5034`, `src/net.cpp:3511-3538,3540-3567`, `src/addrman.cpp:812-852`); `denialofservice_tests` still has 6 cases at `src/test/denialofservice_tests.cpp:437` (stale-tip test at `:144`). The v1/v2 backport plan below is historical (`28.4.2`/`26.2.2`); current line references for `29.5.0` are in the mapping below.
+> **v29.5.0 audit (2027-01-02):** Verified against `v29.x-dev` `ddace50e82` (unprefixed anchors refer to `v29.x-dev`, not `v28.x-dev`). v2 is present in current `29.5.0` source (`src/protocol.h:373-385`, `src/init.cpp:555-560,1923`, `src/net_processing.cpp:3757-3771,4187-4236,5030-5042`, `src/net.cpp:3511-3538,3540-3567`, `src/addrman.cpp:812-852`); `denialofservice_tests` still has 6 cases at `src/test/denialofservice_tests.cpp:437` (stale-tip test at `:144`). The v1/v2 backport plan below is historical (`28.4.2`/`26.2.2`); current line references for `29.5.0` are in the mapping below.
 > **Status:** **IMPLEMENTED & VERIFIED (v2)** on both Blackcoin More `28.4.2` (commit `652198e65a` + cleanup `27a6d189f3`; `denialofservice_tests` `6/6`, `addrman_tests` `23/23`, `p2p_addr_relay.py`, and `rpc_net.py` v1+v2 all passed) and `26.2.2` (backport commit `3ee19313f6` + harness fix `0f40f781fa`; unit tests passed, `p2p_addr_relay.py` and `rpc_net.py` passed, Test Framework Modules `17/17` passed).
 > **DNS seeds:** Already handled — `blackcoin-seeder` verifies peers via Protocol V3.2 `getheaders` checkpoints and marks incompatible fork nodes `good=0`.
 > **Test coverage:** Full unit test coverage in `src/test/denialofservice_tests.cpp` (`block_unknown_services` at `:437`, `stale_tip_peer_management` at `:144`) and `addrman_tests` + functional harness fixes on both `28.4.2` and `26.2.2` (verified on both).
@@ -61,7 +61,7 @@ static bool HasForbiddenServiceBits(ServiceFlags services)
 
 ## Historical v1 Implementation (commit `1ab5f9bf4a`)
 
-> The following describes the original v1 behavior only. Current v2 behavior supersedes it: the `VERSION` check runs **after** `SetServices()` and calls `Discourage()` plus disconnect (`src/net_processing.cpp:3754-3762`), `GETADDR` filters forbidden entries (`:5022-5034`), and feeler/outbound selection filters them in `src/net.cpp:3511-3538`. Current `29.5.0` line mappings: `src/protocol.h:373-385`, `src/init.cpp:555-560,1923`, `src/net.h:1083,1121,1534`, `src/net_processing.h:97`, `src/node/peerman_args.cpp:27-28`, `src/net.cpp:2783,2833,3511-3567`, `src/addrman.cpp:812-852`, `src/net_processing.cpp:3749-3763,4179-4228,5022-5034`.
+> The following describes the original v1 behavior only. Current v2 behavior supersedes it: the `VERSION` check runs **after** `SetServices()` and calls `Discourage()` plus disconnect (`src/net_processing.cpp:3762-3770`), `GETADDR` filters forbidden entries (`:5030-5042`), and feeler/outbound selection filters them in `src/net.cpp:3511-3538`. Current `29.5.0` line mappings: `src/protocol.h:373-385`, `src/init.cpp:555-560,1923`, `src/net.h:1083,1121,1534`, `src/net_processing.h:97`, `src/node/peerman_args.cpp:27-28`, `src/net.cpp:2783,2833,3511-3567`, `src/addrman.cpp:812-852`, `src/net_processing.cpp:3757-3771,4187-4236,5030-5042`.
 
 | File                        | Implementation                                                                                                                                          |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -323,7 +323,7 @@ _(Do **not** modify `HasAllDesirableServiceFlags()` — `ExpectServicesFromConn(
    }
    ```
    _(Runs **after** outbound `m_addrman.SetServices()` so `addrman` records the forbidden bits when the address is already present in `addrman`, and **before** `PushNodeVersion()`, `VERACK`, `GETADDR`, `AddTimeData()`, and `m_addrman.Good()`.)_
-2. **`ADDR` / `ADDRV2` handler (`29.5.0`: `src/net_processing.cpp:4179-4228`; historical `28.4.2`: `:4511-4562`; `26.2.2`: `:4126-4172`):**
+2. **`ADDR` / `ADDRV2` handler (`29.5.0`: `src/net_processing.cpp:4187-4236`; historical `28.4.2`: `:4511-4562`; `26.2.2`: `:4126-4172`):**
    - Declare `uint64_t num_forbidden_services = 0;` next to `num_proc` and `num_rate_limit`.
    - Inside the loop (after rate-limiting, before `MayHaveUsefulAddressDB`):
      ```cpp
@@ -337,7 +337,7 @@ _(Do **not** modify `HasAllDesirableServiceFlags()` — `ExpectServicesFromConn(
      LogPrint(BCLog::NET, "Received addr: %u addresses (%u processed, %u rate-limited, %u forbidden-services) from peer=%d\n",
               vAddr.size(), num_proc, num_rate_limit, num_forbidden_services, pfrom.GetId());
      ```
-3. **`GETADDR` handler (`29.5.0`: `src/net_processing.cpp:5022-5034`; historical `28.4.2`: `:5458-5470`; `26.2.2`: `:5071-5077`):**
+3. **`GETADDR` handler (`29.5.0`: `src/net_processing.cpp:5030-5042`; historical `28.4.2`: `:5458-5470`; `26.2.2`: `:5071-5077`):**
    ```cpp
    // blackcoin: pass block_unknown_services into GetAddresses() to filter before 23% quota
    if (pfrom.HasPermission(NetPermissionFlags::Addr)) {

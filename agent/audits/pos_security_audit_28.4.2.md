@@ -1,6 +1,6 @@
 # Blackcoin More Proof-of-Stake (PoS v3 / V3.2) Protocol Security Audit
 
-**Date:** 2026-12-15 (refreshed from 2026-12-10 / 2026-12-05 / 2026-12-01 baseline; **v29.5.0 audit note 2027-01-02:** re-verified against `v29.x-dev` `741fda8c95`, current line anchors updated below)
+**Date:** 2026-12-15 (refreshed from 2026-12-10 / 2026-12-05 / 2026-12-01 baseline; **v29.5.0 audit note 2027-01-02:** re-verified against `v29.x-dev` `ddace50e82`; unprefixed `current` line anchors refer to `v29.x-dev`, not `v28.x-dev`)
 **Target Repository:** `blackcoin-more` (`v29.x-dev`, `29.5.0`; originally `v28.x-dev`, `28.4.2`)
 **Cross-Checked Against:** `blackcoin-more` (`26.x`, `26.2.2`; historical)
 
@@ -51,7 +51,7 @@
 
 **Locations (Verified in Current Source):**
 
-* current `src/validation.cpp:3986-4003` (historical v28.4.2 `:3944-3961`; `26.2`: `:3874-3891`) — `HasValidProofOfWork()`
+* current `src/validation.cpp:4051-4068` (historical v28.4.2 `:3944-3961`; `26.2`: `:3874-3891`) — `HasValidProofOfWork()`
 * current `src/pow.cpp:91-125` (historical `:90-120`; `26.2`: `:89-119`) — `PermittedDifficultyTransition()`
 * `src/headerssync.cpp:190, 238` — `HeadersSyncState` `PRESYNC` / `REDOWNLOAD` callers
 * `src/test/headers_sync_chainwork_tests.cpp:29-34` — updated `FindProofOfWork` to mine against `GetPoWHash()`
@@ -128,7 +128,7 @@ if (bnTarget > max_target / bnWeight) {
 **Locations:**
 
 * `src/node/blockstorage.cpp:455-463` (`AutoSelectSyncCheckpoint`; `26.2.2` at `src/node/blockstorage.cpp:439-447`)
-* current `src/validation.cpp:4098` (historical v28.4.2 `:4056`) (`ContextualCheckBlockHeader`: `CheckSyncCheckpoint`)
+* current `src/validation.cpp:4163` (historical v28.4.2 `:4056`) (`ContextualCheckBlockHeader`: `CheckSyncCheckpoint`)
 
 **Root Cause:**
 
@@ -158,7 +158,7 @@ Use `Params().GetConsensus().nMaxReorganizationDepth` (not `nCoinbaseMaturity`) 
 
 * `src/pos.cpp:33-41` (`ComputeStakeModifier`)
 * current `src/validation.cpp:156-163` (public overload `:165-168`) (`FutureDrift` = `+15s` post-V2 on mainnet/testnet/signet; `+24h` on regtest since `nLastPOWBlock = 0x7fffffff`; historical `:144-151`)
-* current `src/validation.cpp:2529-2534` (historical `:2508-2512`) (`pindex->nStakeModifier = ComputeStakeModifier(pindex->pprev, block.IsProofOfStake() ? block.vtx[1]->vin[0].prevout.hash.ToUint256() : block.GetHash())`)
+* current `src/validation.cpp:2579-2584` (historical `:2508-2512`) (`pindex->nStakeModifier = ComputeStakeModifier(pindex->pprev, block.IsProofOfStake() ? block.vtx[1]->vin[0].prevout.hash.ToUint256() : block.GetHash())`)
 
 **Analysis:**
 
@@ -195,7 +195,7 @@ Use `Params().GetConsensus().nMaxReorganizationDepth` (not `nCoinbaseMaturity`) 
 
 **Locations (Verified in Current Source):**
 
-* current `src/validation.cpp:2525-2534` (historical v28.4.2 `:2504-2512`) (`ConnectBlock`: `pindex->nStakeModifier` now computed after `if (fJustCheck) return true;` with `m_dirty_blockindex.insert(pindex)` on change); dead `fInstantBan` variable already removed from `ProcessNewBlockHeaders()` in both `28.4.2` and `26.2.2`.
+* current `src/validation.cpp:2575-2584` (historical v28.4.2 `:2504-2512`) (`ConnectBlock`: `pindex->nStakeModifier` now computed after `if (fJustCheck) return true;` with `m_dirty_blockindex.insert(pindex)` on change); dead `fInstantBan` variable already removed from `ProcessNewBlockHeaders()` in both `28.4.2` and `26.2.2`.
 
 **Recommended Fix:**
 

@@ -1,17 +1,17 @@
 # Cross-version review: 26.2.2 / 28.4.3 / 29.5.0
 
-The initial audit was read-only against `v26.2.2`, `v28.4.2`, and `v29.x-dev` (`0f6742ba4c`). Both `v29.x-dev` (`c634761dda`) and `v28.x-dev` (`773f3966c0`) now include all 2027-01-02 fixes, audit Batches 1 & 2, `BaseIndex::Rewind(nullptr)` crash fix, ported `wallet_backup.py`, `wallet_restore_cleanup.py`, and `p2p_package_reconsiderable.py`. **Neither release branch (`origin/29.x` `ab3b6063d0`, `blackcoindev/28.x` `705fd75755`) is synced yet**, and tags `v29.5.0` / `v28.4.3` remain **on hold** pending live testnet/mainnet checks (especially `v28.x-dev`) and final review. **`26.2.3` is deferred** (see §5 EOL triage — no confirmed consensus-split, inflation, or unauthenticated remote-exploit bugs remain in `26.2.2`).
+The initial audit was read-only against `v26.2.2`, `v28.4.2`, and `v29.x-dev` (`0f6742ba4c`). Both `v29.x-dev` (`ddace50e82`) and `v28.x-dev` (`e5cee1da1f`) now include all 2027-01-02 fixes, audit Batches 1 & 2, `BaseIndex::Rewind(nullptr)` crash fix, ported `wallet_backup.py`, `wallet_restore_cleanup.py`, `p2p_package_reconsiderable.py`, and the `30.x` BDB-retention requirement doc updates. **Neither release branch (`origin/29.x` `ab3b6063d0`, `blackcoindev/28.x` `705fd75755`) is synced yet**, and tags `v29.5.0` / `v28.4.3` remain **on hold** pending live testnet/mainnet checks (especially `v28.x-dev`) and final review. **`26.2.3` is deferred** (see §5 EOL triage — no confirmed consensus-split, inflation, or unauthenticated remote-exploit bugs remain in `26.2.2`).
 
 | Version | Ref | Commit |
 |---|---|---|
 | 26.2.2 | tag `v26.2.2` / `origin/26.x` | `6a6ae993ef` (`26.2.3` deferred — see §5 EOL triage) |
 | 28.4.2 (baseline) | tag `v28.4.2` | `307c844edf` (historical baseline) |
 | 28.4.3 pre-release base | `origin/28.x` prior tip | `f7664c98ba` (11 commits ahead of `v28.4.2`) |
-| `v28.x-dev` current HEAD | `blackcoindev/v28.x-dev` | `773f3966c0` (2027-01-02 fixes + Batches 1–2 + `BaseIndex::Rewind(nullptr)` + `wallet_backup.py` / `wallet_restore_cleanup.py`; **not yet synced to `28.x`**) |
+| `v28.x-dev` current HEAD | `blackcoindev/v28.x-dev` | `e5cee1da1f` (code HEAD `773f3966c0` + docs `0bf5ad2920`, `f337c4f23a`, `e5cee1da1f`; **not yet synced to `28.x`**) |
 | 28 release branch | `blackcoindev/28.x` | `705fd75755` (`src/` & `test/` differ from `v28.x-dev` by **69 files, 1724 insertions / 638 deletions**; **unsynced**, tag `v28.4.3` **on hold**) |
 | 29.5.0 candidate (audit baseline) | `v29.x-dev` | `0f6742ba4c` |
-| `v29.x-dev` current HEAD | `origin/v29.x-dev` | `c634761dda` (2027-01-02 fixes + Batches 1–2 + `BaseIndex::Rewind(nullptr)` + `wallet_backup.py` / `wallet_restore_cleanup.py` + CI **41/43** unit, **36/11/47** functional; **not yet synced to `29.x`**) |
-| `v29.x-dev-latest` tag | tag `v29.x-dev-latest` | `db915c446a` (not the current HEAD; predates `eec114d2f1..c634761dda`) |
+| `v29.x-dev` current HEAD | `origin/v29.x-dev` | `ddace50e82` (**39 commits ahead of `origin/29.x`**; code HEAD `c634761dda` + docs `9caf5057f1`, `ddace50e82`; CI **41/43** unit, **36/11/47** functional, **19** fuzz targets; **not yet synced to `29.x`**) |
+| `v29.x-dev-latest` tag | tag `v29.x-dev-latest` | `db915c446a` (not the current HEAD; predates `eec114d2f1..ddace50e82`) |
 | 29 release branch | `origin/29.x` | `ab3b6063d0` (`src/` & `test/` differ from `v29.x-dev` by **88 files, 1799 insertions / 596 deletions**; **unsynced**, tag `v29.5.0` **on hold**) |
 
 Important ref facts verified:
@@ -19,7 +19,7 @@ Important ref facts verified:
 - `git merge-base 6a6ae993ef 307c844edf` = `de3e0738` (26 and 28 diverged long ago).
 - `git merge-base 307c844edf 0f6742ba4c` = `4ce31e3b`; `v28.4.2` is **not** an ancestor of `v29.x-dev`.
 - `v28.x-dev` (`eb198769ad`) **is** an ancestor of `v29.x-dev`, so most 28.x-dev fixes are already in 29.
-- The Bitcoin Core tag `v29.5` (`16ca532c82`) is **not** the Blackcoin release; the Blackcoin 29.5.0 pre-release is `v29.x-dev` (`44469a7c74`; audit baseline `741fda8c95`) / `29.x` (`ab3b6063d0`; release-branch sync pending).
+- The Bitcoin Core tag `v29.5` (`16ca532c82`) is **not** the Blackcoin release; the Blackcoin 29.5.0 pre-release is `v29.x-dev` (`ddace50e82`; earlier audit baseline `741fda8c95`) / `29.x` (`ab3b6063d0`; release-branch sync pending).
 - `f7664c98ba` (prior `28.x` tip) is 11 commits ahead of tag `v28.4.2`:
   `c39a355ae6`, `e8669e36ac`, `8a70d32316`, `d91f3c5e58`, `80a538e3bf`, `bc19d92f40`, `23db438459`, `322917a358`, `25bfbd9abb`, `20c7062d6e`, `f7664c98ba`.
   All 11 are present in `v28.x-dev` (`12255030f7`) and `28.x` (`16e2d76836`).
@@ -42,7 +42,7 @@ The audit baseline was `0f6742ba4c`. The earlier 8-commit sequence (`471dc08410`
 
 ### Post-audit updates on `v29.x-dev` (2027-01-02; pending `29.x` sync and tag)
 
-After the `0d622dce32` review commit above, `v29.x-dev` advanced to `44469a7c74` with the kernel-link/BDB/CI fixes, benchmark fixture refresh, and scrypt `be32` helper rename for FreeBSD. These commits are **not yet on `origin/29.x`** (`ab3b6063d0`), so the release branch currently has a 46-file `src/`+`test/` diff against `v29.x-dev`:
+After the `0d622dce32` review commit above, `v29.x-dev` initially advanced to `44469a7c74` (table below) and then through `ddace50e82` (listed in §5). Currently `v29.x-dev` is **39 commits ahead of `origin/29.x`** (`ab3b6063d0`), with an **88-file `src/`+`test/` diff** (`+1799/-596`):
 
 | `v29.x-dev` | Change | Verification |
 |---|---|---|
@@ -55,8 +55,8 @@ After the `0d622dce32` review commit above, `v29.x-dev` advanced to `44469a7c74`
 | `741fda8c95` | `doc: add Blackcoin benchmark enhancements plan` | doc |
 | `44469a7c74` | `crypto: rename scrypt be32 helpers to fix FreeBSD build` (`scrypt_be32dec`/`scrypt_be32enc`) | src; backported to `v28.x-dev` (`28e15a8a26`) |
 
-- `v29.x-dev-latest` tag currently points to `db915c446a`, not `44469a7c74`.
-- `v29.5.0` tag is still absent; `origin/29.x` needs **13** post-audit commits synced before release: six non-doc commits (`0fd9947066`, `832d567657`, `e81518f389`, `db915c446a`, `eec114d2f1`, `44469a7c74`) plus seven doc/whitepaper/agent commits (`fbc3876807`, `0f6742ba4c`, `be09ffc30c`, `0d622dce32`, `9cfd48fc5d`, `a8f4204f34`, `741fda8c95`; 5 of the 18 commits in `origin/29.x..v29.x-dev` are already present as cherry-picks).
+- `v29.x-dev-latest` tag currently points to `db915c446a`, not `ddace50e82`.
+- `v29.5.0` tag is still absent; `origin/29.x` is **39 commits behind `v29.x-dev`** (`ab3b6063d0..ddace50e82`; see §5 for the full 2027-01-02 commit list).
 - The 29.5.0 audit conclusions in §1–§4C remain valid; the post-audit commits are non-consensus build/kernel/CI/bench/test changes (the only consensus-adjacent change is passing `consensusParams` explicitly into `FutureDrift()`, which is behavior-preserving).
 
 ## Status update — `28.4.3` (`v28.x-dev` & `28.x`) DONE
@@ -291,14 +291,14 @@ These survived `bb9e727107`/`6a9a5ec6e7` in the audit baseline `0f6742ba4c`:
 - `setWalletUnlockStakingOnly(unlock=true)` on an ineligible wallet sets `m_wallet_unlock_staking_only = false` **and calls `m_wallet->Lock()`** (`src/wallet/interfaces.cpp:542-551` in current HEAD), so it fails closed; it does not leave a spend unlock.
 - `walletpassphrase(..., stakingonly=true)` **does** check `CanWalletStake()` at `src/wallet/rpc/encrypt.cpp:76-80` and throws `RPC_WALLET_ERROR` for ineligible wallets.
 - AssumeUTXO sync diagnostics **are present** in current 29 HEAD (`src/wallet/rpc/backup.cpp:1646`, `src/wallet/rpc/transactions.cpp:930-931`).
-- 29 CI already includes `compress_tests` (`ci/blackcoin/run-tests.sh:82`), `fee_rate`/`integer` (`:180-181`), and `wallet_sendall.py`/`wallet_avoidreuse.py`/`wallet_simulaterawtx.py` in both descriptor and legacy suites (committed in `ace8b03dd0` on `v29.x-dev` and `ab3b6063d0` on `29.x`, **33 SQLite / 43 total with BDB**). The `sendall` test call is not commented in current HEAD.
+- 29 CI includes `compress_tests`, `fee_rate`/`integer`, `txrequest_tests`, `p2p_package_reconsiderable.py`, `wallet_backup.py`, `wallet_restore_cleanup.py`, and `wallet_sendall.py`/`wallet_avoidreuse.py`/`wallet_simulaterawtx.py` in both descriptor and legacy suites (`ci/blackcoin/run-tests.sh`: **41 core / 43 BDB unit suites**, **36 SQLite / 11 BDB / 47 total functional tests**, **19 `FUZZ_TARGETS`**; earlier baseline in `ace8b03dd0` / `ab3b6063d0` was 33 SQLite / 43 total). The `sendall` test call is not commented in current HEAD.
 - The earlier `util_tests/message_sign` and `message_verify` failures were test-vector mismatches (Bitcoin mainnet addresses and Bitcoin `MESSAGE_MAGIC` signatures), not runtime signing/verification bugs; `MESSAGE_MAGIC` is already `"BlackCoin Signed Message:\n"` and `MessageVerify`/`MessageSign` logic is correct. Fixed on `v29.x-dev` (`f817f9df28`), `29.x` (`83bf210edc`), `v28.x-dev` (`00aa50dc1c`), and `28.x` (`502de68aa5`); the same stale vectors still exist on `26.2.2` and need porting for `26.2.3`.
 
 ---
 
 # 5. Recommended release actions
 
-**For 29.5.0 (`v29.x-dev` `c634761dda` / `origin/29.x` `ab3b6063d0`) — dev complete; release-branch sync + tag ON HOLD:**
+**For 29.5.0 (`v29.x-dev` `ddace50e82` / `origin/29.x` `ab3b6063d0`) — dev complete; release-branch sync + tag ON HOLD:**
 1. DONE on both `v29.x-dev` and `29.x` (prior batch): scrypt helper rename (`86625be9aa` / `f3048a4b3f`), `simulaterawtransaction` overflow guard + test (`c5bed1f8fe` / `30acf42547`), §4A aggregate overflow hardening + `SaturatingSub` tests (`d7450566bb` / `790b7a6437`), Blackcoin message-signing and `ParseMoney` test vectors (`f817f9df28` / `83bf210edc`), and prior CI suite update (`ace8b03dd0` / `ab3b6063d0`).
 2. **2027-01-02 commits on `v29.x-dev` (not yet synced to `29.x`):**
    - `0fd9947066` BDB `6.2 > 18.1 > 5.3 > 4.8` CMake fallbacks; `832d567657` kernel-link CI; `e81518f389` / `db915c446a` explicit `Consensus::Params` in `libbitcoinkernel` & `CheckBlock`; `eec114d2f1` Blackcoin bench fixtures + `MockableDatabase::Backup()`; `44469a7c74` FreeBSD `scrypt_be32dec`/`scrypt_be32enc`; `d6f2d5f441` `COPYRIGHT_YEAR "2027"`.
@@ -308,7 +308,7 @@ These survived `bb9e727107`/`6a9a5ec6e7` in the audit baseline `0f6742ba4c`:
    - **API-change note:** `e81518f389` changed kernel/public signatures (`CheckTxInputs`, `GetMinFee`, sequence-lock helpers, `GetMedianTimePast`, `CheckKernel`/`CacheKernel`); `db915c446a` changed `FutureDrift` in `CheckBlock()`.
 3. **Hold sync & tag:** `origin/29.x` (`ab3b6063d0`, 88 `src/`+`test/` files behind) and tag `v29.5.0` remain **on hold** until live testnet/mainnet checks and final review close (`832d567657` touches `.github/workflows/ci-tests.yml`, absent on `origin/29.x`). `v29.x-dev-latest` tag still points to `db915c446a`.
 
-**For 28.4.3 (`blackcoindev/v28.x-dev` `773f3966c0` / `blackcoindev/28.x` `705fd75755`) — dev complete; release-branch sync + tag ON HOLD:**
+**For 28.4.3 (`blackcoindev/v28.x-dev` `e5cee1da1f` / `blackcoindev/28.x` `705fd75755`) — dev complete; release-branch sync + tag ON HOLD:**
 1. Prior 27 commits (`28.4.3` Batches 1–4, test ports, changelog, copyright `2027`) remain synced on `28.x` (`705fd75755`).
 2. **2027-01-02 commits on `v28.x-dev` (not yet synced to `28.x`, 69 `src/`+`test/` files behind):**
    - `9e81de7e3a` `#33105` (M-02); `28e15a8a26` FreeBSD scrypt `be32`; `01006db24a` M-03; `3063b08cb0` dead P2A cleanup; `662ca6410e` M-04/M-05; `a5653ac647` PoS compact-block tests + `GetPoWHash()`; `57ea7276a7` M-07; `e065b5d5e0` M-08; `d0956aa90b` / `4174b11302` / `d642001a7f` unit/Qt/functional/bench ports.

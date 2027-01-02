@@ -1,6 +1,6 @@
 # Blackcoin More 29.5.0 — Complete Mempool Path: Submission → Mempool → Block
 
-> **v29.5.0 audit (2027-01-02):** Re-verified through `v29.x-dev` `c634761dda` (initial audit baseline `741fda8c95`). The v29.5 merge brought in the upstream `TxDownloadManager` P2P download state machine and the changeset-based mempool insertion (`ChangeSet::Apply()` / `addNewTransaction()`), replacing the older `TxRequestTracker`/`addUnchecked()` descriptions. Pre-v29 line references and issue dispositions are retained as historical notes where useful; current line references and statuses are updated throughout this document.
+> **v29.5.0 audit (2027-01-02):** Re-verified through `v29.x-dev` `ddace50e82` (code HEAD `c634761dda`; initial audit baseline `741fda8c95`). Unprefixed source line anchors in this document refer to **`v29.x-dev` (`ddace50e82`)**, not `v28.x-dev` (unless explicitly prefixed `v28.x-dev`). The v29.5 merge brought in the upstream `TxDownloadManager` P2P download state machine and the changeset-based mempool insertion (`ChangeSet::Apply()` / `addNewTransaction()`), replacing the older `TxRequestTracker`/`addUnchecked()` descriptions. Pre-v29 line references and issue dispositions are retained as historical notes where useful; current line references and statuses are updated throughout this document.
 
 ## High-level flow
 
@@ -52,11 +52,11 @@ ConnectBlock() → m_mempool->removeForBlock()
   - Checks unspendable outputs against `maxburnamount` (`src/rpc/mempool.cpp:82-85`).
   - Computes `maxfeerate` as `CFeeRate(maxfeerate).GetFee(vsize)`.
   - Calls `BroadcastTransaction(..., max_raw_tx_fee, relay=true, wait_callback=true)`.
-- **Wallet** — `CWallet::CommitTransaction()` (`src/wallet/wallet.cpp:2457-2496`)
+- **Wallet** — `CWallet::CommitTransaction()` (`src/wallet/wallet.cpp:2487-2533`)
   - Calls `AddToWallet()` **before** trying to enter the mempool.
-  - Calls `SubmitTxMemoryPoolAndRelay()` (`src/wallet/wallet.cpp:2143-2171`; retry path `MaybeResendWalletTxs()` `:2263-2270`).
+  - Calls `SubmitTxMemoryPoolAndRelay()` (`src/wallet/wallet.cpp:2173-2201`; retry path `MaybeResendWalletTxs()` `:2293-2300`).
   - That calls `broadcastTransaction` through the wallet chain interface.
-  - **Important:** if the mempool rejects the tx, `CommitTransaction()` only logs the failure; it does not roll back the wallet tx. This is the stuck-transaction behavior seen when sending to unsupported/unknown-witness destinations before the address-decoding fix.
+  - **Important (M-07 fixed, `ea79c795a0` / `57ea7276a7`):** if the mempool rejects the tx, `CommitTransaction()` still keeps the wallet tx persisted (for retry/abandon) rather than rolling it back, **logs** the failure, populates `*err_out`, and returns `false`. All 4 RPC call sites in `src/wallet/rpc/spend.cpp` (`:110`, `:164`, `:323`, `:491`) throw `RPC_WALLET_ERROR` (`-4`) with the persisted txid and broadcast reason.
 - **`BroadcastTransaction()`** — `src/node/transaction.cpp:34-124`
   1. Checks whether an output already exists in the UTXO set (`ALREADY_IN_UTXO_SET`).
   2. If a tx with the same txid is already in the mempool, does not resubmit it; it may reannounce it.
@@ -68,16 +68,16 @@ ConnectBlock() → m_mempool->removeForBlock()
 
 ### P2P transactions
 
-- **Incoming `TX` message** — `src/net_processing.cpp:4556-4638`
-  - Ignored while in IBD (`4559-4561`).
-  - Decodes with `TX_WITH_WITNESS` (`4565`).
-  - Logs transactions creating outputs with witness version `> 1` (`4578-4590`); this is diagnostic logging, not the rejection point.
-  - Delegates download/orphan/package tracking to `m_txdownloadman.ReceivedTx()` (`txdownloadman_impl.cpp:366-526`; orphan request/insertion logic `:366-521`); if it says not to validate, forcerelay peers may still get a reannouncement.
-  - Calls `m_chainman.ProcessTransaction(ptx)` and dispatches through `ProcessValidTx()` / `ProcessInvalidTx()` / `ProcessPackageResult()` (`net_processing.cpp:3299-3408`).
-  - **Valid:** `ProcessValidTx()` (`3300-3321`) notifies `m_txdownloadman.MempoolAcceptedTx()`, relays, and records replacements as compact extra transactions.
-  - **Missing inputs:** `TxDownloadManagerImpl::MempoolRejectedTx()` (`txdownloadman_impl.cpp:366-521`) handles orphan requests, rejects/limits, and `ForgetTxHash()` for both txid and wtxid (`:337-338,493-506`).
-  - **Invalid:** `ProcessInvalidTx()` (`3299-3327`) / `MempoolRejectedTx()` update reject filters: `TX_CONFLICT` is excluded from reject filters (`:488-492`), `TX_WITNESS_STRIPPED` avoids compact extra txs, and `TX_RECONSIDERABLE` is placed in the reconsiderable filter and triggers `Find1P1CPackage()` (`:307-330,440-480`).
-  - **Fee-reconsiderable failure / package result:** 1p1c packages are evaluated and results processed by `ProcessPackageResult()` (`net_processing.cpp:3348-3416`), including `DIFFERENT_WITNESS` cleanup via `MempoolDifferentWitnessTx()` (`txdownloadman_impl.cpp:345-349`), `TX_RECONSIDERABLE` skipping `ProcessInvalidTx()` (`c008b24d3a`), and `MEMPOOL_ENTRY` cleanup via `MempoolAcceptedTx()` (`5e1c5cfb04`); `Find1P1CPackage()` also skips/erases already-in-mempool orphans by txid (`2c530ec81f`).
+- **Incoming `TX` message** — `src/net_processing.cpp:4564-4646`
+  - Ignored while in IBD (`4567-4569`).
+  - Decodes with `TX_WITH_WITNESS` (`4573`).
+  - Logs transactions creating outputs with witness version `> 1` (`4586-4598`); this is diagnostic logging, not the rejection point.
+  - Delegates download/orphan/package tracking to `m_txdownloadman.ReceivedTx()` (`txdownloadman_impl.cpp:372-535`; orphan request/insertion logic `:372-527`); if it says not to validate, forcerelay peers may still get a reannouncement.
+  - Calls `m_chainman.ProcessTransaction(ptx)` and dispatches through `ProcessValidTx()` / `ProcessInvalidTx()` / `ProcessPackageResult()` (`net_processing.cpp:3299-3416`).
+  - **Valid:** `ProcessValidTx()` (`3326-3345`) notifies `m_txdownloadman.MempoolAcceptedTx()`, relays, and records replacements as compact extra transactions.
+  - **Missing inputs:** `TxDownloadManagerImpl::MempoolRejectedTx()` (`txdownloadman_impl.cpp:372-530`) handles orphan requests, rejects/limits, and `ForgetTxHash()` / `ForgetTxHashOfType(GenTxid::Wtxid(...))` (`:343-344,499,512`).
+  - **Invalid:** `ProcessInvalidTx()` (`3299-3325`) / `MempoolRejectedTx()` update reject filters: `TX_CONFLICT` is excluded from reject filters (`:494-498`), `TX_WITNESS_STRIPPED` avoids compact extra txs, and `TX_RECONSIDERABLE` is placed in the reconsiderable filter and triggers `Find1P1CPackage()` (`:307-336,446-486`).
+  - **Fee-reconsiderable failure / package result:** 1p1c packages are evaluated and results processed by `ProcessPackageResult()` (`net_processing.cpp:3347-3416`), including `DIFFERENT_WITNESS` cleanup via `MempoolDifferentWitnessTx()` (`txdownloadman_impl.cpp:351-355`), `TX_RECONSIDERABLE` skipping `ProcessInvalidTx()` (`c008b24d3a`), and `MEMPOOL_ENTRY` cleanup via `MempoolAcceptedTx()` (`5e1c5cfb04`); `Find1P1CPackage()` also skips/erases already-in-mempool orphans by txid (`2c530ec81f`).
 
 ### Packages
 
@@ -96,7 +96,7 @@ ConnectBlock() → m_mempool->removeForBlock()
 
 ### `ProcessTransaction()`
 
-`src/validation.cpp:4608+`
+`src/validation.cpp:4673+`
 
 ```cpp
 ChainstateManager::ProcessTransaction(tx, test_accept)
@@ -113,7 +113,7 @@ ChainstateManager::ProcessTransaction(tx, test_accept)
 
 ### `AcceptToMemoryPool()`
 
-`src/validation.cpp:1642-1669`
+`src/validation.cpp:1692-1719`
 
 - Builds an `ATMPArgs::SingleAccept(...)` set.
 - Creates `MemPoolAccept(pool, active_chainstate)` and runs `AcceptSingleTransaction()`.
@@ -123,7 +123,7 @@ ChainstateManager::ProcessTransaction(tx, test_accept)
 
 ### `MemPoolAccept::AcceptSingleTransaction()`
 
-`src/validation.cpp:1202-1275`
+`src/validation.cpp:1246-1319`
 
 1. Acquires `m_pool.cs`.
 2. `PreChecks()` — cheap policy/context checks.
@@ -142,7 +142,7 @@ ChainstateManager::ProcessTransaction(tx, test_accept)
 
 ## 3. `PreChecks()` — the main mempool admission filter
 
-`src/validation.cpp:786-1025`
+`src/validation.cpp:835-1074`
 
 This is the heart of admission. Order matters because the code does cheap checks before script execution.
 
@@ -170,7 +170,7 @@ Rejected immediately:
 - **Coinstake** — only valid in a block (`validation.cpp:815-817`). PoS coinstakes never enter mempool.
 - **Witness before SegWit activation** — `no-witness-yet` (`817-821`).
 - **Non-standard** if `require_standard` and `IsStandardTx()` fails (`822-824`).
-  - `IsStandardTx()` (`src/policy/policy.cpp:98-170`) checks:
+  - `IsStandardTx()` (`src/policy/policy.cpp:107-178`) checks:
     - tx version range (`version > TX_MAX_STANDARD_VERSION` / `< 1`);
     - weight limit;
     - scriptSig size and push-only;
@@ -304,7 +304,7 @@ if (consensus.IsProtocolV3_1(nFeeRuleTime) &&
    - `min_relay_feerate.GetFee(package_size)`
    - Failure returns `TX_RECONSIDERABLE`, `"min fee not met"` or `"min relay fee not met"`.
 
-`CheckFeeRate()` is at `validation.cpp:722-736`; fee-rate checks are at `:976-979`.
+`CheckFeeRate()` is at `validation.cpp:771-785`; fee-rate checks are at `:1025-1028`.
 
 ### 3.10 Ancestor/descendant limits
 
@@ -339,7 +339,7 @@ Blackcoin has explicit omissions:
 
 ### 4.1 Policy script checks
 
-`MemPoolAccept::PolicyScriptChecks()` — `validation.cpp:1054-1080`
+`MemPoolAccept::PolicyScriptChecks()` — `validation.cpp:1103-1124`
 
 - Runs `CheckInputScripts()` with `STANDARD_SCRIPT_VERIFY_FLAGS`.
 - `STANDARD_SCRIPT_VERIFY_FLAGS` (`src/policy/policy.h:112-125`) includes:
@@ -347,12 +347,12 @@ Blackcoin has explicit omissions:
   - CLTV, CSV, WITNESS
   - strict encoding, minimal data, cleanstack, minimalif, nullfail
   - **Taproot**, discourage upgradable witness programs, witness pubkey type, const script code, `DISCOURAGE_OP_SUCCESS`, `DISCOURAGE_UPGRADABLE_PUBKEYTYPE`, etc.
-- Special handling on failure: if tx has no witness, it calls `SpendsNonAnchorWitnessProg(tx, m_view)` (`#33105`, uncommitted port pending build/test/commit) to classify witness-stripping failures as `TX_WITNESS_STRIPPED` without re-running `CheckInputScripts()` (`validation.cpp:1065-1072`; error assignment `:1068`).
+- Special handling on failure: if tx has no witness, it calls `SpendsNonAnchorWitnessProg(tx, m_view)` (`#33105`, **committed** on both `v29.x-dev` `be5aec04d3` and `v28.x-dev` `9e81de7e3a`) to classify witness-stripping failures as `TX_WITNESS_STRIPPED` without re-running `CheckInputScripts()` (`validation.cpp:1116`, helper `src/policy/policy.cpp:315-350`).
 - This is where scripts actually execute for policy.
 
 ### 4.2 Consensus script checks + script cache
 
-`MemPoolAccept::ConsensusScriptChecks()` — `validation.cpp:1082-1113`
+`MemPoolAccept::ConsensusScriptChecks()` — `validation.cpp:1126-1157`
 
 - Gets `GetBlockScriptFlags(*tip, chainman)`:
   - `P2SH | DERSIG | LOW_S`
@@ -360,12 +360,12 @@ Blackcoin has explicit omissions:
   - CLTV + NULLDUMMY if Protocol V3
   - CSV if deployment active
   - TAPROOT if deployment active
-  - Protocol V3.2 adds `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM` (`validation.cpp:2199-2200`)
-- Calls `CheckInputsFromMempoolAndCache()` (`validation.cpp:422-458`):
+  - Protocol V3.2 adds `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM` (`validation.cpp:2250`)
+- Calls `CheckInputsFromMempoolAndCache()` (`validation.cpp:471-507`):
   - Verifies every input coin matches either mempool parent or UTXO set.
   - Re-runs `CheckInputScripts()` with `cacheSigStore=true`, `cacheFullScriptStore=true`.
   - This populates the validation cache that `ConnectBlock()` will later reuse.
-- If this fails after policy checks passed, the node logs `BUG! PLEASE REPORT THIS!` and `Assume(false)` (`validation.cpp:1108-1109`). That indicates a bug in the policy flag set, not a normal rejection path.
+- If this fails after policy checks passed, the node logs `BUG! PLEASE REPORT THIS!` and `Assume(false)` (`validation.cpp:1152-1153`). That indicates a bug in the policy flag set, not a normal rejection path.
 
 ---
 
@@ -373,10 +373,10 @@ Blackcoin has explicit omissions:
 
 ### 5.1 `FinalizeSubpackage()`
 
-`validation.cpp:1115-1124`
+`validation.cpp:1159-1168`
 
-- No conflicting mempool tx eviction (RBF disabled); `Assume(m_subpackage.m_changeset->GetRemovals().empty())` (`1119-1121`).
-- Calls `m_subpackage.m_changeset->Apply()` (`1122`), which performs the staged insertion/removal in one operation, then resets the changeset.
+- No conflicting mempool tx eviction (RBF disabled); `Assume(m_subpackage.m_changeset->GetRemovals().empty())` (`1163-1165`).
+- Calls `m_subpackage.m_changeset->Apply()` (`1166`), which performs the staged insertion/removal in one operation, then resets the changeset.
 - Earlier stages populate the `ChangeSet` during acceptance (`validation.cpp:951-959` and related workspace/package logic); there is no direct `Finalize()`/`addUnchecked()` call in current code.
 - For non-package single transactions, `AcceptSingleTransaction()` calls `LimitMempoolSize()` after insertion, and if the tx was immediately evicted returns `TX_RECONSIDERABLE` / `"mempool full"`.
 - For package submission, `SubmitPackage()` calls `FinalizeSubpackage()` once and does not trim per-tx; `AcceptPackage()` trims once after all package transactions are applied.
@@ -442,7 +442,7 @@ In `src/txmempool.cpp`:
 
 ### 6.1 `ProcessNewPackage()`
 
-`validation.cpp:1672-1702`
+`validation.cpp:1722-1752`
 
 - `test_accept=true`: `ATMPArgs::PackageTestAccept` → `AcceptMultipleTransactions()`.
   - PreChecks each tx, makes package coins visible via `m_viewmempool.PackageAddTransaction()`.
@@ -452,18 +452,18 @@ In `src/txmempool.cpp`:
 
 ### 6.2 `AcceptPackage()`
 
-`validation.cpp:1452-1638` (`AcceptSubPackage()` `:1426-1450`, `AcceptMultipleTransactions()` `:1277-1395`)
+`validation.cpp:1496-1688` (`AcceptSubPackage()` `:1470-1494`, `AcceptMultipleTransactions()` `:1321-1439`)
 
 - Enforces well-formed sorted child-with-all-parents topology and child-input availability (`1465-1507`).
 - Acquires `m_pool.cs`.
 - Handles already-in-mempool wtxid (`MEMPOOL_ENTRY`) and same-txid/different-witness (`DIFFERENT_WITNESS`) cases (`1528-1550`).
 - Tries individual `AcceptSubPackage({tx})` first where possible (`1551-1560`); abort/skip rules operate on fee-reconsiderable/missing-input failures (`1561-1579`).
 - `AcceptMultipleTransactions()`: PreChecks each tx, `PackageMempoolChecks()`, package fee/vsize computation and `CheckFeeRate()` for package fee mode, `PolicyScriptChecks()` each tx, then `SubmitPackage()` unless test-accept (`1277-1395`).
-- `SubmitPackage()` (`validation.cpp:1126-1200`, current changeset implementation):
+- `SubmitPackage()` (`validation.cpp:1170-1244`, current changeset implementation):
   - `FinalizeSubpackage()` applies the staged changeset (`1138`).
   - For each workspace: `ConsensusScriptChecks()` (adds to script cache and requires prior package outputs to be visible in mempool); if it fails, it records the result, `Assume(false)`, sets `all_submitted = false`, and **stages removal** (`1153-1155`), then applies cleanup and returns false (`1157-1165`). No `CalculateMemPoolAncestors()` call remains inside `SubmitPackage()` (ancestor calculations live in `ChangeSet::CalculateMemPoolAncestors()` during `CTxMemPool::Apply()`).
   - Emits `TransactionAddedToMempool` for all successful txs after all submissions (`1180-1198`).
-- Back in `AcceptPackage()`: `LimitMempoolSize()` runs once (`1598`); `results_final` checks each tx still exists and demotes evicted package txs to `"mempool full"` (`1600-1638`).
+- Back in `AcceptPackage()`: `LimitMempoolSize()` runs once (`1642`); `results_final` checks each tx still exists and demotes evicted package txs to `"mempool full"` (`1644-1688`; both trim paths use `TX_RECONSIDERABLE` / `"mempool full"` at `:1655` and `:1669`).
 
 ---
 
@@ -575,7 +575,7 @@ After selecting transactions:
 
 `Chainstate::ConnectTip()` / `ConnectBlock()` path:
 
-- At `validation.cpp:2915-3011` (`ConnectTip`), after `ConnectBlock()` succeeds and UTXO view is flushed:
+- At `validation.cpp:2965-3076` (`ConnectTip`), after `ConnectBlock()` succeeds and UTXO view is flushed (and `EvictMempoolEntriesInvalidAtProtocolTime()` runs on V3.1/V3.2 boundary flips at `:3044`):
   ```cpp
   if (m_mempool) {
       m_mempool->removeForBlock(blockConnecting.vtx, pindexNew->nHeight);
@@ -603,7 +603,7 @@ After selecting transactions:
 
 ### Reorg path
 
-`Chainstate::MaybeUpdateMempoolForReorg()` — `validation.cpp:320-415`
+`Chainstate::MaybeUpdateMempoolForReorg()` — `validation.cpp:369-464`
 
 - Disconnected block transactions are iterated in reverse order (earliest first).
 - For each non-coinbase/non-coinstake tx:
@@ -638,7 +638,7 @@ After selecting transactions:
 ## 10. Practical consequence for troubleshooting
 
 - A transaction rejected **before `FinalizeSubpackage()` / `ChangeSet::Apply()`** never enters `mapTx`, never gets a mempool entry, never triggers `TransactionAddedToMempool`, and is not relayed.
-- A wallet tx can still be in `wallet.dat`/`mapWallet` and show as unconfirmed even if mempool admission failed, because `CWallet::CommitTransaction()` persists it first and only logs `CommitTransaction(): Transaction cannot be broadcast immediately, ...`.
+- A wallet tx can still be in `wallet.dat`/`mapWallet` and show as unconfirmed even if mempool admission failed, because `CWallet::CommitTransaction()` (`src/wallet/wallet.cpp:2487-2533`) persists it first; after M-07 (`ea79c795a0` / `57ea7276a7`), it logs the error, returns `false` with `*err_out`, and all 4 RPC call sites (`src/wallet/rpc/spend.cpp:110,164,323,491`) throw `RPC_WALLET_ERROR` (`-4`) with the persisted txid and reason.
 - A tx with `TX_RECONSIDERABLE` (fee-related failure) may still be accepted via a package/CPFP child; a tx with `TX_MEMPOOL_POLICY` such as `min relay fee not met` cannot be rescued by package feerate (`validation.cpp:966-980`).
 - A tx in the mempool is not removed when a block template is constructed; it is removed only when a block containing it is connected via `removeForBlock()`, or by expiry/trim/reorg/conflict.
 - PoS blocks select mempool txs using the masked block timestamp before coinstake creation; if you change staking/block timestamp handling, keep the extra 12,000 WU coinstake headroom and `vTxFees`/`vTxSigOpsCost` alignment in `miner.cpp:197-204, 277-287` in sync.
@@ -647,16 +647,16 @@ After selecting transactions:
 
 ## 11. Security review: flaws, bugs and exploits
 
-**Scope:** Current `29.5.0` tree (`v29.x-dev` `741fda8c95`, audited 2027-01-02). Historical items are labeled as fixed/resolved; this complements `agent/audits/security_audit_28.4.2.md`, `agent/audits/pos_security_audit_28.4.2.md`, `agent/audits/v2842_network_audit_report.md`, and `agent/double-fee-bug.md`.
+**Scope:** Current `29.5.0` tree (`v29.x-dev` `ddace50e82`, audited 2027-01-02; initial audit baseline `741fda8c95`). Unprefixed line anchors refer to `v29.x-dev`, not `v28.x-dev`. Historical items are labeled as fixed/resolved; this complements `agent/audits/security_audit_28.4.2.md`, `agent/audits/pos_security_audit_28.4.2.md`, `agent/audits/v2842_network_audit_report.md`, and `agent/double-fee-bug.md`.
 
 ### 11.1 Current/live issues
 
 | ID | Severity | Area | Location | Summary |
 | --- | --- | --- | --- | --- |
-| **M-02** | **Fixed** | Mempool script validation / P2P DoS | `policy/policy.{h,cpp}`, `validation.cpp:1065-1072`, `test/transaction_tests.cpp` | Upstream `#33105` `SpendsNonAnchorWitnessProg()` is ported and committed on both `v29.x-dev` (`be5aec04d3`) and `v28.x-dev` (`9e81de7e3a`), matching `CHANGELOG.md:44`. Replaced the two-check `CheckInputScripts()` retry in `PolicyScriptChecks()` with the single-pass witness-program helper and added `spends_witness_prog` tests (`transaction_tests`, `txvalidationcache_tests` passed 14/14 on both branches). |
-| **M-03** | **Fixed** | Standardness / datacarrier policy | `policy/policy.cpp:163-167`, `policy/policy.h:82`, `test/transaction_tests.cpp` | Tightened from `nDataOut > 1 && nDataOut > tx.vout.size()/2` to `nDataOut > 1` on both `v29.x-dev` and `v28.x-dev`, matching Bitcoin Core `v29.5` relay standardness (single `OP_RETURN` allowed; 223-byte per-output limit retained — `MAX_OP_RETURN_RELAY = 223`, upstream 29.5 is 83). Added `transaction_tests` cases for `1 OP_RETURN + 3 normal` (allowed) and `2 OP_RETURN + 5 normal` (rejected with `multi-op-return`); verified 12/12 `transaction_tests` pass on both branches. |
-| **M-04** | **Fixed** | Package / 1p1c relay liveness | `node/txdownloadman_impl.cpp:323-331,493,510-517`, `net_processing.cpp:3380-3409`, `txrequest.{h,cpp}` (`v29.x-dev`); `net_processing.cpp:3614,3636-3643,3706-3740,3767-3806`, `txrequest.{h,cpp}` (`v28.x-dev`) | Fixed completely on **both** `v29.x-dev` and `v28.x-dev`: (`5e1c5cfb04` / `662ca6410e`) orphan erasure preserves `TX_RECONSIDERABLE` alongside `TX_MISSING_INPUTS`, and `ProcessPackageResult()` replaces `MEMPOOL_ENTRY` `Assume(false)` with tracking cleanup only; (`c008b24d3a` / `9367dab4ef`) added `TxRequestTracker::ForgetTxHashOfType(const GenTxid&)` at the main wtxid rejection site only (matching upstream `d8c1eb7e8d`, keeping `TX_INPUTS_NOT_STANDARD` and `DIFFERENT_WITNESS` untyped) and skipped `ProcessInvalidTx()` for package `TX_RECONSIDERABLE` failures (matching upstream `a0545eb857`); (`2c530ec81f` / `d4cf2418d4`) `Find1P1CPackage()` skips and erases orphans whose txid (`GenTxid::Txid`) is already in the mempool (matching upstream `9e8e61ae8e`, incl. different-witness variants). Verified by `txrequest_tests` (`2/2`), `txdownload_tests` (`4/4`), `rpc_orphans.py` (`1/1`), and `p2p_package_reconsiderable.py` (`1/1` on both branches). |
-| **M-05** | **Fixed** | Package trim result | `validation.cpp:1617-1630` (`v29.x-dev`), `validation.cpp:1616-1629` (`v28.x-dev`) | Fixed on **both** `v29.x-dev` (`5e1c5cfb04`) and `v28.x-dev` (`662ca6410e`): second `AcceptPackage()` trim path (already-in-mempool tx evicted by `LimitMempoolSize()`) now returns `TX_RECONSIDERABLE` / `"mempool full"` consistently with the first path, using `FeeFailure(...)` only when both `m_effective_feerate` and `m_wtxids_fee_calculations` are populated and falling back to `Failure(...)` otherwise. Verified by `txpackage_tests` (`10/10` on `v29.x-dev`, `9/9` on `v28.x-dev`, incl. `package_evicted_already_in_mempool`). |
+| **M-02** | **Fixed** | Mempool script validation / P2P DoS | `policy/policy.{h,cpp}`, `validation.cpp:1116`, `test/transaction_tests.cpp` | Upstream `#33105` `SpendsNonAnchorWitnessProg()` is ported and committed on both `v29.x-dev` (`be5aec04d3`) and `v28.x-dev` (`9e81de7e3a`), matching `CHANGELOG.md:44`. Replaced the two-check `CheckInputScripts()` retry in `PolicyScriptChecks()` with the single-pass witness-program helper and added `spends_witness_prog` tests (`transaction_tests`, `txvalidationcache_tests` passed 14/14 on both branches). |
+| **M-03** | **Fixed** | Standardness / datacarrier policy | `policy/policy.cpp:163-166`, `policy/policy.h:82`, `test/transaction_tests.cpp` | Tightened from `nDataOut > 1 && nDataOut > tx.vout.size()/2` to `nDataOut > 1` on both `v29.x-dev` and `v28.x-dev`, matching Bitcoin Core `v29.5` relay standardness (single `OP_RETURN` allowed; 223-byte per-output limit retained — `MAX_OP_RETURN_RELAY = 223`, upstream 29.5 is 83). Added `transaction_tests` cases for `1 OP_RETURN + 3 normal` (allowed) and `2 OP_RETURN + 5 normal` (rejected with `multi-op-return`); verified 12/12 `transaction_tests` pass on both branches. |
+| **M-04** | **Fixed** | Package / 1p1c relay liveness | `node/txdownloadman_impl.cpp:324-337,499,516-526`, `net_processing.cpp:3382-3417`, `txrequest.{h,cpp}` (`v29.x-dev`); `net_processing.cpp:3614,3636-3643,3706-3740,3767-3806`, `txrequest.{h,cpp}` (`v28.x-dev`) | Fixed completely on **both** `v29.x-dev` and `v28.x-dev`: (`5e1c5cfb04` / `662ca6410e`) orphan erasure preserves `TX_RECONSIDERABLE` alongside `TX_MISSING_INPUTS`, and `ProcessPackageResult()` replaces `MEMPOOL_ENTRY` `Assume(false)` with tracking cleanup only; (`c008b24d3a` / `9367dab4ef`) added `TxRequestTracker::ForgetTxHashOfType(const GenTxid&)` at the main wtxid rejection site only (matching upstream `d8c1eb7e8d`, keeping `TX_INPUTS_NOT_STANDARD` and `DIFFERENT_WITNESS` untyped) and skipped `ProcessInvalidTx()` for package `TX_RECONSIDERABLE` failures (matching upstream `a0545eb857`); (`2c530ec81f` / `d4cf2418d4`) `Find1P1CPackage()` skips and erases orphans whose txid (`GenTxid::Txid`) is already in the mempool (matching upstream `9e8e61ae8e`, incl. different-witness variants). Verified by `txrequest_tests` (`2/2`), `txdownload_tests` (`4/4`), `rpc_orphans.py` (`1/1`), and `p2p_package_reconsiderable.py` (`1/1` on both branches). |
+| **M-05** | **Fixed** | Package trim result | `validation.cpp:1667-1680` (`v29.x-dev`), `validation.cpp:1616-1629` (`v28.x-dev`) | Fixed on **both** `v29.x-dev` (`5e1c5cfb04`) and `v28.x-dev` (`662ca6410e`): second `AcceptPackage()` trim path (already-in-mempool tx evicted by `LimitMempoolSize()`) now returns `TX_RECONSIDERABLE` / `"mempool full"` consistently with the first path, using `FeeFailure(...)` only when both `m_effective_feerate` and `m_wtxids_fee_calculations` are populated and falling back to `Failure(...)` otherwise. Verified by `txpackage_tests` (`10/10` on `v29.x-dev`, `9/9` on `v28.x-dev`, incl. `package_evicted_already_in_mempool`). |
 | **M-06** | **Medium economic / design** | Fixed fee / no rolling fee | `mempool_options.h:19,22-24,41`, `policy/policy.h:64`, `txmempool.h:311-329,597-602`, `txmempool.cpp:1137-1226` | Static 300 MB pool, 48h expiry, no rolling minimum fee, no RBF: pool-fill/trim at the floor fee is an economic DoS surface and individual min-relay checks weaken CPFP/package fee logic. |
 | **M-07** | **Fixed** | Wallet / RPC | `wallet/wallet.{h,cpp}`, `wallet/rpc/spend.cpp`, `wallet/test/wallet_tests.cpp` | `CWallet::CommitTransaction()` now returns `bool` with defaulted `std::string* err_out = nullptr` on both `v29.x-dev` (`ea79c795a0`) and `v28.x-dev` (`57ea7276a7`): returns `true` when `!fBroadcastTransactions` or `SubmitTxMemoryPoolAndRelay()` succeeds; on failure keeps the tx persisted (for retry/abandon), defaults empty error to `"unknown broadcast error"`, logs it, sets `*err_out`, and returns `false`. All 4 RPC call sites (`FinishTransaction`, `SendMoney`, `burnwallet`, `optimizeutxoset`) throw `RPC_WALLET_ERROR` (`-4`) with the persisted txid + reason (`transmit=false`/`add_to_wallet=false` unaffected; Qt GUI follow-up deferred). Verified `wallet_tests` (`26/26` on `v29.x-dev`, `24/24` on `v28.x-dev`, incl. `commit_transaction_broadcast_result`) and live regtest conflict test. |
 | **M-08** | **Fixed** | Consensus-upgrade mempool hygiene | `validation.{h,cpp}`, `test/mempool_tests.cpp` | Added `EvictMempoolEntriesInvalidAtProtocolTime()` on both `v29.x-dev` (`4f08ea5800`) and `v28.x-dev` (`e065b5d5e0`), invoked in `Chainstate::ConnectTip()` only when `m_mempool->size() > 0` and `IsProtocolV3_1` or `IsProtocolV3_2` flips between `pprev` and `pindexNew`. Evicts entries (and descendants) violating V3.1/V3.2 fee-floor or coinbase/coinstake maturity rules via `removeRecursive(..., MemPoolRemovalReason::REORG)` while preserving valid entries. Verified `mempool_tests` (`7/7`, incl. `evict_invalid_on_protocol_transition`) and `validation_chainstate_tests` (`2/2`) on both branches. **Residual boundaries (by design):** v1 `bad-tx-time` is time-transient (evicting would drop valid upcoming txs); `WITNESS_UNKNOWN` (`v > 1`) is already rejected by `IsStandard()` except under `-acceptnonstdtxn`; backward reorg across protocol time loosens fee/maturity rules and `removeForReorg()` handles disconnected maturity. |
@@ -666,7 +666,11 @@ After selecting transactions:
 
 ### 11.2 Upstream-adjacent CVE status
 
-- **CVE-2025-62859 — compact-block witness-malleation stall (resolved/superseded):** `FillBlock()` now runs `IsBlockMutated()` (`src/validation.cpp:4005-4034`) and `CheckCanonicalBlockSignature()` (`src/blockencodings.cpp:230-239`), returning `READ_STATUS_FAILED`; `ProcessCompactBlockTxns()` (`src/net_processing.cpp:3627-3712`) sends a `GETDATA(MSG_BLOCK)` fallback for the first in-flight request on `READ_STATUS_FAILED` (`:3675-3683`) and retains the failed partial block to reject duplicate announcements. The old `CheckBlock()`-inside-`FillBlock()` stall description is stale.
+- **2025-10-24 Bitcoin Core disclosures (verified against source):**
+  - **CVE-2025-46597** (32-bit mempool OOM/crash): **Fixed on `v29.x-dev`** (`MAX_32BIT_MEMPOOL_MB` in `src/node/mempool_args.cpp:48-51`); **missing on `v28.x-dev`** (`src/node/mempool_args.cpp:45`).
+  - **CVE-2025-46598** (unconfirmed tx CPU DoS): **Fixed on `v29.x-dev`** (`#33105` `SpendsNonAnchorWitnessProg()` `src/validation.cpp:1116` + `SigHashCache` `src/script/interpreter.{h,cpp}` + `#33050` no `MaybePunishNodeForTx`); **partially fixed on `v28.x-dev`** (has `#33105` at `src/validation.cpp:1108`, lacks `SigHashCache` `#32473` and `#33050` — still calls `MaybePunishNodeForTx` at `net_processing.cpp:2307,3634`).
+  - **CVE-2025-54604 & CVE-2025-54605** (disk fill from spoofed self-connections / invalid blocks): **Fixed on `v29.x-dev`** (`BCLog::LogRateLimiter` / `-logratelimit`, `src/init.cpp:1394-1395`); **missing on `v28.x-dev`** (lacks `#32604`).
+- **CVE-2025-62859 — compact-block witness-malleation stall (resolved/superseded):** `FillBlock()` now runs `IsBlockMutated()` (`src/validation.cpp:4070-4099`) and `CheckCanonicalBlockSignature()` (`src/blockencodings.cpp:230-239`), returning `READ_STATUS_FAILED`; `ProcessCompactBlockTxns()` (`src/net_processing.cpp:3635-3720`) sends a `GETDATA(MSG_BLOCK)` fallback for the first in-flight request on `READ_STATUS_FAILED` (`:3683-3691`) and retains the failed partial block to reject duplicate announcements. The old `CheckBlock()`-inside-`FillBlock()` stall description is stale.
 - **CVE-2026-117346 — 32-bit undo-file position overflow (not applicable/fixed in this tree):** `FlatFilePos::nPos` is now `uint64_t` (`src/flatfile.h:14-18`), while block-file chunking remains 128 MiB (`src/node/blockstorage.h:75`). Remove from open issues.
 - **CVE-2025-62861 — TRUC sibling eviction during reorg (likely N/A):** Blackcoin keeps `TX_MAX_STANDARD_VERSION = 2` (`src/policy/policy.h:145`) and omits RBF/TRUC and package RBF (`src/validation.cpp:1023,1049,1119-1123,1325`). Confirm if TRUC/RBF remnants are ever re-enabled.
 
@@ -690,9 +694,9 @@ After selecting transactions:
 ### 11.4 Verified-clean areas in current path
 
 - **RBF/TRUC cleanly disabled:** conflicts return `txn-mempool-conflict`; replacement checks omitted; no conflict eviction in `FinalizeSubpackage()`; `TX_MAX_STANDARD_VERSION = 2` (`policy/policy.h:145`).
-- **Script-policy superset:** `STANDARD_SCRIPT_VERIFY_FLAGS` (`policy/policy.h:112-125`) remains superset of block flags (`validation.cpp:2144-2203`), so `ConsensusScriptChecks()` failures after policy pass are treated as bugs (`Assume(false)` at `validation.cpp:1108-1109`). The `#33105` `SpendsNonAnchorWitnessProg()` port (M-02) is committed on both branches (`be5aec04d3` / `9e81de7e3a`).
-- **Mempool cleanup on block connect:** `removeForBlock()` (`txmempool.cpp:669-693`) and `ConnectTip()` (`validation.cpp:2915-3011`) remain correct; coinstake/coinbase rejection is enforced (`validation.cpp:811-817`).
-- **Blackcoin V3.2 fee/maturity:** deterministic block-time rule `tx_verify.cpp:182-187,228-229`; block-level conservation `validation.cpp:2499-2507`; PoS assembly/headroom `miner.cpp:197-204,244-290`.
+- **Script-policy superset:** `STANDARD_SCRIPT_VERIFY_FLAGS` (`policy/policy.h:112-125`) remains superset of block flags (`validation.cpp:2194-2253`), so `ConsensusScriptChecks()` failures after policy pass are treated as bugs (`Assume(false)` at `validation.cpp:1152-1153`). The `#33105` `SpendsNonAnchorWitnessProg()` port (M-02) is committed on both branches (`be5aec04d3` / `9e81de7e3a`).
+- **Mempool cleanup on block connect:** `removeForBlock()` (`txmempool.cpp:669-693`) and `ConnectTip()` (`validation.cpp:2965-3076`) remain correct; coinstake/coinbase rejection is enforced (`validation.cpp:860-866`).
+- **Blackcoin V3.2 fee/maturity:** deterministic block-time rule `tx_verify.cpp:182-187,228-229`; block-level conservation `validation.cpp:2549-2557`; PoS assembly/headroom `miner.cpp:197-204,244-290`.
 - **Fee estimation:** `CBlockPolicyEstimator` is not instantiated in `init.cpp:1518-1535` (entire block commented out: `/* // Blackcoin: no RBF ... */`).
 
 ### 11.5 Adjacent pre-release fixes committed with Batch 1/2 (2027-01-02)

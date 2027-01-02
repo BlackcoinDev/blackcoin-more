@@ -35,7 +35,8 @@ static const DatabaseFormat DATABASE_FORMATS[] = {
 #endif
 };
 
-const std::string ADDRESS_BCRT1_UNSPENDABLE = "bcrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq3xueyj";
+// Blackcoin: regtest bech32 HRP is "blrt" (equivalent P2WSH all-zero unspendable address).
+const std::string ADDRESS_BCRT1_UNSPENDABLE = "blrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdjqgr2";
 
 std::unique_ptr<CWallet> CreateSyncedWallet(interfaces::Chain& chain, CChain& cchain, const CKey& key);
 
@@ -106,8 +107,10 @@ class MockableDatabase : public WalletDatabase
 public:
     MockableData m_records;
     bool m_pass{true};
+    std::string m_filename{"mockable"};
 
-    MockableDatabase(MockableData records = {}) : WalletDatabase(), m_records(records) {}
+    MockableDatabase(MockableData records = {}, std::string filename = "mockable")
+        : WalletDatabase(), m_records(std::move(records)), m_filename(std::move(filename)) {}
     ~MockableDatabase() = default;
 
     void Open() override {}
@@ -115,20 +118,20 @@ public:
     void RemoveRef() override {}
 
     bool Rewrite(const char* pszSkip=nullptr) override { return m_pass; }
-    bool Backup(const std::string& strDest) const override { return m_pass; }
+    bool Backup(const std::string& strDest) const override;
     void Flush() override {}
     void Close() override {}
     bool PeriodicFlush() override { return m_pass; }
     void IncrementUpdateCounter() override {}
     void ReloadDbEnv() override {}
 
-    std::string Filename() override { return "mockable"; }
+    std::string Filename() override { return m_filename; }
     std::vector<fs::path> Files() override { return {}; }
     std::string Format() override { return "mock"; }
     std::unique_ptr<DatabaseBatch> MakeBatch(bool flush_on_close = true) override { return std::make_unique<MockableBatch>(m_records, m_pass); }
 };
 
-std::unique_ptr<WalletDatabase> CreateMockableWalletDatabase(MockableData records = {});
+std::unique_ptr<WalletDatabase> CreateMockableWalletDatabase(MockableData records = {}, std::string filename = "mockable");
 MockableDatabase& GetMockableDatabase(CWallet& wallet);
 
 ScriptPubKeyMan* CreateDescriptor(CWallet& keystore, const std::string& desc_str, const bool success);

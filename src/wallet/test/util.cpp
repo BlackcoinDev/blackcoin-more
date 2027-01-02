@@ -9,12 +9,15 @@
 #include <key_io.h>
 #include <streams.h>
 #include <test/util/setup_common.h>
+#include <util/fs.h>
 #include <validationinterface.h>
 #include <wallet/context.h>
 #include <wallet/wallet.h>
 #include <wallet/walletdb.h>
 
+#include <cstdio>
 #include <memory>
+#include <utility>
 
 namespace wallet {
 std::unique_ptr<CWallet> CreateSyncedWallet(interfaces::Chain& chain, CChain& cchain, const CKey& key)
@@ -183,9 +186,17 @@ bool MockableBatch::ErasePrefix(Span<const std::byte> prefix)
     return true;
 }
 
-std::unique_ptr<WalletDatabase> CreateMockableWalletDatabase(MockableData records)
+bool MockableDatabase::Backup(const std::string& strDest) const
 {
-    return std::make_unique<MockableDatabase>(records);
+    if (!m_pass) return false;
+    FILE* file{fsbridge::fopen(fs::PathFromString(strDest), "wb")};
+    if (!file) return false;
+    return std::fclose(file) == 0;
+}
+
+std::unique_ptr<WalletDatabase> CreateMockableWalletDatabase(MockableData records, std::string filename)
+{
+    return std::make_unique<MockableDatabase>(std::move(records), std::move(filename));
 }
 
 MockableDatabase& GetMockableDatabase(CWallet& wallet)

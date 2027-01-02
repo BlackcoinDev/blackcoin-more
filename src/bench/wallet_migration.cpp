@@ -10,6 +10,7 @@
 #include <node/context.h>
 #include <test/util/mining.h>
 #include <test/util/setup_common.h>
+#include <util/fs.h>
 #include <wallet/test/util.h>
 #include <wallet/context.h>
 #include <wallet/receive.h>
@@ -32,8 +33,9 @@ static void WalletMigration(benchmark::Bench& bench)
     // Number of imported watch only addresses
     int NUM_WATCH_ONLY_ADDR = 20;
 
-    // Setup legacy wallet
-    std::unique_ptr<CWallet> wallet = std::make_unique<CWallet>(test_setup->m_node.chain.get(), "", CreateMockableWalletDatabase());
+    // Setup legacy wallet backed by a path under the test setup's temp dir so backup/rename never touches CWD.
+    auto database = CreateMockableWalletDatabase({}, fs::PathToString(test_setup->m_path_root / "mockable"));
+    std::unique_ptr<CWallet> wallet = std::make_unique<CWallet>(test_setup->m_node.chain.get(), "", std::move(database));
     wallet->chainStateFlushed(ChainstateRole::NORMAL, CBlockLocator{});
     LegacyDataSPKM* legacy_spkm = wallet->GetOrCreateLegacyDataSPKM();
 

@@ -3,7 +3,7 @@
 // file COPYING or https://www.opensource.org/licenses/mit-license.php.
 
 #include <bench/bench.h>
-#include <bench/data/block413567.raw.h>
+#include <bench/data/block3345093.raw.h>
 #include <chainparams.h>
 #include <flatfile.h>
 #include <node/blockstorage.h>
@@ -43,10 +43,10 @@ static void LoadExternalBlockFile(benchmark::Bench& bench)
     DataStream ss{};
     auto params{testing_setup->m_node.chainman->GetParams()};
     ss << params.MessageStart();
-    ss << static_cast<uint32_t>(benchmark::data::block413567.size());
-    // We can't use the streaming serialization (ss << benchmark::data::block413567)
+    ss << static_cast<uint32_t>(benchmark::data::block3345093.size());
+    // We can't use the streaming serialization (ss << benchmark::data::block3345093)
     // because that first writes a compact size.
-    ss << Span{benchmark::data::block413567};
+    ss << Span{benchmark::data::block3345093};
 
     // Create the test file.
     {

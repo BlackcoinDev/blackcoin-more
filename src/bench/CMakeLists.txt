@@ -53,7 +53,7 @@ add_executable(bench_blackmore
 
 include(TargetDataSources)
 target_raw_data_sources(bench_blackmore NAMESPACE benchmark::data
-  data/block413567.raw
+  data/block3345093.raw
 )
 
 target_link_libraries(bench_blackmore

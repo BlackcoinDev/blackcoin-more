@@ -1,7 +1,7 @@
 # v2 Coinstake — TxID Collision Analysis
 
 **Last Updated:** 2027-01-02 (v29.5.0 audit)
-**Reference implementation:** `blackcoin-more` `v29.5.0` (`v29.x-dev` `741fda8c95`; line numbers updated from the original v28.4.2 audit)
+**Reference implementation:** `blackcoin-more` `v29.5.0` (`v29.x-dev` `ddace50e82`; unprefixed line numbers refer to `v29.x-dev`, not `v28.x-dev`)
 **Status:** COMPLETED in `v28.4.x`/`v29.x` via Option E (embedding the masked timestamp in the OP_RETURN carrier). Residual caveat: a retry from the same UTXO within the same 16-second window (e.g. after a tip change/reorg) can still reuse the same masked timestamp and therefore the same txid; the carrier prevents collisions across different windows, not same-window retries.
 
 ## The Root Cause
@@ -118,7 +118,7 @@ Embed the block timestamp (the masked 16-second boundary) as a **3rd push** in `
 vout[1]: OP_RETURN <33-byte-pubkey> <4-byte-timestamp>
 ```
 
-`CheckBlockSignature()` (`src/validation.cpp:3705-3743`) reads exactly **2** `GetOp` calls — `OP_RETURN` + `pubkey`. The 3rd push is **ignored by the verifier** but **included in the serialized transaction** and therefore in both the sighash and the txid.
+`CheckBlockSignature()` (`src/validation.cpp:3770-3808`) reads exactly **2** `GetOp` calls — `OP_RETURN` + `pubkey`. The 3rd push is **ignored by the verifier** but **included in the serialized transaction** and therefore in both the sighash and the txid.
 
 Each retry after an orphan lands in a different 16-second window → different timestamp → different `vout[1]` → **different sighash/signature and different txid** (the kernel input's `SIGHASH_ALL` signature now cryptographically commits to the staking window timestamp).
 
@@ -182,7 +182,7 @@ All demonstrate: timestamp varies per 16-second window, changing vout[1] bytes �
 - `src/script/interpreter.cpp:1652-1658` — BIP143 sighash strips `nTime` for v2+
 - `src/script/sign.cpp:823-824` — `SignTransaction()` zeroes `nTime` in memory (redundant for v2 sighash; restored by `CreateCoinStake()` at `src/wallet/staking.cpp:583, 590`)
 - `src/wallet/staking.cpp:408-439` (carrier construction; `nTime` assignment `:426-434`) — `OP_RETURN` carrier + 4-byte LE timestamp in `CreateCoinStake()`
-- `src/validation.cpp:3705-3743` — `CheckBlockSignature()` `OP_RETURN` path
+- `src/validation.cpp:3770-3808` — `CheckBlockSignature()` `OP_RETURN` path
 - `agent/P2PKMigration.md` — combining-final description and on-chain audit
 
 

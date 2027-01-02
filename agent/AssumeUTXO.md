@@ -2,7 +2,7 @@
 
 > **Status:** **BLOCKED — NOT ready to activate.** Core AssumeUTXO plumbing is inherited, but **two critical PoS code changes are required** before snapshots can work safely: (1) commit, restore, and verify `nStakeModifier` at the snapshot base block, and (2) authenticate/validate `coin.nTime` at snapshot load/verification so untrusted snapshots cannot tamper with kernel timestamps. **Do not add `nTime` to the shared `TxOutSer()` used by `coinstatsindex`** — that was a reverted regression (`002b58d84f`/`01e05165a4`); use snapshot-specific commitment/validation instead (see §3.2).
 >
-> **Authored from:** Deep source diff of `blackcoin-more-284` vs `bitcoin-core-284`. **v29.5.0 audit (2027-01-02):** re-verified against `v29.x-dev` `741fda8c95`; core blockers remain, line references and protocol-version facts updated below.
+> **Authored from:** Deep source diff of `blackcoin-more-284` vs `bitcoin-core-284`. **v29.5.0 audit (2027-01-02):** re-verified against `v29.x-dev` `ddace50e82`; core blockers remain, line references and protocol-version facts updated below.
 
 ---
 

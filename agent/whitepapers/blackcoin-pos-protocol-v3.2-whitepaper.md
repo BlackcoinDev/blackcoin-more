@@ -17,7 +17,7 @@ This paper specifies **Proof-of-Stake Protocol v3.2**, active on mainnet since b
 
 ## 1. Introduction
 
-Proof-of-Stake Protocol v3.2 is the current Blackcoin mainnet PoS protocol, built on the Bitcoin transaction and script model [1]. **v29.5.0 audit (2027-01-02):** consensus constants/predicates and wallet/validation references re-verified against `v29.x-dev` `741fda8c95` (mainnet Taproot active at `6,165,000`, `src/kernel/chainparams.cpp:197`). Its consensus changes cover block value accounting, transaction-time evaluation, and witness-version handling. The kernel, stake-modifier, and block-signing rules from earlier versions remain in force.
+Proof-of-Stake Protocol v3.2 is the current Blackcoin mainnet PoS protocol, built on the Bitcoin transaction and script model [1]. **v29.5.0 audit (2027-01-02):** consensus constants/predicates and wallet/validation references re-verified against `v29.x-dev` `ddace50e82` (mainnet Taproot active at `6,165,000`, `src/kernel/chainparams.cpp:197`). Its consensus changes cover block value accounting, transaction-time evaluation, and witness-version handling. The kernel, stake-modifier, and block-signing rules from earlier versions remain in force.
 
 | Milestone | Activation (UTC)¹ | Trigger | Mainnet Block² | Primary Contribution |
 | :--- | :--- | :--- | ---: | :--- |
@@ -26,7 +26,7 @@ Proof-of-Stake Protocol v3.2 is the current Blackcoin mainnet PoS protocol, buil
 | **PoS v3.0** | `2015-10-05 07:00:00` | time | `872,456` | Fixed `1.5 BLK` subsidy; 256-bit per-block stake modifier; `OP_RETURN <pubkey>` signing-key option; CLTV (`BIP65`) and `NULLDUMMY` (`BIP147`) |
 | **PoS v3.1** | `2024-04-24 06:00:00` | time | `4,908,715` | Removed `nTime` from `v2+` transactions; minimum-fee and maturity validation updates |
 | **CSV (BIP68/112/113)** | `2024-04-24 06:01:20` | height | `4,908,715` | Relative sequence locks and median-time-past lock-time cutoff |
-| **SegWit v0 (BIP141/143)** | `2026-03-21 19:38:24` | height | `5,805,000` | Witness v0 (`blk1q...`), witness commitments, and witness script rules (BIP147 `NULLDUMMY` is enabled under Protocol v3, `src/validation.cpp:2177-2180`, not at SegWit activation) |
+| **SegWit v0 (BIP141/143)** | `2026-03-21 19:38:24` | height | `5,805,000` | Witness v0 (`blk1q...`), witness commitments, and witness script rules (BIP147 `NULLDUMMY` is enabled under Protocol v3, `src/validation.cpp:2227-2230`, not at SegWit activation) |
 | **PoS v3.2** | `2026-11-30 13:00:00` | time | `6,131,097` | Single-counted fees; block-level conservation check; deterministic `v2+` time rules; witness `v > 1` gating |
 | **Taproot (BIP340–342)** | `2026-12-26 22:23:44` | BIP9 (bit `2`) | `6,165,000` | Schnorr signatures and Taproot v1 (`blk1p...`) |
 
@@ -100,7 +100,7 @@ Protocol v3.2 locks down unactivated witness versions alongside Blackcoin's exis
 
 - **Supported witness versions:** Native SegWit v0 (`P2WPKH`, `P2WSH`; buried at mainnet block `5,805,000`) and Taproot v1 (`P2TR`, BIPs 340–342 [7]; BIP9 deployment bit `2`, active at mainnet block `6,165,000`).
 - **Reserved witness versions (v3.2):** Creating a block output with witness version $v > 1$ is rejected (`bad-unknown-witness-version`). Block script validation also enables `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM`, so spending witness programs with $v > 1$, P2SH-wrapped `v1`, or non-32-byte `v1` fails. Native 32-byte `v1` (`P2TR`) is validated under BIPs 340–342 once Taproot is active.
-- **Transaction script rules:** Always active: P2SH, strict DER (`DERSIG`), and Low-S (`LOW_S`) (`src/validation.cpp:2163`). Protocol v3: CLTV and `NULLDUMMY` (`:2177-2180`). CSV, SegWit v0, and Taproot activate by deployment; v3.2 adds witness-program discouragement. `CheckProofOfStake()` performs an earlier check on coinstake input 0 only using P2SH plus the active SegWit and Taproot rules; all transactions in the block are also checked under the full block script flags in `ConnectBlock()`.
+- **Transaction script rules:** Always active: P2SH, strict DER (`DERSIG`), and Low-S (`LOW_S`) (`src/validation.cpp:2213`). Protocol v3: CLTV and `NULLDUMMY` (`:2227-2230`). CSV, SegWit v0, and Taproot activate by deployment; v3.2 adds witness-program discouragement. `CheckProofOfStake()` performs an earlier check on coinstake input 0 only using P2SH plus the active SegWit and Taproot rules; all transactions in the block are also checked under the full block script flags in `ConnectBlock()`.
 - **Block and coinstake layout:** A block is PoS if and only if `vtx[1]` is a coinstake (`IsCoinStake()`: a non-null `vin[0].prevout`, at least two outputs, and an empty `vout[0]`). In a PoS block, the coinbase (`vtx[0]`) must have an empty output (`bad-cb-not-empty`), no transaction at index $\ge 2$ may be a coinstake (`bad-cs-multiple`), and the coinstake timestamp must match the block timestamp and fall on a `16`-second slot (`bad-cs-time`). PoW blocks must carry an empty `vchBlockSig` and are valid only up to height `10,000` (`reject-pow`).
 
 ---

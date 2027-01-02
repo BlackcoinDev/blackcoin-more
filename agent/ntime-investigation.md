@@ -1,7 +1,7 @@
 # nTime / Block Time / nTimeSmart Investigation
 
 **Last updated:** 2027-01-02 (v29.5.0 audit)
-**Status:** Original block 5944947 regression is fixed on current `29.5.0` (`v29.x-dev` `741fda8c95`), `v28.4.3`/`v28.x-dev`, and `26.2.2` (`26.x`). This document was updated because the earlier July 2026 version still described the intermediate reverted state; the `e81518f389` kernel Params refactor also changed `CheckTxInputs()` and `CTxMemPool::check()` signatures.
+**Status:** Original block 5944947 regression is fixed on current `29.5.0` (`v29.x-dev` `ddace50e82`), `v28.4.3`/`v28.x-dev`, and `26.2.2` (`26.x`). This document was updated because the earlier July 2026 version still described the intermediate reverted state; the `e81518f389` kernel Params refactor also changed `CheckTxInputs()` and `CTxMemPool::check()` signatures.
 **Scope:** Current `29.5.0`, `v28.4.3`/`28.x-dev`, `26.2.2`, and relevant historical July 2026 changes.
 
 ---

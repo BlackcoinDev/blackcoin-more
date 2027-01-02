@@ -8,6 +8,7 @@
 #include <headerssync.h>
 #include <pow.h>
 #include <test/util/setup_common.h>
+#include <util/time.h>
 #include <validation.h>
 #include <vector>
 
@@ -143,6 +144,21 @@ BOOST_AUTO_TEST_CASE(headers_sync_state)
     // Nevertheless, no validation errors should have been detected with the
     // chain:
     BOOST_CHECK(result.success);
+}
+
+BOOST_AUTO_TEST_CASE(system_clock_lagging_behind_chain_start)
+{
+    const CBlockIndex* chain_start = WITH_LOCK(::cs_main, return m_node.chainman->m_blockman.LookupBlockIndex(Params().GenesisBlock().GetHash()));
+    const auto& consensus = Params().GetConsensus();
+    const int64_t boundary = chain_start->GetMedianTimePast() - MAX_FUTURE_BLOCK_TIME;
+
+    SetMockTime(boundary);
+    BOOST_CHECK_NO_THROW(HeadersSyncState(0, consensus, chain_start, chain_start->nChainWork + 10));
+
+    SetMockTime(boundary - 1);
+    BOOST_CHECK_THROW(HeadersSyncState(0, consensus, chain_start, chain_start->nChainWork + 10), HeadersSyncState::SystemClockError);
+
+    SetMockTime(0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

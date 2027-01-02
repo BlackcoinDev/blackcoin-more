@@ -5,6 +5,7 @@
 #include <headerssync.h>
 #include <logging.h>
 #include <pow.h>
+#include <tinyformat.h>
 #include <util/check.h>
 #include <util/time.h>
 #include <util/vector.h>
@@ -41,7 +42,17 @@ HeadersSyncState::HeadersSyncState(NodeId id, const Consensus::Params& consensus
     // exceeds this bound, because it's not possible for a consensus-valid
     // chain to be longer than this (at the current time -- in the future we
     // could try again, if necessary, to sync a longer chain).
-    m_max_commitments = 6*(Ticks<std::chrono::seconds>(NodeClock::now() - NodeSeconds{std::chrono::seconds{chain_start->GetMedianTimePast()}}) + MAX_FUTURE_BLOCK_TIME) / HEADER_COMMITMENT_PERIOD;
+    const auto now{NodeClock::now()};
+    const int64_t max_seconds_since_start{
+        Ticks<std::chrono::seconds>(now - NodeSeconds{std::chrono::seconds{chain_start->GetMedianTimePast()}}) + MAX_FUTURE_BLOCK_TIME};
+    if (max_seconds_since_start < 0) {
+        throw SystemClockError{strprintf(
+            "System clock is more than %d minutes behind chain start MTP (%s vs %s).",
+            MAX_FUTURE_BLOCK_TIME / 60,
+            FormatISO8601DateTime(TicksSinceEpoch<std::chrono::seconds>(now)),
+            FormatISO8601DateTime(chain_start->GetMedianTimePast()))};
+    }
+    m_max_commitments = 6 * max_seconds_since_start / HEADER_COMMITMENT_PERIOD;
 
     LogPrint(BCLog::NET, "Initial headers sync started with peer=%d: height=%i, max_commitments=%i, min_work=%s\n", m_id, m_current_height, m_max_commitments, m_minimum_required_work.ToString());
 }

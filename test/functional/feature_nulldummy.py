@@ -2,15 +2,17 @@
 # Copyright (c) 2016-2022 The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test NULLDUMMY softfork.
+"""Test NULLDUMMY softfork under Blackcoin Protocol V3 and segwit.
 
 Connect to a single node.
 Generate 2 blocks (save the coinbases for later).
 Generate COINBASE_MATURITY (CB) more blocks to ensure the coinbases are mature.
 [Policy/Consensus] Check that NULLDUMMY compliant transactions are accepted in block CB + 3.
-[Policy] Check that non-NULLDUMMY transactions are rejected before activation.
-[Consensus] Check that the new NULLDUMMY rules are not enforced on block CB + 4.
-[Policy/Consensus] Check that the new NULLDUMMY rules are enforced on block CB + 5.
+[Policy] Check that non-NULLDUMMY transactions are rejected before segwit activation.
+[Consensus] Check that non-NULLDUMMY base transactions are rejected on block CB + 4
+            (Blackcoin Protocol V3 enforces NULLDUMMY independently of segwit activation).
+[Policy/Consensus] Check that non-NULLDUMMY base/witness transactions are rejected and
+                   compliant transactions are accepted on block CB + 5 (after segwit activation).
 """
 import time
 
@@ -37,8 +39,8 @@ from test_framework.util import (
 from test_framework.wallet import getnewdestination
 from test_framework.wallet_util import generate_keypair
 
-NULLDUMMY_ERROR = "mandatory-script-verify-flag-failed (Dummy CHECKMULTISIG argument must be zero)"
-
+NULLDUMMY_TX_ERROR = "mandatory-script-verify-flag-failed (Dummy CHECKMULTISIG argument must be zero)"
+NULLDUMMY_BLK_ERROR = "mandatory-script-verify-flag-failed (Dummy CHECKMULTISIG argument must be zero)"
 
 def invalidate_nulldummy_tx(tx):
     """Transform a NULLDUMMY compliant tx (i.e. scriptSig starts with OP_0)
@@ -52,8 +54,8 @@ class NULLDUMMYTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.setup_clean_chain = True
-        # This script tests NULLDUMMY activation, which is part of the 'segwit' deployment, so we go through
-        # normal segwit activation here (and don't use the default always-on behaviour).
+        # On Blackcoin, NULLDUMMY is enforced by Protocol V3 independently of the 'segwit' deployment.
+        # Deferring segwit activation to CB + 5 only gates the P2WSH witness checks in Tests 5-6.
         self.extra_args = [[
             f'-testactivationheight=segwit@{COINBASE_MATURITY + 5}',
             '-addresstype=legacy',
@@ -106,18 +108,25 @@ class NULLDUMMYTest(BitcoinTestFramework):
                                           addr=self.ms_address, amount=47,
                                           privkey=self.privkey)
         invalidate_nulldummy_tx(test2tx)
-        assert_raises_rpc_error(-26, NULLDUMMY_ERROR, self.nodes[0].sendrawtransaction, test2tx.serialize_with_witness().hex(), 0)
+        assert_raises_rpc_error(-26, NULLDUMMY_TX_ERROR, self.nodes[0].sendrawtransaction, test2tx.serialize_with_witness().hex(), 0)
 
-        self.log.info(f"Test 3: Non-NULLDUMMY base transactions should be accepted in a block before activation [{COINBASE_MATURITY + 4}]")
-        self.block_submit(self.nodes[0], [test2tx], accept=True)
+        self.log.info(f"Test 3: Non-NULLDUMMY base transactions are rejected in a block under Blackcoin Protocol V3 even before segwit activation [{COINBASE_MATURITY + 4}]")
+        test2tx_bad = tx_from_hex(test2tx.serialize_with_witness().hex())
+        self.block_submit(self.nodes[0], [test2tx_bad], accept=False)
+        # Re-create a NULLDUMMY-compliant tx spending txid2 to fund Test 4 and advance to segwit activation.
+        test2tx_valid = self.create_transaction(txid=txid2, input_details=ms_unlock_details,
+                                                addr=self.ms_address, amount=47,
+                                                privkey=self.privkey)
+        self.nodes[0].sendrawtransaction(test2tx_valid.serialize_with_witness().hex(), 0)
+        self.block_submit(self.nodes[0], [test2tx_valid], accept=True)
 
         self.log.info("Test 4: Non-NULLDUMMY base multisig transaction is invalid after activation")
-        test4tx = self.create_transaction(txid=test2tx.hash, input_details=ms_unlock_details,
+        test4tx = self.create_transaction(txid=test2tx_valid.hash, input_details=ms_unlock_details,
                                           addr=getnewdestination()[2], amount=46,
                                           privkey=self.privkey)
         test6txs = [CTransaction(test4tx)]
         invalidate_nulldummy_tx(test4tx)
-        assert_raises_rpc_error(-26, NULLDUMMY_ERROR, self.nodes[0].sendrawtransaction, test4tx.serialize_with_witness().hex(), 0)
+        assert_raises_rpc_error(-26, NULLDUMMY_TX_ERROR, self.nodes[0].sendrawtransaction, test4tx.serialize_with_witness().hex(), 0)
         self.block_submit(self.nodes[0], [test4tx], accept=False)
 
         self.log.info("Test 5: Non-NULLDUMMY P2WSH multisig transaction invalid after activation")
@@ -127,7 +136,7 @@ class NULLDUMMYTest(BitcoinTestFramework):
                                           privkey=self.privkey)
         test6txs.append(CTransaction(test5tx))
         test5tx.wit.vtxinwit[0].scriptWitness.stack[0] = b'\x01'
-        assert_raises_rpc_error(-26, NULLDUMMY_ERROR, self.nodes[0].sendrawtransaction, test5tx.serialize_with_witness().hex(), 0)
+        assert_raises_rpc_error(-26, NULLDUMMY_TX_ERROR, self.nodes[0].sendrawtransaction, test5tx.serialize_with_witness().hex(), 0)
         self.block_submit(self.nodes[0], [test5tx], with_witness=True, accept=False)
 
         self.log.info(f"Test 6: NULLDUMMY compliant base/witness transactions should be accepted to mempool and in block after activation [{COINBASE_MATURITY + 5}]")
@@ -143,7 +152,7 @@ class NULLDUMMYTest(BitcoinTestFramework):
         if with_witness:
             add_witness_commitment(block)
         block.solve()
-        assert_equal(None if accept else NULLDUMMY_ERROR, node.submitblock(block.serialize().hex()))
+        assert_equal(None if accept else NULLDUMMY_BLK_ERROR, node.submitblock(block.serialize(with_posmarker=False).hex()))
         if accept:
             assert_equal(node.getbestblockhash(), block.hash)
             self.lastblockhash = block.hash

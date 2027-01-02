@@ -320,17 +320,31 @@ static void check_computeblockversion(VersionBitsCache& versionbitscache, const 
         lastBlock = firstChain.Mine(params.nMinerConfirmationWindow, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
         BOOST_CHECK_EQUAL(versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit), 0);
 
-        // Mine more blocks (4 less than the adjustment period) at the old time, and check that CBV isn't setting the bit yet.
-        for (uint32_t i = 1; i < params.nMinerConfirmationWindow - 4; i++) {
-            lastBlock = firstChain.Mine(params.nMinerConfirmationWindow + i, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
-            BOOST_CHECK_EQUAL(versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit), 0);
-        }
-        // Now mine 5 more blocks at the start time -- MTP should not have passed yet, so
-        // CBV should still not yet set the bit.
-        nTime = nStartTime;
-        for (uint32_t i = params.nMinerConfirmationWindow - 4; i <= params.nMinerConfirmationWindow; i++) {
-            lastBlock = firstChain.Mine(params.nMinerConfirmationWindow + i, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
-            BOOST_CHECK_EQUAL(versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit), 0);
+        if (params.IsProtocolV2(nStartTime)) {
+            // Blackcoin Protocol V2+: GetMedianTimePast() returns GetBlockTime()
+            // (see src/chain.h). Non-boundary blocks stay DEFINED before the
+            // period boundary, and the boundary block at nStartTime transitions
+            // directly to STARTED.
+            for (uint32_t i = 1; i < params.nMinerConfirmationWindow; i++) {
+                lastBlock = firstChain.Mine(params.nMinerConfirmationWindow + i, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
+                BOOST_CHECK_EQUAL(versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit), 0);
+            }
+            nTime = nStartTime;
+            lastBlock = firstChain.Mine(params.nMinerConfirmationWindow * 2, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
+            BOOST_CHECK((versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit)) != 0);
+        } else {
+            // Mine more blocks (4 less than the adjustment period) at the old time, and check that CBV isn't setting the bit yet.
+            for (uint32_t i = 1; i < params.nMinerConfirmationWindow - 4; i++) {
+                lastBlock = firstChain.Mine(params.nMinerConfirmationWindow + i, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
+                BOOST_CHECK_EQUAL(versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit), 0);
+            }
+            // Now mine 5 more blocks at the start time -- MTP should not have passed yet, so
+            // CBV should still not yet set the bit.
+            nTime = nStartTime;
+            for (uint32_t i = params.nMinerConfirmationWindow - 4; i <= params.nMinerConfirmationWindow; i++) {
+                lastBlock = firstChain.Mine(params.nMinerConfirmationWindow + i, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
+                BOOST_CHECK_EQUAL(versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit), 0);
+            }
         }
         // Next we will advance to the next period and transition to STARTED,
     }

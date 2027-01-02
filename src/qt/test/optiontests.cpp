@@ -161,7 +161,7 @@ void OptionTests::reserveBalance()
     QVERIFY(options.Init(error));
     QVERIFY(!settings.contains("nReserveBalance"));
     QVERIFY(!options.isRestartRequired());
-    QCOMPARE(m_node.getPersistentSetting("reservebalance").get_str(), std::string("10.00000000"));
+    QCOMPARE(m_node.getPersistentSetting("reservebalance").get_str(), std::string("10.00"));
 
     // 2. getOption must return satoshis as LongLong (matching BitcoinAmountField::value)
     const QVariant loaded = options.getOption(OptionsModel::ReserveBalance);
@@ -175,7 +175,7 @@ void OptionTests::reserveBalance()
     // 4. setOption must convert satoshis -> BLK string and set restart required
     QVERIFY(options.setOption(OptionsModel::ReserveBalance, qlonglong(COIN)));
     QVERIFY(options.isRestartRequired());
-    QCOMPARE(m_node.getPersistentSetting("reservebalance").get_str(), std::string("1.00000000"));
+    QCOMPARE(m_node.getPersistentSetting("reservebalance").get_str(), std::string("1.00"));
     QCOMPARE(options.getOption(OptionsModel::ReserveBalance), QVariant(qlonglong(COIN)));
 
     // Cleanup

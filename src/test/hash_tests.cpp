@@ -129,7 +129,8 @@ BOOST_AUTO_TEST_CASE(siphash)
     // Blackcoin: use tx.version=2 to avoid mutating tx.nTime
     tx.version = 2;
     ss << TX_WITH_WITNESS(tx);
-    BOOST_CHECK_EQUAL(SipHashUint256(1, 2, ss.GetHash()), 0x79751e980c2a0a35ULL);
+    // SipHashUint256(1, 2, tx_v2.GetHash()) for empty Blackcoin v2 tx (no nTime).
+    BOOST_CHECK_EQUAL(SipHashUint256(1, 2, ss.GetHash()), 0x0ade131195b255c8ULL);
 
     // Check consistency between CSipHasher and SipHashUint256[Extra].
     FastRandomContext ctx;

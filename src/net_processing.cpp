@@ -3765,6 +3765,12 @@ std::optional<PeerManagerImpl::PackageToValidate> PeerManagerImpl::Find1P1CPacka
     // of children that replace each other, this helps us accept the highest feerate (probably the
     // most recent) one efficiently.
     for (const auto& child : cpfp_candidates_same_peer) {
+        if (m_mempool.exists(GenTxid::Txid(child->GetHash()))) {
+            // Skip and erase orphans whose txid is already in the mempool (including
+            // different-witness variants) so the next viable orphan child can be selected.
+            m_orphanage.EraseTx(child->GetWitnessHash());
+            continue;
+        }
         Package maybe_cpfp_package{ptx, child};
         if (!RecentRejectsReconsiderableFilter().contains(GetPackageHash(maybe_cpfp_package))) {
             return PeerManagerImpl::PackageToValidate{ptx, child, nodeid, nodeid};
@@ -3792,6 +3798,10 @@ std::optional<PeerManagerImpl::PackageToValidate> PeerManagerImpl::Find1P1CPacka
         // If we already tried a package and failed for any reason, the combined hash was
         // cached in m_lazy_recent_rejects_reconsiderable.
         const auto [child_tx, child_sender] = cpfp_candidates_different_peer.at(index);
+        if (m_mempool.exists(GenTxid::Txid(child_tx->GetHash()))) {
+            m_orphanage.EraseTx(child_tx->GetWitnessHash());
+            continue;
+        }
         Package maybe_cpfp_package{ptx, child_tx};
         if (!RecentRejectsReconsiderableFilter().contains(GetPackageHash(maybe_cpfp_package))) {
             return PeerManagerImpl::PackageToValidate{ptx, child_tx, nodeid, child_sender};

@@ -502,9 +502,15 @@ std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& b
 
     const fs::path wallet_path = fsbridge::AbsPathJoin(GetWalletDir(), fs::u8path(wallet_name));
     auto wallet_file = wallet_path / "wallet.dat";
+    const fs::path wallet_lock_file = wallet_path / ".walletlock";
+    const fs::path db_log_file = wallet_path / "db.log";
+    const fs::path db_dir = wallet_path / "database";
     std::shared_ptr<CWallet> wallet;
     bool wallet_file_copied = false;
     bool created_parent_dir = false;
+    bool wallet_lock_existed = false;
+    bool db_log_existed = false;
+    bool db_dir_existed = false;
 
     try {
         if (!fs::exists(backup_file)) {
@@ -529,6 +535,9 @@ std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& b
                 status = DatabaseStatus::FAILED_ALREADY_EXISTS;
                 return nullptr;
             }
+            wallet_lock_existed = fs::exists(wallet_lock_file);
+            db_log_existed = fs::exists(db_log_file);
+            db_dir_existed = fs::exists(db_dir);
         } else {
             // The directory doesn't exist, create it
             if (!TryCreateDirectories(wallet_path)) {
@@ -564,6 +573,27 @@ std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& b
             fs::remove(wallet_file, ec);
             if (ec) {
                 LogPrintf("Failed to clean up restored wallet file '%s': %s\n", fs::PathToString(wallet_file), ec.message());
+            }
+            if (!wallet_lock_existed) {
+                ec.clear();
+                fs::remove(wallet_lock_file, ec);
+                if (ec) {
+                    LogPrintf("Failed to clean up restored wallet lock file '%s': %s\n", fs::PathToString(wallet_lock_file), ec.message());
+                }
+            }
+            if (!db_log_existed) {
+                ec.clear();
+                fs::remove(db_log_file, ec);
+                if (ec) {
+                    LogPrintf("Failed to clean up restored wallet db.log '%s': %s\n", fs::PathToString(db_log_file), ec.message());
+                }
+            }
+            if (!db_dir_existed) {
+                ec.clear();
+                fs::remove_all(db_dir, ec);
+                if (ec) {
+                    LogPrintf("Failed to clean up restored wallet database directory '%s': %s\n", fs::PathToString(db_dir), ec.message());
+                }
             }
         }
     }

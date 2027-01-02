@@ -124,6 +124,27 @@ class WalletBackupTest(BitcoinTestFramework):
         assert_raises_rpc_error(-18, error_message, node.restorewallet, wallet_name, invalid_wallet_file)
         assert not not_created_wallet_file.exists()
 
+    def test_restore_invalid_into_existent_dir(self):
+        self.log.info("Test failed restore into an existent empty directory cleans up wallet and BDB sidecars")
+        node = self.nodes[3]
+        invalid_wallet_file = self.nodes[0].datadir_path / 'invalid_wallet_file.bak'
+        wallet_name = "invalid_existent_dir"
+        wallet_dir = node.wallets_path / wallet_name
+        os.mkdir(wallet_dir)
+        error_message = "Wallet file verification failed. Failed to load database path '{}'. Data is not in recognized format.".format(wallet_dir)
+        assert_raises_rpc_error(-18, error_message, node.restorewallet, wallet_name, invalid_wallet_file)
+        assert wallet_dir.is_dir()
+        assert_equal(os.listdir(wallet_dir), [])
+
+        self.log.info("Test failed restore into an existent directory preserves unrelated files")
+        extra_file = wallet_dir / "keep_me.txt"
+        extra_file.write_text("sentinel", encoding="utf8")
+        assert_raises_rpc_error(-18, error_message, node.restorewallet, wallet_name, invalid_wallet_file)
+        assert wallet_dir.is_dir()
+        assert_equal(os.listdir(wallet_dir), ["keep_me.txt"])
+        assert_equal(extra_file.read_text(encoding="utf8"), "sentinel")
+        shutil.rmtree(wallet_dir)
+
     def restore_nonexistent_wallet(self):
         node = self.nodes[3]
         nonexistent_wallet_file = self.nodes[0].datadir_path / 'nonexistent_wallet.bak'
@@ -303,6 +324,7 @@ class WalletBackupTest(BitcoinTestFramework):
 
         self.restore_wallet_existent_name()
         self.test_restore_existent_dir()
+        self.test_restore_invalid_into_existent_dir()
         self.test_restore_into_unnamed_wallet()
 
         if not self.options.descriptors:

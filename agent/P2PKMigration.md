@@ -73,19 +73,18 @@ Block tail:
 
 When reading `CreateCoinStake: added kernel type=N` in `debug.log`:
 
-| Code | Enum                    | Meaning                                                                                                           |
-| ---- | ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `0`  | `NONSTANDARD`           | Unrecognized script                                                                                               |
-| `1`  | `ANCHOR`                | Enum retained (`solver.h:25`), but P2A removed from `Solver()` (`645cce07db`); never returned (`51024e73` → `10`) |
-| `2`  | `PUBKEY`                | Legacy P2PK                                                                                                       |
-| `3`  | `PUBKEYHASH`            | Legacy P2PKH (`B...`)                                                                                             |
-| `4`  | `SCRIPTHASH`            | P2SH (`b...`)                                                                                                     |
-| `5`  | `MULTISIG`              | Bare multisig                                                                                                     |
-| `6`  | `NULL_DATA`             | `OP_RETURN`                                                                                                       |
-| `7`  | `WITNESS_V0_SCRIPTHASH` | P2WSH                                                                                                             |
-| `8`  | `WITNESS_V0_KEYHASH`    | P2WPKH (`blk1q...`)                                                                                               |
-| `9`  | `WITNESS_V1_TAPROOT`    | P2TR (`blk1p...`)                                                                                                 |
-| `10` | `WITNESS_UNKNOWN`       | Unknown witness version / non-32B `v1`                                                                            |
+| Code | Enum                    | Meaning                                                                                                  |
+| ---- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| `0`  | `NONSTANDARD`           | Unrecognized script                                                                                      |
+| `1`  | `PUBKEY`                | Legacy P2PK                                                                                              |
+| `2`  | `PUBKEYHASH`            | Legacy P2PKH (`B...`)                                                                                    |
+| `3`  | `SCRIPTHASH`            | P2SH (`b...`)                                                                                            |
+| `4`  | `MULTISIG`              | Bare multisig                                                                                            |
+| `5`  | `NULL_DATA`             | `OP_RETURN`                                                                                              |
+| `6`  | `WITNESS_V0_SCRIPTHASH` | P2WSH                                                                                                    |
+| `7`  | `WITNESS_V0_KEYHASH`    | P2WPKH (`blk1q...`)                                                                                      |
+| `8`  | `WITNESS_V1_TAPROOT`    | P2TR (`blk1p...`)                                                                                        |
+| `9`  | `WITNESS_UNKNOWN`       | Unknown witness version / non-32B `v1` (incl. disabled P2A `51024e73`)                                   |
 
 ---
 

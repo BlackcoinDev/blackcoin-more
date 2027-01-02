@@ -71,7 +71,7 @@ if (flags & STANDARD_NOT_MANDATORY_VERIFY_FLAGS) {
 }
 ```
 
-Separately, `MemPoolAccept::PolicyScriptChecks()` now calls `SpendsNonAnchorWitnessProg(tx, m_view)` (`src/validation.cpp:1065-1072`, `#33105` ported in the uncommitted working tree pending build/test/commit) to emit `TX_WITNESS_STRIPPED` without re-running `CheckInputScripts()`.
+Separately, `MemPoolAccept::PolicyScriptChecks()` now calls `SpendsNonAnchorWitnessProg(tx, m_view)` (`src/validation.cpp:1065-1072`, `#33105` committed as `be5aec04d3` on `v29.x-dev` / `9e81de7e3a` on `v28.x-dev`) to emit `TX_WITNESS_STRIPPED` without re-running `CheckInputScripts()`.
 
 | Layer                       | Effect with `TAPROOT` in `STANDARD` only                                                 |
 | --------------------------- | ---------------------------------------------------------------------------------------- |
@@ -145,6 +145,6 @@ set(SECP256K1_BUILD_TESTS ${BUILD_TESTS} CACHE BOOL "" FORCE)
 - `src/script/sign.cpp:572` — wallet signing completeness check (`VerifyScript` with `STANDARD_SCRIPT_VERIFY_FLAGS`)
 - `src/script/interpreter.cpp:1959-1962` — `VerifyWitnessProgram()` Taproot `SCRIPT_VERIFY_TAPROOT` gate and empty-stack check
 - `src/validation.cpp:1938-2011` (`:1996-2000`) — `CheckInputScripts()` direct `TX_NOT_STANDARD`/`TX_CONSENSUS` classification (old retry logic removed)
-- `src/validation.cpp:1065-1072` — `PolicyScriptChecks()` `#33105` `SpendsNonAnchorWitnessProg()` check (`TX_WITNESS_STRIPPED`; uncommitted port pending build/test/commit)
+- `src/validation.cpp:1065-1072` — `PolicyScriptChecks()` `#33105` `SpendsNonAnchorWitnessProg()` check (`TX_WITNESS_STRIPPED`; committed `be5aec04d3` / `9e81de7e3a`)
 - `src/pos.cpp:130-194` (`:169-187`) — `CheckProofOfStake()` deployment-gated `P2SH | WITNESS | TAPROOT` verification
 - `src/CMakeLists.txt:27-39`, `src/secp256k1/CMakeLists.txt:59-64`, `src/key.cpp:327`, `src/bip324.cpp:41` — `libsecp256k1` module configuration

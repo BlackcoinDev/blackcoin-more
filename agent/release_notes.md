@@ -74,7 +74,7 @@ This release represents a major architectural upgrade from v262, building on Bit
 
 #### Address Type Support
 
-- **New address types:** P2A/`PayToAnchor` was **not** supported in current behavior: `Solver()` returns `WITNESS_UNKNOWN` (`src/script/solver.cpp:156-173`) and `IsStandard()` rejects it (`src/policy/policy.cpp:101-103`); `DecodeDestination()` rejects non-32-byte v1/P2A (`src/key_io.cpp:191-201`; tests assert P2A is disabled, `src/test/script_standard_tests.cpp:132-136`). Remaining `PayToAnchor` enum/helper references are dead scaffolding.
+- **New address types:** P2A/`PayToAnchor` is **not** supported: `Solver()` returns `WITNESS_UNKNOWN` (`src/script/solver.cpp:155-172`) and `IsStandard()` rejects it (`src/policy/policy.cpp:101-103`); `DecodeDestination()` rejects non-32-byte v1/P2A (`src/key_io.cpp:191-201`; tests assert P2A is disabled, `src/test/script_standard_tests.cpp:132-136`). Dead `PayToAnchor`/`TxoutType::ANCHOR` scaffolding has been removed on both `v29.x-dev` and `v28.x-dev` (only low-level `CScript::IsPayToAnchor()` remains for `#33105`'s `SpendsNonAnchorWitnessProg()`).
 - **Witness types:** Full P2WPKH, P2WSH, P2TR support
 - **ExtractDestination hack:** Reinterpretation of P2PK scripts for display consistency
 

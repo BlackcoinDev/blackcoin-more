@@ -308,7 +308,7 @@ Blackcoin More **Protocol V3.2** promoted `SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_W
 
 ### F-03 residual note (v29.5.0 audit)
 
-Dead P2A scaffolding remains: `src/addresstype.h:123` has `Assume(CScript::IsPayToAnchor(...))` in `PayToAnchor`, and `src/addresstype.cpp:102` has an unreachable `case TxoutType::ANCHOR`; `Solver()` never returns `ANCHOR` (`src/script/solver.cpp:156-173`) and `IsStandard()` rejects `WITNESS_UNKNOWN` (`src/policy/policy.cpp:101-103`). P2A is effectively rejected, but the dead code is inconsistent and should be cleaned up.
+Dead `PayToAnchor` / `TxoutType::ANCHOR` scaffolding has been removed on both `v29.x-dev` and `v28.x-dev` (`CTxDestination` variant size `9 → 8`; only the low-level `CScript::IsPayToAnchor()` predicate used by `#33105`'s `SpendsNonAnchorWitnessProg()` remains). `Solver()` never returns `ANCHOR` (`src/script/solver.cpp:155-172`) and `IsStandard()` rejects `WITNESS_UNKNOWN` (`src/policy/policy.cpp:101-103`).
 
 ---
 

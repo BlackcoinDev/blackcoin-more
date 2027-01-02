@@ -2031,12 +2031,11 @@ std::unique_ptr<DescriptorImpl> InferScript(const CScript& script, ParseScriptCo
 
     CTxDestination dest;
     if (ExtractDestination(script, dest)) {
-        // blackcoin: DecodeDestination() rejects WitnessUnknown (and PayToAnchor), so fall through
+        // blackcoin: DecodeDestination() rejects WitnessUnknown, so fall through
         // to RawDescriptor instead of emitting an unparseable addr(...) descriptor that would break
         // migratewallet and descriptor RPCs.
         if (GetScriptForDestination(dest) == script &&
-            !std::holds_alternative<WitnessUnknown>(dest) &&
-            !std::holds_alternative<PayToAnchor>(dest)) {
+            !std::holds_alternative<WitnessUnknown>(dest)) {
             return std::make_unique<AddressDescriptor>(std::move(dest));
         }
     }

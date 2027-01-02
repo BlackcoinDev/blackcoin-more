@@ -1216,8 +1216,8 @@ BOOST_AUTO_TEST_CASE(spends_witness_prog)
     std::vector<std::vector<uint8_t>> sol_dummy;
 
     // CNoDestination, PubKeyDestination, PKHash, ScriptHash, WitnessV0ScriptHash, WitnessV0KeyHash,
-    // WitnessV1Taproot, PayToAnchor, WitnessUnknown.
-    static_assert(std::variant_size_v<CTxDestination> == 9);
+    // WitnessV1Taproot, WitnessUnknown.
+    static_assert(std::variant_size_v<CTxDestination> == 8);
 
     // P2PK
     tx_create.vout[0].scriptPubKey = GetScriptForDestination(PubKeyDestination{pubkey});
@@ -1299,7 +1299,7 @@ BOOST_AUTO_TEST_CASE(spends_witness_prog)
     BOOST_CHECK(!::SpendsNonAnchorWitnessProg(CTransaction{tx_spend}, coins));
 
     // P2A (disabled in Blackcoin: Solver returns WITNESS_UNKNOWN, IsPayToAnchor excludes it)
-    tx_create.vout[0].scriptPubKey = GetScriptForDestination(PayToAnchor{});
+    tx_create.vout[0].scriptPubKey = CScript() << OP_1 << std::vector<unsigned char>{0x4e, 0x73};
     BOOST_CHECK(Solver(tx_create.vout[0].scriptPubKey, sol_dummy) == TxoutType::WITNESS_UNKNOWN);
     tx_spend.vin[0].prevout.hash = tx_create.GetHash();
     AddCoins(coins, CTransaction{tx_create}, 0, false);

@@ -68,7 +68,7 @@ public:
     // blackcoin: intentionally kept intact for displaying historical/on-chain unknown-witness
     // outputs (decoderawtransaction, getblock, etc.). DecodeDestination() rejects v2..v16 and
     // non-32-byte v1, so EncodeDestination/DecodeDestination deliberately do not round-trip
-    // for WitnessUnknown (or PayToAnchor).
+    // for WitnessUnknown.
     std::string operator()(const WitnessUnknown& id) const
     {
         const std::vector<unsigned char>& program = id.GetWitnessProgram();

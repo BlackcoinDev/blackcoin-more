@@ -203,13 +203,13 @@ BOOST_AUTO_TEST_CASE(script_standard_Solver_failure)
     s << OP_0 << std::vector<unsigned char>(19, 0x01);
     BOOST_CHECK_EQUAL(Solver(s, solutions), TxoutType::NONSTANDARD);
 
-    // TxoutType::ANCHOR but wrong witness version
+    // TxoutType::WITNESS_UNKNOWN (P2A-like) but wrong witness version
     s.clear();
     s << OP_2 << std::vector<unsigned char>{0x4e, 0x73};
     BOOST_CHECK(!s.IsPayToAnchor());
     BOOST_CHECK_EQUAL(Solver(s, solutions), TxoutType::WITNESS_UNKNOWN);
 
-    // TxoutType::ANCHOR but wrong 2-byte data push
+    // TxoutType::WITNESS_UNKNOWN (P2A-like) but wrong 2-byte data push
     s.clear();
     s << OP_1 << std::vector<unsigned char>{0xff, 0xff};
     BOOST_CHECK(!s.IsPayToAnchor());

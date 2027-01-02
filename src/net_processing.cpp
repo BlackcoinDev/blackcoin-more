@@ -3396,8 +3396,10 @@ void PeerManagerImpl::ProcessPackageResult(const node::PackageToValidate& packag
                 }
                 case MempoolAcceptResult::ResultType::MEMPOOL_ENTRY:
                 {
-                    // AlreadyHaveTx() should be catching transactions that are already in mempool.
-                    Assume(false);
+                    // A package transaction may already be in the mempool (e.g. received concurrently
+                    // via another path). Update download/orphan tracking without emitting duplicate
+                    // mempool-acceptance notifications or logging a bug.
+                    m_txdownloadman.MempoolAcceptedTx(tx);
                     break;
                 }
             }

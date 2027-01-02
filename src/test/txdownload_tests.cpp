@@ -339,4 +339,51 @@ BOOST_FIXTURE_TEST_CASE(handle_missing_inputs, TestChain100Setup)
     }
 }
 
+BOOST_FIXTURE_TEST_CASE(orphan_preserved_on_reconsiderable, TestChain100Setup)
+{
+    CTxMemPool& pool = *m_node.mempool;
+    FastRandomContext det_rand{true};
+    node::TxDownloadOptions DEFAULT_OPTS{pool, det_rand, DEFAULT_MAX_ORPHAN_TRANSACTIONS, true};
+    node::TxDownloadConnectionInfo DEFAULT_CONN{/*m_preferred=*/false, /*m_relay_permissions=*/false, /*m_wtxid_relay=*/true};
+
+    const auto destination = GetScriptForDestination(PKHash(coinbaseKey.GetPubKey()));
+    const CAmount amount_depth_1 = 5000 * COIN;
+    const CAmount amount_depth_2 = 4000 * COIN;
+    const CAmount amount_depth_3 = 3000 * COIN;
+    const int test_chain_height = WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Height());
+
+    const auto parent = MakeTransactionRef(CreateValidMempoolTransaction(
+        m_coinbase_txns[0], /*input_vout=*/0, /*input_height=*/0,
+        coinbaseKey, destination, amount_depth_1, /*submit=*/false));
+    const auto orphan = MakeTransactionRef(CreateValidMempoolTransaction(
+        parent, /*input_vout=*/0, test_chain_height,
+        coinbaseKey, destination, amount_depth_2, /*submit=*/false));
+    const auto grandchild = MakeTransactionRef(CreateValidMempoolTransaction(
+        orphan, /*input_vout=*/0, test_chain_height,
+        coinbaseKey, destination, amount_depth_3, /*submit=*/false));
+
+    node::TxDownloadManagerImpl txdownload_impl{DEFAULT_OPTS};
+    const NodeId nodeid{1};
+    txdownload_impl.ConnectedPeer(nodeid, DEFAULT_CONN);
+
+    TxValidationState state_missing;
+    state_missing.Invalid(TxValidationResult::TX_MISSING_INPUTS, "missing-inputs");
+    txdownload_impl.MempoolRejectedTx(orphan, state_missing, nodeid, /*first_time_failure=*/true);
+    txdownload_impl.MempoolRejectedTx(grandchild, state_missing, nodeid, /*first_time_failure=*/true);
+    BOOST_CHECK(txdownload_impl.m_orphanage.HaveTx(orphan->GetWitnessHash()));
+    BOOST_CHECK(txdownload_impl.m_orphanage.HaveTx(grandchild->GetWitnessHash()));
+
+    // A TX_RECONSIDERABLE rejection must preserve the orphan in the orphanage and still trigger
+    // Find1P1CPackage() when a matching child is present.
+    TxValidationState state_recon;
+    state_recon.Invalid(TxValidationResult::TX_RECONSIDERABLE, "mempool min fee not met");
+    const auto ret = txdownload_impl.MempoolRejectedTx(orphan, state_recon, nodeid, /*first_time_failure=*/true);
+    BOOST_CHECK(txdownload_impl.m_orphanage.HaveTx(orphan->GetWitnessHash()));
+    BOOST_CHECK(txdownload_impl.RecentRejectsReconsiderableFilter().contains(orphan->GetWitnessHash().ToUint256()));
+    BOOST_REQUIRE(ret.m_package_to_validate.has_value());
+    BOOST_CHECK_EQUAL(ret.m_package_to_validate->m_txns.size(), 2U);
+    BOOST_CHECK(ret.m_package_to_validate->m_txns[0]->GetWitnessHash() == orphan->GetWitnessHash());
+    BOOST_CHECK(ret.m_package_to_validate->m_txns[1]->GetWitnessHash() == grandchild->GetWitnessHash());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

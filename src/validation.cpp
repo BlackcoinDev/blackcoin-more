@@ -1617,10 +1617,16 @@ PackageMempoolAcceptResult MemPoolAccept::AcceptPackage(const Package& package, 
             if (!m_pool.exists(GenTxid::Txid(tx->GetHash()))) {
                 package_state_final.Invalid(PackageValidationResult::PCKG_TX, "transaction failed");
                 TxValidationState mempool_full_state;
-                mempool_full_state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "mempool full");
+                mempool_full_state.Invalid(TxValidationResult::TX_RECONSIDERABLE, "mempool full");
+                const auto prev_feerate{it->second.m_effective_feerate};
+                const auto prev_wtxids{it->second.m_wtxids_fee_calculations};
                 // Replace the previous result.
                 results_final.erase(wtxid);
-                results_final.emplace(wtxid, MempoolAcceptResult::Failure(mempool_full_state));
+                if (prev_feerate.has_value() && prev_wtxids.has_value()) {
+                    results_final.emplace(wtxid, MempoolAcceptResult::FeeFailure(mempool_full_state, *prev_feerate, *prev_wtxids));
+                } else {
+                    results_final.emplace(wtxid, MempoolAcceptResult::Failure(mempool_full_state));
+                }
             }
         } else if (const auto it{individual_results_nonfinal.find(wtxid)}; it != individual_results_nonfinal.end()) {
             Assume(it->second.m_result_type == MempoolAcceptResult::ResultType::INVALID);

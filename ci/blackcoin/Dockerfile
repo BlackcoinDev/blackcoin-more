@@ -4,10 +4,10 @@
 #   - native       (system libs, WITH_BDB=OFF, SQLite, unit + functional + install + check-security)
 #   - no-wallet    (system libs, ENABLE_WALLET=OFF compile check)
 #   - gui          (system libs + Qt5, WITH_BDB=OFF, SQLite, blackmore-qt + test_blackmore-qt)
-#   - depends-bdb  (depends/ with BDB 6.2.38, unit + full 36/47 functional + wallet_migration + check-security)
+#   - depends-bdb  (depends/ with BDB 6.2.38, unit + full 37/48 functional + wallet_migration + check-security)
 #   - fuzz         (Clang 16 + libFuzzer + ASan/UBSan smoke run over core fuzz targets)
-#   - asan-ubsan   (Clang 16 + ASan/LSan/UBSan + integer + float-divide-by-zero + ARENA_DEBUG + DEBUG_LOCKORDER, unit + 36 SQLite functional)
-#   - tsan         (Clang 16 + ThreadSanitizer + DEBUG_LOCKORDER over unit + 36 SQLite functional tests; requires host vm.mmap_rnd_bits=28)
+#   - asan-ubsan   (Clang 16 + ASan/LSan/UBSan + integer + float-divide-by-zero + ARENA_DEBUG + DEBUG_LOCKORDER, unit + 37 SQLite functional)
+#   - tsan         (Clang 16 + ThreadSanitizer + DEBUG_LOCKORDER over unit + 37 SQLite functional tests; requires host vm.mmap_rnd_bits=28)
 #
 # Local usage:
 #   docker build -t blackmore-ci -f ci/blackcoin/Dockerfile ci/blackcoin

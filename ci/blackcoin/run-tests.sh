@@ -94,7 +94,7 @@ UNIT_SUITES_BDB=(
   walletdb_tests
 )
 
-# 36 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
+# 37 verified SQLite / descriptor / non-BDB functional tests (zero skipped with WITH_BDB=OFF).
 FUNCTIONAL_TESTS_SQLITE=(
   "feature_block.py"
   "feature_coinstatsindex.py"
@@ -118,6 +118,7 @@ FUNCTIONAL_TESTS_SQLITE=(
   "tool_utxo_to_sqlite.py"
   "wallet_avoidreuse.py --descriptors"
   "wallet_backup.py --descriptors"
+  "wallet_notify_escape.py"
   "wallet_restore_cleanup.py"
   "wallet_create_tx.py --descriptors"
   "wallet_descriptor.py --descriptors"

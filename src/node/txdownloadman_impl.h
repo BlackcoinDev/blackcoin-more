@@ -12,6 +12,7 @@
 #include <net.h>
 #include <primitives/transaction.h>
 #include <policy/packages.h>
+#include <random.h>
 #include <txorphanage.h>
 #include <txrequest.h>
 
@@ -20,6 +21,7 @@ namespace node {
 class TxDownloadManagerImpl {
 public:
     TxDownloadOptions m_opts;
+    FastRandomContext m_rng;
 
     /** Manages unvalidated tx data (orphan transactions for which we are downloading ancestors). */
     TxOrphanage m_orphanage;
@@ -128,7 +130,7 @@ public:
         return *m_lazy_recent_confirmed_transactions;
     }
 
-    TxDownloadManagerImpl(const TxDownloadOptions& options) : m_opts{options}, m_txrequest{options.m_deterministic_txrequest} {}
+    TxDownloadManagerImpl(const TxDownloadOptions& options) : m_opts{options}, m_rng{options.m_deterministic_txrequest}, m_txrequest{options.m_deterministic_txrequest} {}
 
     struct PeerInfo {
         /** Information relevant to scheduling tx requests. */

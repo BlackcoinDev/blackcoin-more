@@ -113,6 +113,7 @@ BASE_SCRIPTS = [
     'wallet_import_rescan.py --legacy-wallet',
     'wallet_backup.py --legacy-wallet',
     'wallet_backup.py --descriptors',
+    'wallet_notify_escape.py',
     'wallet_restore_cleanup.py',
     'feature_segwit.py --legacy-wallet',
     'feature_segwit.py --descriptors --v1transport',

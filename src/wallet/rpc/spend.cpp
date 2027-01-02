@@ -106,7 +106,10 @@ static UniValue FinishTransaction(const std::shared_ptr<CWallet> pwallet, const 
         CTransactionRef tx(MakeTransactionRef(std::move(mtx)));
         result.pushKV("txid", tx->GetHash().GetHex());
         if (add_to_wallet && !psbt_opt_in) {
-            pwallet->CommitTransaction(tx, {}, /*orderForm=*/{});
+            std::string broadcast_err;
+            if (!pwallet->CommitTransaction(tx, {}, /*orderForm=*/{}, &broadcast_err)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Transaction committed to wallet (%s) but could not be broadcast: %s", tx->GetHash().ToString(), broadcast_err));
+            }
         } else {
             result.pushKV("hex", hex);
         }
@@ -157,7 +160,10 @@ UniValue SendMoney(CWallet& wallet, const CCoinControl &coin_control, std::vecto
         throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, util::ErrorString(res).original);
     }
     const CTransactionRef& tx = res->tx;
-    wallet.CommitTransaction(tx, std::move(map_value), /*orderForm=*/{});
+    std::string broadcast_err;
+    if (!wallet.CommitTransaction(tx, std::move(map_value), /*orderForm=*/{}, &broadcast_err)) {
+        throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Transaction committed to wallet (%s) but could not be broadcast: %s", tx->GetHash().ToString(), broadcast_err));
+    }
     if (verbose) {
         UniValue entry(UniValue::VOBJ);
         entry.pushKV("txid", tx->GetHash().GetHex());
@@ -313,7 +319,10 @@ RPCHelpMan burnwallet()
         throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, util::ErrorString(res).original);
     }
     const CTransactionRef& tx = res->tx;
-    pwallet->CommitTransaction(tx, std::move(mapValue), {});
+    std::string broadcast_err;
+    if (!pwallet->CommitTransaction(tx, std::move(mapValue), {}, &broadcast_err)) {
+        throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Transaction committed to wallet (%s) but could not be broadcast: %s", tx->GetHash().ToString(), broadcast_err));
+    }
 
     return tx->GetHash().GetHex();
 },
@@ -478,7 +487,10 @@ RPCHelpMan optimizeutxoset()
 
     UniValue entry(UniValue::VOBJ);
     if (transmit) {
-        pwallet->CommitTransaction(tx, std::move(mapValue), {} /* orderForm */);
+        std::string broadcast_err;
+        if (!pwallet->CommitTransaction(tx, std::move(mapValue), {} /* orderForm */, &broadcast_err)) {
+            throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Transaction committed to wallet (%s) but could not be broadcast: %s", tx->GetHash().ToString(), broadcast_err));
+        }
         entry.pushKV("txid", tx->GetHash().GetHex());
     }
     else {

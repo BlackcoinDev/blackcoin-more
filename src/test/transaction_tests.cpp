@@ -1016,6 +1016,24 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     t.vout[1].scriptPubKey = CScript() << OP_RETURN;
     CheckIsNotStandard(t, "multi-op-return");
 
+    // Single OP_RETURN alongside multiple normal outputs remains allowed
+    const CScript normal_spk{GetScriptForDestination(PKHash(key.GetPubKey()))};
+    t.vout.resize(4);
+    t.vout[0] = CTxOut{0, CScript() << OP_RETURN << "04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38"_hex};
+    for (size_t i = 1; i < t.vout.size(); ++i) {
+        t.vout[i] = CTxOut{COIN, normal_spk};
+    }
+    CheckIsStandard(t);
+
+    // Ratio-bypass regression: 2 OP_RETURN + 5 normal outputs (previously 2 <= 7/2 passed)
+    t.vout.resize(7);
+    t.vout[0] = CTxOut{0, CScript() << OP_RETURN << "04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38"_hex};
+    t.vout[1] = CTxOut{0, CScript() << OP_RETURN << "04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38"_hex};
+    for (size_t i = 2; i < t.vout.size(); ++i) {
+        t.vout[i] = CTxOut{COIN, normal_spk};
+    }
+    CheckIsNotStandard(t, "multi-op-return");
+
     // Check large scriptSig (non-standard if size is >1650 bytes)
     t.vout.resize(1);
     t.vout[0].nValue = MAX_MONEY;

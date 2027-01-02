@@ -160,9 +160,8 @@ bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_dat
         }
     }
 
-    // not more than one data txout per non-data txout is permitted
-    // only one data txout is permitted too
-    if (nDataOut > 1 && nDataOut > tx.vout.size()/2) {
+    // only one OP_RETURN txout is permitted
+    if (nDataOut > 1) {
         reason = "multi-op-return";
         return false;
     }

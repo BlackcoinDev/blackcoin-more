@@ -481,7 +481,7 @@ bool CoinStatsIndex::CustomInit(const std::optional<interfaces::BlockRef>& block
         if (entry.muhash != out) {
             LogError("%s: Cannot read current %s state (DB_MUHASH mismatch: stored %s != block %s at height %d); "
                      "index may be corrupted. Stop the node, delete indexes/coinstats, and restart to rebuild.\n",
-                     __func__, GetName(), out.ToString(), entry.muhash.ToString(), block->height);
+                     __func__, GetName(), entry.muhash.ToString(), out.ToString(), block->height);
             return false;
         }
 

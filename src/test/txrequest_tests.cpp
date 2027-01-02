@@ -753,4 +753,50 @@ BOOST_AUTO_TEST_CASE(TxRequestTest)
     }
 }
 
+BOOST_AUTO_TEST_CASE(ForgetTxHashOfTypeTest)
+{
+    TxRequestTracker tracker(/*deterministic=*/true);
+    const uint256 shared_hash = m_rng.rand256();
+    const auto now = std::chrono::microseconds{1'000'000};
+    const auto expiry = std::chrono::microseconds{60'000'000};
+    const NodeId peer_txid{1};
+    const NodeId peer_wtxid{2};
+
+    // Case 1: forgetting a REQUESTED wtxid must preserve and reselect the same-hash txid announcement.
+    tracker.ReceivedInv(peer_wtxid, GenTxid::Wtxid(shared_hash), /*preferred=*/true, now);
+    tracker.ReceivedInv(peer_txid, GenTxid::Txid(shared_hash), /*preferred=*/false, now + std::chrono::microseconds{1});
+    BOOST_CHECK_EQUAL(tracker.Size(), 2U);
+    tracker.SanityCheck();
+
+    const auto first_req = tracker.GetRequestable(peer_wtxid, now);
+    BOOST_REQUIRE_EQUAL(first_req.size(), 1U);
+    BOOST_CHECK(first_req[0].IsWtxid());
+    tracker.RequestedTx(peer_wtxid, shared_hash, expiry);
+    BOOST_CHECK_EQUAL(tracker.CountInFlight(peer_wtxid), 1U);
+    tracker.SanityCheck();
+
+    // Forgetting wtxid clears the in-flight wtxid request while keeping peer_txid ready for selection.
+    tracker.ForgetTxHashOfType(GenTxid::Wtxid(shared_hash));
+    tracker.SanityCheck();
+    BOOST_CHECK_EQUAL(tracker.Size(), 1U);
+    BOOST_CHECK_EQUAL(tracker.Count(peer_wtxid), 0U);
+    BOOST_CHECK_EQUAL(tracker.CountInFlight(peer_wtxid), 0U);
+    BOOST_CHECK_EQUAL(tracker.Count(peer_txid), 1U);
+
+    // Repeating ForgetTxHashOfType on the already-removed wtxid is a no-op.
+    tracker.ForgetTxHashOfType(GenTxid::Wtxid(shared_hash));
+    tracker.SanityCheck();
+    BOOST_CHECK_EQUAL(tracker.Size(), 1U);
+
+    const auto second_req = tracker.GetRequestable(peer_txid, now + std::chrono::microseconds{2});
+    BOOST_REQUIRE_EQUAL(second_req.size(), 1U);
+    BOOST_CHECK(!second_req[0].IsWtxid());
+    BOOST_CHECK_EQUAL(second_req[0].GetHash(), shared_hash);
+
+    // Forgetting txid now clears the remaining announcement.
+    tracker.ForgetTxHashOfType(GenTxid::Txid(shared_hash));
+    tracker.SanityCheck();
+    BOOST_CHECK_EQUAL(tracker.Size(), 0U);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
